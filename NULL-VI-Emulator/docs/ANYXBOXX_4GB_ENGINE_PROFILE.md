@@ -17,7 +17,7 @@ This is an engine-side texture-memory fallback. It does **not** make the game's 
 
 ## RTX 3050 Ti launch profile
 
-The runner applies these values after AnyXboxX's measured Windows/NVIDIA profile:
+The runner applies these values after AnyXboxX's measured Windows/NVIDIA profile. It deliberately leaves `VICTORY_TEXTURE_MAX_SIZE` unset so the new VIctory code performs adapter detection itself:
 
 | Setting | Value |
 |---|---:|
@@ -26,9 +26,9 @@ The runner applies these values after AnyXboxX's measured Windows/NVIDIA profile
 | `VICTORY_CARD_BUFFERS_MB` | `256` |
 | `VICTORY_CARD_BUFFERS_MIN_KB` | unset |
 | `VICTORY_TEXTURE_ROOM_PERCENT` | `80` |
-| `VICTORY_TEXTURE_MAX_SIZE` | `512` |
+| `VICTORY_TEXTURE_MAX_SIZE` | auto (`512` texels at 4 GiB) |
 
-The low output resolution and mip cap trade image detail for memory headroom. Frame generation is off for the baseline so the overlay measures rendered frames instead of generated frames.
+The low output resolution and automatically detected mip cap trade image detail for memory headroom. Frame generation is off for the baseline so the overlay measures rendered frames instead of generated frames.
 
 ## Run
 
