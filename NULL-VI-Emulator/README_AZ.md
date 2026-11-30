@@ -19,14 +19,20 @@ RTX 3050 Ti RTX 30 ailəsinə daxildir, amma 4 GB VRAM və 24 GB RAM səbəbind�
 
 ## Quraşdırma və işə salma
 
-PowerShell-də bu əmrləri icra et:
+PowerShell-də:
 
     py -m pip install -r requirements.txt
     py null_vi_launcher.py
 
+GUI açmadan yalnız hardware hesabatı almaq üçün:
+
+    py check_hardware.py
+    py check_hardware.py --json
+    py check_hardware.py --report hardware-report.txt
+
 Alternativ olaraq INSTALL.bat, sonra RUN.bat faylını aç.
 
-## İstifadə
+## AnyXboxX ilə istifadə
 1. AnyXboxX-in rəsmi Releases səhifəsindən anyxboxx-launcher.exe faylını endir və yanaşı verilən .sha256 faylı ilə SHA-256 dəyərini yoxla.
 2. Rəsmi AnyXboxX repozitoriyasını clone et. Seçdiyin release-in aktual təlimatına əməl et; həmin release tələb edirsə submodule-ları initialize et.
 3. NULL VI daxilində rəsmi launcher .exe faylını, third_party/victory/Cargo.toml faylı olan AnyXboxX source qovluğunu və game_scarlett_master.exe faylı olan şəxsi oyun qovluğunu seç.
@@ -40,8 +46,9 @@ Oyun faylları bu repozitoriyada yoxdur. Yalnız qanuni istifadə hüququna mali
     py -m unittest discover -s tests -v
 
 ## Fayllar
-- null_vi_launcher.py — Tkinter interfeysi və AnyXboxX launcher-ına keçid
+- null_vi_launcher.py — Tkinter interfeysi
 - hardware.py — sistem telemetriyası və hardware yoxlamaları
+- check_hardware.py — command-line hardware hesabatı
 - tests/ — parser və aşkarlama testləri
 - docs/RTX_3050_TI.md — hədəf hardware məhdudiyyətləri və ehtiyatlı sınaq planı
 - CHANGELOG.md — versiya tarixçəsi
