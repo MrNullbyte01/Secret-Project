@@ -29,13 +29,19 @@ try {
     }
     $AnyXboxXRoot = [IO.Path]::GetFullPath($AnyXboxXRoot)
     $tilesPath = Join-Path $AnyXboxXRoot "third_party\victory\crates\victory-gpu\src\tiles.rs"
-    $patchPath = Join-Path $PSScriptRoot "patches\anyxboxx-4gb-auto-texture-cap.patch"
+    $patchScript = Join-Path $PSScriptRoot "scripts\apply_4gb_engine_patch.py"
 
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         throw "Git was not found. Install Git for Windows and reopen PowerShell."
     }
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         throw "Rust/Cargo was not found. Install Rust and reopen PowerShell."
+    }
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+        throw "Python 3 was not found. Install Python and ensure 'python' is on PATH."
+    }
+    if (-not (Test-Path -LiteralPath $patchScript -PathType Leaf)) {
+        throw "Engine patcher script not found: $patchScript"
     }
 
     if (-not (Test-Path -LiteralPath (Join-Path $AnyXboxXRoot ".git"))) {
@@ -75,8 +81,10 @@ try {
     $alreadyPatched = Select-String -LiteralPath $tilesPath -SimpleMatch "NULL VI 4GB AUTO CAP" -Quiet
     if (-not $alreadyPatched) {
         Write-Host "Applying the 4 GB texture-memory engine patch..." -ForegroundColor Cyan
-        Invoke-GitChecked -GitArgs @("-C", $AnyXboxXRoot, "apply", "--check", $patchPath) -Failure "Patch does not match this AnyXboxX revision"
-        Invoke-GitChecked -GitArgs @("-C", $AnyXboxXRoot, "apply", $patchPath) -Failure "Could not apply the 4 GB engine patch"
+        & python $patchScript --repo-root $AnyXboxXRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw "The source-anchored VIctory patcher failed with exit code $LASTEXITCODE."
+        }
     }
     else {
         Write-Host "The 4 GB engine patch is already present." -ForegroundColor DarkGray
@@ -111,7 +119,7 @@ try {
         "--override", "VICTORY_CARD_WINDOWS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MIN_KB=",
-        "--override", "VICTORY_TEXTURE_ROOM_PERCENT=75",
+        "--override", "VICTORY_TEXTURE_ROOM_PERCENT=80",
         "--override", "VICTORY_TEXTURE_MAX_SIZE=512"
     )
     if ($WarmPipelines) {
@@ -124,7 +132,7 @@ try {
     Write-Host "  Texture cap: 512 texels"
     Write-Host "  Card windows/buffers: 256 MiB each"
     Write-Host "  Card buffer 64 KiB floor: removed"
-    Write-Host "  Texture room: 75 percent"
+    Write-Host "  Texture room: 80 percent"
     Write-Host "  Frame generation: not enabled; F10/FPS telemetry is real rendered output"
     Write-Host "Starting the game. The first world load may compile shaders and build the VIctory runtime." -ForegroundColor Yellow
 
