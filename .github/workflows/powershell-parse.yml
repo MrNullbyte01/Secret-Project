@@ -1,0 +1,32 @@
+name: Validate PowerShell scripts
+
+on:
+  push:
+    branches: ["main", "rtx3050ti-lowmemory-0.2.2"]
+  pull_request:
+
+jobs:
+  parse:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse launcher scripts
+        shell: pwsh
+        run: |
+          $files = @(
+            "NULL-VI-Emulator/RUN_3050TI_VICETAY_EXPERIMENTAL.ps1"
+          )
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $file),
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.ToString() }
+              throw "PowerShell parse failed: $file"
+            }
+            Write-Host "PowerShell syntax OK: $file"
+          }

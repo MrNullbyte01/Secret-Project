@@ -1,64 +1,58 @@
 # NULL VI Compatibility Console
 
-**Versiya:** 0.2.1  
-**Status:** Windows üçün eksperimental köməkçi alətlər — Xbox emulator nüvəsi və GTA VI portu deyil.
+**Versiya:** 0.2.2 — RTX 3050 Ti low-memory profili
 
-NULL VI sistem monitorinqi, hardware hesabatı və rəsmi Vice-Tay CLI üçün başladılma skripti təqdim edir. Oyun faylları, firmware, açarlar və proprietary SDK faylları daxil deyil.
+NULL VI sistem monitorinqi, hardware hesabatı və Vice-Tay üçün optimallaşdırılmış başladılma skripti təqdim edir. Bu, ayrıca Xbox emulator nüvəsi və ya GTA VI portu deyil.
 
 ## Hədəf kompüter
 
-- Intel Core i5-12450H — 8 nüvə / 12 məntiqi axın
-- NVIDIA GeForce RTX 3050 Ti Laptop GPU — 4 GB VRAM
-- 24 GB RAM
+- Intel Core i5-12450H — 8 nüvə / 12 axın
+- RTX 3050 Ti Laptop GPU — 4 GB VRAM
+- 24 GB RAM (Windows-da 23.6 GiB görünür)
 - Windows 11
 - C diskində 177.7 GB boş yer
 
-## Vacib reallıq
+## Cari upstream kodunda tapılan vacib problem
 
-Cari Vice-Tay README-si layihənin RTX 4090 sistemində test edildiyini və 32 GB və ya daha çox RAM tövsiyə etdiyini bildirir. Sənin 4 GB VRAM və 24 GB RAM sistemin bu test bazasından aşağıdır. Layihənin bir testində oyun yaddaş istifadəsi təxminən 27 GB-a çatıb. Buna görə 30 FPS real render və ya 60 FPS təqdim olunan görüntü zəmanəti yoxdur.
+Vice-Tay-in cari mənbə kodu Series S rejimini müvəqqəti bloklayır: 2026-11-30 tarixli sınaqda oyun ağ ekranda qalıb, NVIDIA driver ilişib və kompüter donub. Buna görə yeni skript --series-s istifadə etmir.
 
-## Quraşdırma və hardware hesabatı
+Cari source 8 GB-dan az VRAM üçün avtomatik olaraq 1080to1440 render profilini, DLSS Performance rejimini və 256 MiB GPU buffer büdcəsini seçir. 8 fiziki CPU nüvəsində 3 pipeline worker seçilir.
 
-    py -m pip install -r requirements.txt
-    py null_vi_launcher.py
-    py check_hardware.py
-    py -m unittest discover -s tests -v
+Windows 23.6 GiB RAM göstərdiyinə görə Vice-Tay bunu 24 GiB-a yuvarlaqlaşdırır və <24 GiB optimallaşdırması aktiv olmur. Skript ölçülmüş RAM-ı aşağı yuvarlaqlaşdırıb --set VICE_TAY_MACHINE_RAM_GB=23, --set VICE_TAY_MACHINE_CARD_GB=4 and --set VICE_TAY_MACHINE_CORES=8 ötürür. Bu, upstream kodunda mövcud olan daha konservativ yaddaş rejimini aktivləşdirir.
 
-## Vice-Tay üçün yenilənmiş başladılma skripti
+## İstifadə
 
-Skript cari upstream CLI formatından istifadə edir:
+Əvvəl Vice-Tay klonunu yenilə, sonra NULL VI qovluğunda PowerShell aç:
 
-    vice-tay.exe play "game_scarlett_master.exe" --series-s --res 1440 --dlss performance --framegen 2 --fg-type auto --fps 1000 --set VICE_TAY_BVH_BUILDER=0
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build -DryRun
 
-Sənin RTX 3050 Ti kartında --fg-type auto AMD FSR 3 frame generation seçməlidir. DLSS Frame Generation RTX 40 və daha yeni kartlar üçündür.
-
-### Dry run
-
-    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayExe "D:\Vice-Tay\target\release\vice-tay.exe" -DryRun
-
-### Vice-Tay-i yenidən build edib başlatmaq
+Normal başlanğıc — əvvəlcə real render FPS ölçmək üçün Frame Generation bağlıdır:
 
     .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build
 
-FSR 3 fayllarını rəsmi mənbədən endirmək üçün -FetchFsr parametrini əlavə et. Skript bu faylları yalnız həmin parametr veriləndə endirir.
+Sonra FSR 3 Frame Generation sınağı:
 
-### Profil
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build -EnableFrameGeneration
 
-- Series S — 1280×720 daxili render
-- 1440p çıxış
-- DLSS Performance
-- 2× Frame Generation, automatic backend
-- Ray tracing BVH builder söndürülür
-- Əlavə FPS limiti götürülür
+İstəyə görə shader-ləri əvvəlcədən hazırlamaq üçün -PreloadShaders əlavə et.
 
-F3 statistik panelini aç. RENDER FPS ilə generated/presented FPS-i ayrı qiymətləndir.
+Skript YES təsdiqindən sonra vice-tay-settings.txt faylının timestamp ilə ehtiyat nüsxəsini saxlayır. Yalnız cari test profilinə mane ola bilən F1 parametrlərini (console, resolution, DLSS, frame generation, FG type və FPS cap) dəyişir; digər parametrlər qorunur. DryRun heç bir faylı dəyişmir.
 
-## Məhdudiyyətlər
+## Profil
 
-Bu profilin məqsədi sistemdə 30 real render FPS-ə yaxınlaşmağın mümkün olub-olmadığını ölçməkdir. 2× Frame Generation görüntüdəki kadr sayını artıra bilər, lakin real render FPS-i və input cavabını ikiqat artırmır.
+- --res 1080to1440 — 4 GB GPU üçün 1080to1440 rejimi.
+- --dlss auto — 4 GB GPU üçün Performance.
+- --framegen 0 — ilkin testdə əlavə 1.5-2 GB yaddaş rezervini aradan qaldırır.
+- VICE_TAY_BVH_BUILDER=0 — ray tracing builder söndürülür.
+- VICE_TAY_MACHINE_RAM_GB=23 — daha konservativ yaddaş parametrləri.
+- 3 pipeline worker — 8 nüvəli CPU üçün upstream-in avtomatik seçimi.
 
-İlk açılışda shader-lərin tərcüməsi səbəbindən donmalar ola bilər. Loglar:
+-EnableFrameGeneration aktiv ediləndə skript rəsmi NVIDIA Streamline/DLSS və AMD FSR 3 fayllarını endirir. RTX 30-da auto FSR 3 seçir. FSR 3-ün işləməsi üçün DLSS upscaling aktiv olmalıdır. Frame Generation real render FPS-i artırmır və əlavə GPU yaddaşı tutur.
+
+## Məhdudiyyət
+
+Upstream RTX 4090 və 32 GB+ RAM sistemi ilə test edilib. 3050 Ti 4 GB / 23.6 GiB sistem üçün 30 FPS nəticəsi dərc edilməyib. Pagefile avtomatik idarəetmədə saxlanmalıdır; yaddaş ayrılması problemini azalda bilər, amma paging performansı kəskin zəiflədə bilər. VICE_TAY_FILE_BACKED_PAGES yalnız Wine üçündür və Windows profilində istifadə edilmir.
+
+F3 panelində Render FPS, Presented FPS və memory göstəricilərini ayrı yoxla. Loglar:
 
     %LOCALAPPDATA%\vice-tay\logs
-
-Yalnız qanuni istifadə hüququna malik olduğun oyun fayllarından istifadə et. Oyun dump-ları, firmware, açarlar və proprietary DLL-ləri GitHub-a yükləmə.

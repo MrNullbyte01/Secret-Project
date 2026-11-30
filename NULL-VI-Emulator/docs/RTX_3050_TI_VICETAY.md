@@ -1,75 +1,59 @@
-# RTX 3050 Ti: experimental Vice-Tay profile
+# RTX 3050 Ti: low-memory Vice-Tay profile
 
-This NULL VI helper launches the current public Vice-Tay CLI. It is not an emulator core, a GTA VI port, or a performance patch. It does not modify game files, drivers, registry values or GPU clocks.
+This helper launches the current public Vice-Tay CLI. It is not an emulator core, a GTA VI port, or a performance patch. It does not alter game binaries, drivers, registry values or GPU clocks.
 
-## Current upstream interface
+## Important current-upstream finding (2026-12-01)
 
-The current Vice-Tay README (checked 2026-11-30) documents:
+The current Vice-Tay source refuses the Series S profile. Its source comment says Series S starts on a white screen and, in a 2026-11-30 test, left the NVIDIA driver stuck until the PC froze. Therefore this profile deliberately does not pass --series-s and uses the Series X compatibility path.
 
-- Build: cargo build --locked --release -p vice-tay
-- Launch: vice-tay.exe play <game_scarlett_master.exe> [options]
-- Series S: --series-s
-- 1440p output: --res 1440
-- DLSS Super Resolution: --dlss performance
-- Frame generation: --framegen 2 --fg-type auto
-- Disable ray tracing: --set VICE_TAY_BVH_BUILDER=0
-- Remove an extra runtime cap: --fps 1000
-- Fetch AMD FSR 3 files on a card without DLSS frame generation: vice-tay.exe get-fsr
+The current source automatically chooses:
+- under 8 GiB VRAM: --res 1080to1440 resolves to 1080to1440 and --dlss auto resolves to Performance;
+- under 8 GiB VRAM: VICE_TAY_CARD_BUFFERS_MB=256;
+- eight physical CPU cores or fewer: VICE_TAY_PIPELINE_WORKERS=3.
 
-The wrapper uses these current CLI options.
+On this PC Windows reports 23.6 GiB RAM. Vice-Tay rounds this to 24 GiB, which misses its <24 GiB memory-conservative branch. The wrapper passes --set VICE_TAY_MACHINE_RAM_GB=23, --set VICE_TAY_MACHINE_CARD_GB=4 and --set VICE_TAY_MACHINE_CORES=8 (floor of measured physical GiB), activating the code's under-24-GiB settings: disable card buffer copies from 64 KiB, use in-place buffers, and 64 KiB window/tail settings. This is a conservative profile selector supported by the current source, not a claim that physical RAM has changed.
 
-## Build the current upstream checkout
+## Profile
 
-Follow the official instructions at https://github.com/TaynanGT/Vice-Tay. From the Vice-Tay source folder:
+Baseline (frame generation off):
+- --res 1080to1440 -> 1080to1440 on a 4 GiB card
+- --dlss performance: low-memory upscaling
+- --framegen 0 to measure real rendered FPS without the extra 1.5-2 GB frame-generation reservation
+- --set VICE_TAY_BVH_BUILDER=0
+- --set VICE_TAY_MACHINE_RAM_GB=23, --set VICE_TAY_MACHINE_CARD_GB=4 and --set VICE_TAY_MACHINE_CORES=8
+- no additional runtime frame cap (the game's own 30 FPS limit still applies)
 
-    cargo build --locked --release -p vice-tay
+Optional later test: add -EnableFrameGeneration. The wrapper fetches official NVIDIA Streamline/DLSS and AMD FidelityFX FSR 3 files, then starts at 2x with --fg-type auto. On RTX 30, current source chooses AMD FSR 3. FSR 3 requires DLSS upscaling to be active; that is why both SDK file sets are fetched. Frame generation consumes more GPU memory and does not increase true rendered FPS or input sampling.
 
-The executable should be at target/release/vice-tay.exe.
+## Build and run
 
-## Run from NULL VI
+Update the local Vice-Tay clone to its current upstream main first, then run from PowerShell:
 
-First do a dry run:
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build -DryRun
 
-    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayExe "D:\Vice-Tay\target\release\vice-tay.exe" -DryRun
-
-To rebuild the current local Vice-Tay checkout and then launch:
+After reviewing the command, baseline launch:
 
     .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build
 
-On an RTX 3050 Ti, --fg-type auto is expected to select AMD FSR 3 frame generation rather than DLSS Frame Generation. To fetch the official FSR files first, use -FetchFsr:
+Later, test generated frames:
 
-    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build -FetchFsr
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build -EnableFrameGeneration
 
-The script asks for explicit confirmation before starting the game. It never fetches FSR files unless -FetchFsr is supplied.
+To preload shaders during the run, add -PreloadShaders. The first preload can be long on an 8-core laptop and is optional.
 
-## What the profile means
+The script first asks for YES. It backs up %LOCALAPPDATA%\vice-tay\vice-tay-settings.txt with a timestamp, then changes only the saved F1 keys that could override this test profile (console, resolution, DLSS, frame generation, FG type and FPS cap). Other user settings are preserved. No settings are changed in DryRun.
 
-- Series S renders internally at 1280×720.
-- --res 1440 selects 2560×1440 output.
-- DLSS Performance is used for PC upscaling.
-- 2× frame generation with auto uses DLSS FG on RTX 40+ and AMD FSR 3 on older RTX cards.
-- VICE_TAY_BVH_BUILDER=0 disables the optional ray-tracing builder.
-- --fps 1000 removes an extra runtime cap; it does not remove the game's own 30 FPS limit.
+## Memory and expectations
 
-F3 opens the stats panel. Judge RENDER FPS separately from generated/presented FPS.
+The current Vice-Tay README describes an RTX 4090 test machine and 32 GiB+ RAM; a previous upstream test reached about 27.1 GB of game memory and another source path checks for about 52 GB combined RAM plus pagefile. This laptop has 4 GiB VRAM and 23.6 GiB RAM. Keep Windows' pagefile automatically managed; paging can prevent an allocation failure but can severely reduce performance. VICE_TAY_FILE_BACKED_PAGES is documented for Wine only, not native Windows, so this Windows script does not set it.
 
-## Hardware limits and honest target
+There is no published 3050 Ti benchmark. This is a best-effort low-memory profile, not a verified 30 FPS solution. The first goal is stable, measurable rendered FPS. Use F3 to record rendered FPS, presented FPS, memory and frame time separately.
 
-Target laptop: Intel Core i5-12450H (8 cores / 12 threads), RTX 3050 Ti Laptop GPU (4 GiB dedicated VRAM), 24 GiB RAM, Windows 11. The current upstream README documents an RTX 4090 test PC and 32 GiB or more RAM. Its measured runs were on that much faster system; no verified 3050 Ti benchmark is published.
+Logs: %LOCALAPPDATA%\vice-tay\logs.
 
-The upstream reports memory use peaking around 27 GiB in one playtest. This laptop has 24 GiB installed, so memory pressure and paging are likely. The GPU has only 4 GiB VRAM; no 4 GiB preset is documented. Keep the Windows page file enabled and system-managed, close other applications, and stop if Windows reports out-of-memory errors.
+## Upstream sources
 
-The goal is to test whether the laptop can approach 30 rendered FPS and whether 2× frame generation can raise the displayed frame count. It does not promise 30 rendered FPS, 60 presented FPS, or stable gameplay.
-
-## Troubleshooting
-
-- If the game reaches the menu but fails at world load, verify the game files against a trusted manifest for the exact build you own.
-- The first run stutters while shaders are translated. The upstream preload command can prepare shaders before gameplay.
-- Logs are under %LOCALAPPDATA%\vice-tay\logs.
-- Record the F3 stats panel and distinguish rendered FPS from generated/presented FPS.
-
-## Upstream
-
-- Vice-Tay: https://github.com/TaynanGT/Vice-Tay
-- Current upstream README: https://github.com/TaynanGT/Vice-Tay/blob/main/README.md
-- Use only game files and dependencies you are legally entitled to use. Do not commit game files, firmware, keys or proprietary SDK assets.
+- https://github.com/TaynanGT/Vice-Tay
+- https://github.com/TaynanGT/Vice-Tay/blob/main/apps/vice-tay/src/play.rs
+- https://github.com/TaynanGT/Vice-Tay/blob/main/vice-tay.example.toml
+- https://github.com/LooperSalty/AnyXboxX
