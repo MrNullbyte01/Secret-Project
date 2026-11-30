@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use anyhow::{Context, Result, bail};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::profile::Profile;
 use crate::system::Snapshot;
@@ -44,10 +44,12 @@ pub fn build_upstream() -> Result<()> {
 
 pub fn ensure_runtime(named: Option<&Path>) -> Result<PathBuf> {
     if let Some(path) = named {
+        let path = path.canonicalize().with_context(|| format!("resolving runtime {}", path.display()))?;
         anyhow::ensure!(path.is_file(), "the requested runtime does not exist: {}", path.display());
-        return Ok(path.to_path_buf());
+        return Ok(path);
     }
     if let Some(path) = std::env::var_os("NULL_VI_RUNTIME").map(PathBuf::from) {
+        let path = path.canonicalize().with_context(|| format!("resolving NULL_VI_RUNTIME {}", path.display()))?;
         anyhow::ensure!(path.is_file(), "NULL_VI_RUNTIME points to a missing file: {}", path.display());
         return Ok(path);
     }
@@ -63,47 +65,30 @@ fn execute(runtime: &Path, args: &[String], working_dir: &Path) -> Result<ExitSt
     let mut command = Command::new(runtime);
     command.args(args).current_dir(working_dir);
     info!("Launching {} {}", runtime.display(), args.join(" "));
-    let status = command.status().with_context(|| format!("starting {}", runtime.display()))?;
-    Ok(status)
+    Ok(command.status().with_context(|| format!("starting {}", runtime.display()))?)
 }
 
 pub fn shader_compile(runtime: &Path, game: &Path, jobs: usize) -> Result<()> {
     let folder = game_folder(game);
-    let args = vec![
-        "shaders".to_owned(),
-        folder.to_string_lossy().into_owned(),
-        "--jobs".to_owned(),
-        jobs.max(1).to_string(),
-    ];
+    let args = vec!["shaders".into(), folder.to_string_lossy().into_owned(), "--jobs".into(), jobs.max(1).to_string()];
     let status = execute(runtime, &args, &folder)?;
-    if !status.success() {
-        bail!("Vice-Tay shader translation exited with {status}");
-    }
+    if !status.success() { bail!("Vice-Tay shader translation exited with {status}"); }
     Ok(())
 }
 
 pub fn preload(runtime: &Path, game: &Path, jobs: usize) -> Result<()> {
     let folder = game_folder(game);
-    let args = vec![
-        "preload".to_owned(),
-        folder.to_string_lossy().into_owned(),
-        "--jobs".to_owned(),
-        jobs.max(1).to_string(),
-    ];
+    let args = vec!["preload".into(), folder.to_string_lossy().into_owned(), "--jobs".into(), jobs.max(1).to_string()];
     let status = execute(runtime, &args, &folder)?;
-    if !status.success() {
-        bail!("Vice-Tay shader/pipeline preload exited with {status}");
-    }
+    if !status.success() { bail!("Vice-Tay shader/pipeline preload exited with {status}"); }
     Ok(())
 }
 
 pub fn census(runtime: &Path, game: &Path) -> Result<()> {
     let folder = game_folder(game);
-    let args = vec!["census".to_owned(), folder.to_string_lossy().into_owned(), "--missing".to_owned()];
+    let args = vec!["census".into(), folder.to_string_lossy().into_owned(), "--missing".into()];
     let status = execute(runtime, &args, &folder)?;
-    if !status.success() {
-        bail!("Vice-Tay import census exited with {status}");
-    }
+    if !status.success() { bail!("Vice-Tay import census exited with {status}"); }
     Ok(())
 }
 
@@ -120,9 +105,5 @@ pub fn play_command(runtime: &Path, game: &Path, profile: &Profile, snapshot: &S
 }
 
 fn game_folder(game: &Path) -> PathBuf {
-    if game.is_dir() {
-        game.to_path_buf()
-    } else {
-        game.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
-    }
+    if game.is_dir() { game.to_path_buf() } else { game.parent().unwrap_or_else(|| Path::new(".")).to_path_buf() }
 }

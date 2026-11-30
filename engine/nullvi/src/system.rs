@@ -26,9 +26,9 @@ mod platform {
     use super::{GpuSnapshot, Snapshot};
     use anyhow::{Context, Result, bail};
     use std::mem::size_of;
-    use windows::Win32::Graphics::Dxgi::Common::{DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO};
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIAdapter3, IDXGIFactory1,
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+        DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter1, IDXGIAdapter3, IDXGIFactory1,
     };
     use windows::core::Interface;
 

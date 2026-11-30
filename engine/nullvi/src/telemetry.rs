@@ -49,12 +49,7 @@ fn write_sample(writer: &mut BufWriter<File>, elapsed_ms: u128, snapshot: &syste
     let mib = |bytes: u64| bytes / (1 << 20);
     let (name, dedicated, budget, usage) = snapshot.gpu.as_ref().map_or(
         (String::new(), 0, 0, 0),
-        |gpu| (
-            csv_field(&gpu.name),
-            mib(gpu.dedicated_bytes),
-            gpu.local_budget_bytes.map_or(0, mib),
-            gpu.local_usage_bytes.map_or(0, mib),
-        ),
+        |gpu| (csv_field(&gpu.name), mib(gpu.dedicated_bytes), gpu.local_budget_bytes.map_or(0, mib), gpu.local_usage_bytes.map_or(0, mib)),
     );
     writeln!(writer, "{},{},{},{},{},{},{}", elapsed_ms, mib(snapshot.ram_available_bytes), mib(snapshot.commit_available_bytes), name, dedicated, budget, usage)?;
     Ok(())
