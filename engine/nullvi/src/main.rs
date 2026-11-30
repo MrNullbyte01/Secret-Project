@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-mod profile;
-mod runtime;
-mod system;
-mod telemetry;
-
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
+use nullvi_engine::{profile, runtime, system, telemetry};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -20,52 +16,18 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Action {
-    /// Read the real Windows commit limit and the selected NVIDIA/DXGI adapter.
     Probe,
-    /// Print the tuned profile for the detected adapter without starting the game.
-    Profile {
-        #[arg(long, default_value_t = 8)]
-        physical_cores: usize,
-    },
-    /// Build the pinned Vice-Tay runtime from the recursive submodule.
+    Profile { #[arg(long, default_value_t = 8)] physical_cores: usize },
     Build,
-    /// Translate the title's shader containers into the upstream disk cache.
-    Shaders {
-        #[arg(long)]
-        game: PathBuf,
-        #[arg(long)]
-        runtime: Option<PathBuf>,
-        #[arg(long, default_value_t = 3)]
-        jobs: usize,
-    },
-    /// Translate shaders and warm previously observed D3D12 pipelines.
-    Preload {
-        #[arg(long)]
-        game: PathBuf,
-        #[arg(long)]
-        runtime: Option<PathBuf>,
-        #[arg(long, default_value_t = 3)]
-        jobs: usize,
-    },
-    /// Run the title with the conservative 4 GB-class profile and record memory telemetry.
+    Shaders { #[arg(long)] game: PathBuf, #[arg(long)] runtime: Option<PathBuf>, #[arg(long, default_value_t = 3)] jobs: usize },
+    Preload { #[arg(long)] game: PathBuf, #[arg(long)] runtime: Option<PathBuf>, #[arg(long, default_value_t = 3)] jobs: usize },
     Run {
-        #[arg(long)]
-        game: PathBuf,
-        #[arg(long)]
-        runtime: Option<PathBuf>,
-        #[arg(long, default_value_t = 8)]
-        physical_cores: usize,
-        /// Run upstream shader and pipeline preparation before starting the title.
-        #[arg(long)]
-        preload_shaders: bool,
+        #[arg(long)] game: PathBuf,
+        #[arg(long)] runtime: Option<PathBuf>,
+        #[arg(long, default_value_t = 8)] physical_cores: usize,
+        #[arg(long)] preload_shaders: bool,
     },
-    /// Run the upstream PE import census against the title folder.
-    Census {
-        #[arg(long)]
-        game: PathBuf,
-        #[arg(long)]
-        runtime: Option<PathBuf>,
-    },
+    Census { #[arg(long)] game: PathBuf, #[arg(long)] runtime: Option<PathBuf> },
 }
 
 fn main() -> Result<()> {
@@ -82,8 +44,7 @@ fn main() -> Result<()> {
         }
         Action::Profile { physical_cores } => {
             let snapshot = system::collect()?;
-            let selected = profile::for_machine(&snapshot, physical_cores);
-            println!("{}", selected.describe(&snapshot));
+            println!("{}", profile::for_machine(&snapshot, physical_cores).describe(&snapshot));
             print_memory_warning(&snapshot);
         }
         Action::Build => runtime::build_upstream()?,
@@ -101,7 +62,6 @@ fn main() -> Result<()> {
             validate_game(&game)?;
             let snapshot = system::collect()?;
             print_memory_warning(&snapshot);
-
             let selected = profile::for_machine(&snapshot, physical_cores);
             info!("{}", selected.one_line());
             if snapshot.gpu.as_ref().is_none_or(|gpu| gpu.vendor_id != 0x10de) {

@@ -58,12 +58,7 @@ mod platform {
             bail!("GlobalMemoryStatusEx failed; cannot read physical RAM or Windows commit limit");
         }
         anyhow::ensure!(size_of::<MemoryStatusEx>() == 64, "unexpected MEMORYSTATUSEX layout");
-        Ok((
-            status.ull_total_phys,
-            status.ull_avail_phys,
-            status.ull_total_page_file,
-            status.ull_avail_page_file,
-        ))
+        Ok((status.ull_total_phys, status.ull_avail_phys, status.ull_total_page_file, status.ull_avail_page_file))
     }
 
     fn adapter_name(desc: &windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1) -> String {
@@ -76,16 +71,14 @@ mod platform {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.context("CreateDXGIFactory1")?;
         let mut cards = Vec::new();
         for index in 0..32 {
-            // DXGI returns an error when the adapter index is past the last adapter.
             let adapter: IDXGIAdapter1 = match unsafe { factory.EnumAdapters1(index) } {
                 Ok(value) => value,
                 Err(_) => break,
             };
             let desc = unsafe { adapter.GetDesc1() }.context("IDXGIAdapter1::GetDesc1")?;
-            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 != 0 {
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
                 continue;
             }
-
             let local = unsafe { adapter.cast::<IDXGIAdapter3>() }.ok().and_then(|adapter3| {
                 let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
                 // SAFETY: QueryVideoMemoryInfo fills the local segment snapshot.
@@ -119,14 +112,13 @@ mod platform {
 
     pub fn collect() -> Result<Snapshot> {
         let (ram_total_bytes, ram_available_bytes, commit_limit_bytes, commit_available_bytes) = windows_memory()?;
-        let gpu = choose_adapter(read_adapters()?);
         Ok(Snapshot {
             ram_total_bytes,
             ram_available_bytes,
             commit_limit_bytes,
             commit_available_bytes,
             logical_processors: std::thread::available_parallelism().map_or(1, |n| n.get()),
-            gpu,
+            gpu: choose_adapter(read_adapters()?),
         })
     }
 }
@@ -135,7 +127,6 @@ mod platform {
 mod platform {
     use super::Snapshot;
     use anyhow::{Result, bail};
-
     pub fn collect() -> Result<Snapshot> {
         bail!("NULL-VI's hardware probe requires Windows 10/11 and DXGI. Build/test policy logic on other systems only.")
     }

@@ -2,7 +2,7 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Command, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -56,17 +56,7 @@ fn write_sample(writer: &mut BufWriter<File>, elapsed_ms: u128, snapshot: &syste
             gpu.local_usage_bytes.map_or(0, mib),
         ),
     );
-    writeln!(
-        writer,
-        "{},{},{},{},{},{},{}",
-        elapsed_ms,
-        mib(snapshot.ram_available_bytes),
-        mib(snapshot.commit_available_bytes),
-        name,
-        dedicated,
-        budget,
-        usage
-    )?;
+    writeln!(writer, "{},{},{},{},{},{},{}", elapsed_ms, mib(snapshot.ram_available_bytes), mib(snapshot.commit_available_bytes), name, dedicated, budget, usage)?;
     Ok(())
 }
 

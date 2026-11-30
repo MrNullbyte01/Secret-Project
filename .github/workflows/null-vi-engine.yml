@@ -21,6 +21,8 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
+      - name: Format NULL-VI
+        run: cargo fmt --manifest-path engine/nullvi/Cargo.toml -- --check
       - name: Test NULL-VI profile policy
         run: cargo test --manifest-path engine/nullvi/Cargo.toml
       - name: Build NULL-VI manager
