@@ -19,12 +19,17 @@ int main(int argc, char** argv) {
     try {
         nullvi::GpuContext gpu;
         gpu.initialize();
-        std::cout << "NULL-VI native D3D12 host 0.1.0\nAdapter: "
+        std::cout << "NULL-VI native D3D12 host 0.2.0\nAdapter: "
                   << nullvi::utf8(gpu.adapterName()) << "\n";
         std::cout << "Vendor ID: 0x" << std::hex << gpu.vendorId() << std::dec
                   << "\nD3D feature level: "
                   << std::hex << static_cast<unsigned>(gpu.featureLevel())
                   << std::dec << "\n";
+        const auto shaderModel = static_cast<unsigned>(gpu.shaderModel());
+        std::cout << "Shader Model: " << (shaderModel >> 4)
+                  << "." << (shaderModel & 0x0f) << "\n";
+        std::cout << "Mesh Shader tier: "
+                  << static_cast<unsigned>(gpu.meshShaderTier()) << "\n";
         mib("Dedicated VRAM reported:", gpu.memory().dedicatedBytes);
         mib("DXGI local budget:", gpu.memory().localBudgetBytes);
         mib("Current local usage:", gpu.memory().localUsageBytes);
@@ -34,7 +39,9 @@ int main(int argc, char** argv) {
         mib("Transient ceiling:", gpu.plan().transientBytes);
         mib("Uncommitted safety margin:", gpu.plan().safetyBytes);
 
-        if (argc >= 3 && std::string(argv[1]) == "--compile") {
+        const bool compileMode =
+            argc >= 3 && std::string(argv[1]) == "--compile";
+        if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
                 ? std::wstring(argv[3], argv[3] + std::char_traits<char>::length(argv[3]))
@@ -47,8 +54,13 @@ int main(int argc, char** argv) {
             std::cout << "DXIL: " << result.bytecode.string()
                       << (result.cacheHit ? " (cache hit)\n" : " (compiled)\n");
         } else {
-            std::cout << "GPU bootstrap and memory policy: OK\n"
-                      << "Compile HLSL: nullvi-host.exe --compile <file.hlsl> [profile] [entry]\n";
+            if (!gpu.supportsViceTayRequirements()) {
+                std::cerr
+                    << "Unsupported D3D12 adapter: Vice-Tay needs Shader Model 6.6 "
+                    << "and Mesh Shader Tier 1. This GPU/driver did not report both.\n";
+                return 2;
+            }
+            std::cout << "D3D12, Shader Model 6.6 and Mesh Shader preflight: OK\n";
         }
         return 0;
     } catch (const std::exception& e) {
