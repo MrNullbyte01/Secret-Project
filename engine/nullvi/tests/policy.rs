@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use nullvi_engine::profile::{for_machine, GIB};
+use nullvi_engine::profile::{GIB, for_machine};
 use nullvi_engine::system::{GpuSnapshot, Snapshot};
 
 fn snapshot(ram_gib: u64, vram_gib: u64) -> Snapshot {
