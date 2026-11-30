@@ -1,68 +1,53 @@
-# NULL VI Emulator — Milestone 01
+# NULL VI Compatibility Console
 
-**Status:** erkən launcher/monitorinq prototipi. Bu layihə hələ Xbox emulator nüvəsi deyil və GTA VI-nı müstəqil şəkildə işə sala bilməz.
+**Versiya:** 0.2.0  
+**Status:** Windows üçün köməkçi launcher və hardware yoxlayıcısı — **Xbox emulator nüvəsi və GTA VI portu deyil**.
 
-## Məqsəd
+NULL VI kompüter göstəricilərini oxuyur, seçdiyin qovluqları yoxlayır, hardware hesabatı yaradır və rəsmi AnyXboxX launcher proqramını açır. GTA VI, Xbox firmware-i, açarlar və müəllif hüquqları ilə qorunan oyun faylları daxil deyil. Oyun fayllarına, Windows registry-sinə, driver-lərə, enerji parametrlərinə və GPU tezliklərinə müdaxilə etmir.
 
-NULL VI ilk mərhələdə Windows 11 üçün aşağıdakıları verir:
+## Hədəf kompüter
+- Intel Core i5-12450H
+- NVIDIA GeForce RTX 3050 Ti Laptop GPU (4 GB VRAM)
+- 24 GB RAM
+- Windows 11 x64
 
-- CPU, RAM və NVIDIA GPU monitorinqi;
-- NVIDIA GPU istifadə faizi, VRAM istifadəsi və temperaturu (`nvidia-smi` vasitəsilə);
-- AnyXboxX kimi ayrıca quraşdırılmış runtime-ı seçmək və komanda arqumentləri ilə başlatmaq;
-- 720p çıxış üçün eksperimental profil və upstream README-də göstərilən 1080p çıxış arqumenti;
-- Parametrləri `config.json`-da saxlamaq və hadisələri `null_vi.log` faylına yazmaq.
+## Reallıq yoxlaması
 
-## Sənin hədəf sistemin
+AnyXboxX sənədlərində AVX2 dəstəkli CPU, Windows 10/11 x64, Direct3D 12, Shader Model 6.6 və Mesh Shader dəstəyi olan GPU (NVIDIA RTX 20 və ya daha yeni), 32 GB RAM tövsiyəsi və sistem diskində 30 GB-dan artıq boş yer göstərilir. Sənədləşdirilən aşağı VRAM profilləri 8 GB və 12 GB-dır; **4 GB üçün rəsmi profil yoxdur**. Upstream performans ölçmələri RTX 4070 SUPER və Core i7-13700KF sistemində aparılıb, RTX 3050 Ti-də yox.
 
-- CPU: Intel Core i5-12450H
-- GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU, 4 GB VRAM
-- RAM: 24 GB
-- OS: Windows 11
+RTX 3050 Ti RTX 30 ailəsinə daxildir, amma 4 GB VRAM və 24 GB RAM səbəbindən bu konfiqurasiya **eksperimental və rəsmi dəstəksizdir**. Proqram oyunun açılacağına və ya müəyyən FPS verəcəyinə zəmanət vermir. Mövcud olmayan 4 GB emulator profili uydurmur.
 
-## Quraşdırma
+## Quraşdırma və işə salma
 
-1. ZIP-i çıxart.
-2. Python 3.10 və ya daha yeni versiyanı quraşdır (Windows üçün `python.org`-dan; quraşdırarkən **Add Python to PATH** seç).
-3. `INSTALL.bat` faylını işə sal.
-4. Sonra `RUN.bat` faylını aç.
+PowerShell-də bu əmrləri icra et:
 
-Alternativ olaraq terminalda:
+    py -m pip install -r requirements.txt
+    py null_vi_launcher.py
 
-```powershell
-py -m pip install -r requirements.txt
-py null_vi_launcher.py
-```
+Alternativ olaraq INSTALL.bat, sonra RUN.bat faylını aç.
 
-## Runtime qoşmaq
+## İstifadə
+1. AnyXboxX-in rəsmi Releases səhifəsindən anyxboxx-launcher.exe faylını endir və yanaşı verilən .sha256 faylı ilə SHA-256 dəyərini yoxla.
+2. Rəsmi AnyXboxX repozitoriyasını clone et. Seçdiyin release-in aktual təlimatına əməl et; həmin release tələb edirsə submodule-ları initialize et.
+3. NULL VI daxilində rəsmi launcher .exe faylını, third_party/victory/Cargo.toml faylı olan AnyXboxX source qovluğunu və game_scarlett_master.exe faylı olan şəxsi oyun qovluğunu seç.
+4. **Rəsmi AnyXboxX launcher-ını aç** düyməsinə bas. NULL VI oyun qovluğunun yolunu clipboard-a köçürəcək. Upstream launcher-ın Game folder səhifəsində həmin qovluğu seç.
+5. Rust, MSVC, GPU imkanları, disk yeri və oyun qovluğu üçün son yoxlamanı rəsmi AnyXboxX Setup səhifəsində et. NULL VI hesabatı həmin yoxlamaları əvəz etmir.
 
-1. `AnyXboxX` layihəsini yalnız onun rəsmi GitHub deposundan əldə et və qurma təlimatlarına əməl et.
-2. Özünə qanuni şəkildə məxsus oyun/build fayllarından istifadə et. Launcher heç bir oyun faylı, açar və ya firmware daxil etmir.
-3. NULL VI-də runtime executable (`anyxboxx.exe`) yolunu seç.
-4. Runtime-ın öz sənədlərində göstərilən iş qovluğunu və arqumentləri daxil et.
-5. Əvvəlcə `run` kimi minimal arqumentlərlə test et. Digər profillər eksperimentaldır və həmin build-də yoxlanmalıdır.
+Oyun faylları bu repozitoriyada yoxdur. Yalnız qanuni istifadə hüququna malik olduğun nüsxədən istifadə et. Oyun fayllarını, firmware, açarları, Streamline SDK DLL-lərini və şəxsi dump-ları repozitoriyaya yükləmə.
 
-## Performans barədə vacib qeyd
+## Testlər
 
-Yüksək səviyyəli GPU ilə bildirilən emulator test nəticələri RTX 3050 Ti 4 GB / i5-12450H sisteminə köçürülə bilməz. 24 GB RAM və 4 GB VRAM ciddi məhdudiyyətlərdir. **40–60 FPS hazırda təsdiqlənmiş nəticə deyil və vəd edilmir.**
-
-NULL VI bu mərhələdə Windows-da gizli parametrləri, registry-ni, driver-i və ya oyun fayllarını dəyişmir; overclock etmir və fon proseslərini avtomatik bağlamır.
+    py -m unittest discover -s tests -v
 
 ## Fayllar
+- null_vi_launcher.py — Tkinter interfeysi və AnyXboxX launcher-ına keçid
+- hardware.py — sistem telemetriyası və hardware yoxlamaları
+- tests/ — parser və aşkarlama testləri
+- docs/RTX_3050_TI.md — hədəf hardware məhdudiyyətləri və ehtiyatlı sınaq planı
+- CHANGELOG.md — versiya tarixçəsi
 
-- `null_vi_launcher.py` — GUI və monitorinq
-- `config.json` — runtime parametrləri (ilk işə salınmada yaranır)
-- `null_vi.log` — runtime və diaqnostika jurnalı
-- `requirements.txt` — Python asılılığı
+NULL_VI_Emulator_v0.1.0.zip köhnə prototipdir və 0.2.0 versiyasını əhatə etmir.
 
-## Məlum məhdudiyyətlər
-
-- FPS overlay və frametime capture hələ yoxdur.
-- GPU telemetriyası üçün NVIDIA driver quraşdırmasında `nvidia-smi` əlçatan olmalıdır.
-- CPU temperaturu hazırda göstərilmir.
-- AnyXboxX runtime-ı bu ZIP-in içində deyil.
-- Hər hansı runtime parametri upstream layihənin öz sənədi ilə uyğunlaşdırılmalıdır.
-
-## Mənbələr
-
-- AnyXboxX: https://github.com/LooperSalty/AnyXboxX
-- Rockstar GTA VI platform information: https://support.rockstargames.com/articles/4QfG4FmZCf5W1gS8jy4UVT/grand-theft-auto-vi-platform-editions-and-versions
+## Upstream layihələr
+- AnyXboxX — Xbox Series uyğunluq prototipi
+- Vice-Tay — VIctory əsaslı ayrıca NVIDIA build-i; onun README sənədində RTX 4090 test sistemi və 32 GB+ RAM göstərilir
