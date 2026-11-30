@@ -12,12 +12,13 @@ Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay d
 - 4 GB VRAM sinfi üçün dinamik yaddaş siyasəti: local budget-in 25%-i ehtiyat saxlanılır, cari boş budget-in maksimum 85%-i istifadə planına daxil edilir, upload limiti 256 MiB, transient limiti 384 MiB.
 - D3D12 committed-resource allocator: buffer və 2D texture yaradır, hər allocation-dan əvvəl canlı DXGI local budget-i yenidən oxuyur və RAII ilə resurs buraxılmasını izləyir.
 - 32 MiB-lıq təkrar istifadə edilən D3D12 default heap arena: aligned placed buffer/texture yaradır, boş sahələri izləyir və resurs buraxılanda birləşdirir.
+- Guest GPU virtual address xəritəsi: guest ünvanlarını host D3D12 buffer GPU VA-sına çevirir; overlap, overflow və sərhəddən kənar girişləri rədd edir.
 - Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası və SHA-256 shader cache.
 - D3D12 root signature və Graphics Pipeline State Object yaradılması.
 - Həqiqi off-screen triangle draw: command queue, fence və GPU readback yoxlaması.
 - Yaddaş siyasəti üçün C++ unit testləri.
 
-Placed heap hazırda məhdud ilkin arena-dır, tam Xbox memory manager deyil. GPU command-ləri resursdan istifadə etməyi bitirmədən həmin resursu buraxmaq olmaz. Xbox GPU virtual address, aliasing barrier, residency paging və çoxsaylı heap pool hələ yoxdur.
+Placed heap hazırda məhdud ilkin arena-dır, tam Xbox memory manager deyil. GPU command-ləri resursdan istifadə etməyi bitirmədən həmin resursu buraxmaq olmaz. Guest GPU VA xəritəsi hələ yalnız buffer resurslarını çevirən ilkin mexanizmdir; Xbox page-table və residency emulyasiyası deyil. Aliasing barrier, residency paging və çoxsaylı heap pool hələ yoxdur.
 
 ## Build və test (Windows 10/11, Visual Studio 2022)
 
