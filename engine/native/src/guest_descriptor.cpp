@@ -1,6 +1,7 @@
 #include "nullvi/guest_descriptor.hpp"
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace nullvi {
 namespace {
@@ -106,6 +107,7 @@ void GuestDescriptorTable::registerBuffer(
     ResourceEntry entry{};
     entry.resource = resource;
     entry.byteWidth = desc.Width;
+    entry.flags = desc.Flags;
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (!resources_.emplace(resourceId, std::move(entry)).second) {
@@ -167,6 +169,9 @@ DescriptorAllocation GuestDescriptorTable::createBufferView(
     } else {
         if (destinationHeap.heap()->GetDesc().Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
             throw std::invalid_argument("UAV requires a CBV/SRV/UAV destination heap.");
+        }
+        if ((entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
+            throw std::invalid_argument("Guest UAV references a buffer not created with ALLOW_UNORDERED_ACCESS.");
         }
         D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
         uav.Format = format;
