@@ -41,7 +41,7 @@ std::array<std::byte, nullvi::GuestDescriptorBytes> makeGuestBufferDescriptor(
     std::array<std::byte, nullvi::GuestDescriptorBytes> bytes{};
     put32(bytes, 0, nullvi::GuestDescriptorMagic);
     put16(bytes, 4, 1);
-    bytes[6] = static_cast<std::byte>(kind);
+    bytes[6] = static_cast<std::byte>(static_cast<std::uint8_t>(kind));
     bytes[7] = static_cast<std::byte>(1); // buffer
     put32(bytes, 8, static_cast<std::uint32_t>(nullvi::GuestBufferFormat::Structured));
     put32(bytes, 12, resourceId);
