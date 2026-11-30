@@ -1,4 +1,5 @@
 #include "nullvi/gpu_context.hpp"
+#include "nullvi/guest_descriptor.hpp"
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/gpu_va_space.hpp"
 #include "nullvi/pipeline.hpp"
@@ -7,6 +8,8 @@
 #include "nullvi/resource_allocator.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include <iostream>
+#include <array>
+#include <cstddef>
 #include <iomanip>
 #include <filesystem>
 #include <stdexcept>
@@ -20,6 +23,32 @@ void mib(const char* label, std::uint64_t bytes) {
     std::cout << std::left << std::setw(28) << label
               << std::right << std::fixed << std::setprecision(1)
               << (static_cast<double>(bytes) / MiB) << " MiB\n";
+}
+void put16(std::array<std::byte, nullvi::GuestDescriptorBytes>& bytes,
+           std::size_t offset, std::uint16_t value) {
+    bytes[offset] = static_cast<std::byte>(value & 0xffu);
+    bytes[offset + 1] = static_cast<std::byte>((value >> 8) & 0xffu);
+}
+void put32(std::array<std::byte, nullvi::GuestDescriptorBytes>& bytes,
+           std::size_t offset, std::uint32_t value) {
+    for (unsigned i = 0; i < 4; ++i)
+        bytes[offset + i] = static_cast<std::byte>((value >> (i * 8)) & 0xffu);
+}
+std::array<std::byte, nullvi::GuestDescriptorBytes> makeGuestBufferDescriptor(
+    nullvi::GuestDescriptorKind kind, std::uint32_t resourceId,
+    std::uint32_t firstElement, std::uint32_t elementCount,
+    std::uint32_t stride) {
+    std::array<std::byte, nullvi::GuestDescriptorBytes> bytes{};
+    put32(bytes, 0, nullvi::GuestDescriptorMagic);
+    put16(bytes, 4, 1);
+    bytes[6] = static_cast<std::byte>(kind);
+    bytes[7] = static_cast<std::byte>(1); // buffer
+    put32(bytes, 8, static_cast<std::uint32_t>(nullvi::GuestBufferFormat::Structured));
+    put32(bytes, 12, resourceId);
+    put32(bytes, 16, firstElement);
+    put32(bytes, 20, elementCount);
+    put32(bytes, 24, stride);
+    return bytes;
 }
 }
 
@@ -61,6 +90,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--va-smoke";
         const bool descriptorMode =
             argc >= 2 && std::string(argv[1]) == "--descriptor-smoke";
+        const bool guestDescriptorMode =
+            argc >= 2 && std::string(argv[1]) == "--guest-descriptor-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -189,6 +220,53 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
+        } else if (guestDescriptorMode) {
+            nullvi::PlacedHeapArena resourceArena(gpu.device(), gpu.adapter());
+            auto backing = resourceArena.allocateBuffer(
+                1ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            nullvi::DescriptorHeapArena destination(
+                gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 16, true);
+            nullvi::GuestDescriptorTable guestTable;
+            guestTable.registerBuffer(77, backing.get());
+
+            const auto srvWire = makeGuestBufferDescriptor(
+                nullvi::GuestDescriptorKind::SrvBuffer, 77, 4, 64, 16);
+            const auto uavWire = makeGuestBufferDescriptor(
+                nullvi::GuestDescriptorKind::UavBuffer, 77, 128, 32, 16);
+            auto srvAllocation = guestTable.createBufferView(srvWire, destination);
+            auto uavAllocation = guestTable.createBufferView(uavWire, destination);
+            if (destination.liveCount() != 2 || guestTable.resourceCount() != 1) {
+                throw std::runtime_error("Guest descriptor translation did not allocate expected host descriptors.");
+            }
+
+            auto outOfBounds = makeGuestBufferDescriptor(
+                nullvi::GuestDescriptorKind::SrvBuffer, 77, 65530, 64, 16);
+            bool boundsRejected = false;
+            try { (void)guestTable.createBufferView(outOfBounds, destination); }
+            catch (const std::exception&) { boundsRejected = true; }
+            if (!boundsRejected) {
+                throw std::runtime_error("Guest descriptor translator accepted an out-of-bounds buffer view.");
+            }
+
+            auto unknownResource = makeGuestBufferDescriptor(
+                nullvi::GuestDescriptorKind::SrvBuffer, 999, 0, 4, 16);
+            bool unknownRejected = false;
+            try { (void)guestTable.createBufferView(unknownResource, destination); }
+            catch (const std::exception&) { unknownRejected = true; }
+            if (!unknownRejected) {
+                throw std::runtime_error("Guest descriptor translator accepted an unknown resource ID.");
+            }
+
+            srvAllocation.reset();
+            uavAllocation.reset();
+            if (destination.liveCount() != 0 || destination.freeCount() != destination.capacity()) {
+                throw std::runtime_error("Guest descriptor host allocations did not release cleanly.");
+            }
+            if (!guestTable.unregisterResource(77) || guestTable.resourceCount() != 0) {
+                throw std::runtime_error("Guest descriptor resource unregister failed.");
+            }
+            std::cout << "NULL-VI guest wire descriptor -> D3D12 SRV/UAV translation, bounds and resource-ID checks: OK\\n";
         } else if (descriptorMode) {
             constexpr std::uint32_t DescriptorCount = 64;
             nullvi::DescriptorHeapArena descriptors(
