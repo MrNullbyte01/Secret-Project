@@ -56,7 +56,7 @@ DescriptorHeapArena::DescriptorHeapArena(
     }
     device_ = device;
     if (type < D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
-        type > D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) {
+        type >= D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES) {
         throw std::invalid_argument("Unsupported D3D12 descriptor heap type.");
     }
     if (shaderVisible &&
@@ -177,7 +177,9 @@ void DescriptorHeapArena::writeConstantBufferView(
     constexpr UINT64 CbvAlignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
     if (desc.BufferLocation == 0 || desc.SizeInBytes == 0 ||
         (desc.BufferLocation % CbvAlignment) != 0 ||
-        (desc.SizeInBytes % CbvAlignment) != 0) {
+        (desc.SizeInBytes % CbvAlignment) != 0 ||
+        desc.SizeInBytes > D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16u ||
+        desc.BufferLocation > UINT64_MAX - desc.SizeInBytes) {
         throw std::invalid_argument("CBV address and size must be non-zero and 256-byte aligned.");
     }
     device_->CreateConstantBufferView(&desc, allocation.handle_.cpu);
@@ -188,6 +190,22 @@ void DescriptorHeapArena::writeSampler(
     const D3D12_SAMPLER_DESC& desc) const {
     validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     device_->CreateSampler(&desc, allocation.handle_.cpu);
+}
+
+void DescriptorHeapArena::writeRenderTargetView(
+    const DescriptorAllocation& allocation, ID3D12Resource* resource,
+    const D3D12_RENDER_TARGET_VIEW_DESC* desc) const {
+    validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    if (!resource) throw std::invalid_argument("RTV requires a backing resource.");
+    device_->CreateRenderTargetView(resource, desc, allocation.handle_.cpu);
+}
+
+void DescriptorHeapArena::writeDepthStencilView(
+    const DescriptorAllocation& allocation, ID3D12Resource* resource,
+    const D3D12_DEPTH_STENCIL_VIEW_DESC* desc) const {
+    validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+    if (!resource) throw std::invalid_argument("DSV requires a backing resource.");
+    device_->CreateDepthStencilView(resource, desc, allocation.handle_.cpu);
 }
 
 } // namespace nullvi
