@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use nullvi_engine::{profile, runtime, system, telemetry};
+use nullvi_engine::{native, profile, runtime, system, telemetry};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -26,6 +26,14 @@ enum Action {
         physical_cores: usize,
     },
     Build,
+    CompileHlsl {
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long, default_value = "ps_6_0")]
+        profile: String,
+        #[arg(long, default_value = "ps_main")]
+        entry: String,
+    },
     Shaders {
         #[arg(long)]
         game: PathBuf,
@@ -81,6 +89,11 @@ fn main() -> Result<()> {
             print_memory_warning(&snapshot);
         }
         Action::Build => runtime::build_upstream()?,
+        Action::CompileHlsl {
+            source,
+            profile,
+            entry,
+        } => native::compile_hlsl(&source, &profile, &entry)?,
         Action::Shaders {
             game,
             runtime: named,
@@ -119,6 +132,8 @@ fn main() -> Result<()> {
                     "An NVIDIA adapter was not selected. The profile is experimental on this GPU."
                 );
             }
+            // Do not start the game if our independent native D3D12 probe fails.
+            runtime::native_preflight()?;
             let exe = runtime::ensure_runtime(named.as_deref())?;
             if preload_shaders {
                 runtime::preload(&exe, &game, selected.pipeline_workers)?;
