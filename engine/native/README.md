@@ -1,6 +1,6 @@
 # NULL-VI Native D3D12 Host
 
-**Status: 0.3.0 native graphics foundation. This is not yet a complete Xbox emulator or a GTA VI compatibility runtime.**
+**Status: 0.4.0 native graphics foundation. This is not yet a complete Xbox emulator or a GTA VI compatibility runtime.**
 
 This is the independently authored Windows graphics/host subsystem of NULL-VI. It is separate from the pinned Xbox compatibility runtime in engine/vendor/vice-tay.
 
@@ -12,35 +12,32 @@ This is the independently authored Windows graphics/host subsystem of NULL-VI. I
 - Conservative 4 GB-class memory policy with dynamic budget awareness: 25% budget reserve, 85% of currently available local budget ceiling, upload ceiling 256 MiB and transient ceiling 384 MiB.
 - DXC command-line HLSL-to-DXIL compilation.
 - SHA-256 content-addressed shader cache using Windows CNG.
-- Diagnostic D3D12 root-signature and graphics Pipeline State Object creation from compiled vertex/pixel shaders.
+- Diagnostic D3D12 root-signature and graphics Pipeline State Object creation.
+- Actual off-screen triangle draw, command-queue submission, fence synchronization and CPU readback validation.
 - Unit tests for budget limits and exhausted-budget behavior.
 
 The memory limits are ceilings, not pre-allocations. They are not a replacement for a future allocator that observes budget changes and releases resources under pressure.
 
 ## Build and test (Windows 10/11, Visual Studio 2022)
 
-~~~
+~~~powershell
 cmake -S engine/native -B engine/native/build -A x64
 cmake --build engine/native/build --config Release --parallel
 ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe
 ~~~
 
-## Shader compile and pipeline smoke test
+## Compile, pipeline and render smoke tests
 
-Install Microsoft's DirectX Shader Compiler (DXC) and put dxc.exe on PATH, or set NULLVI_DXC_PATH to its full path. The command compiles an HLSL entry point to DXIL and stores the result in a SHA-256 cache:
+Install Microsoft's DirectX Shader Compiler (DXC) and put dxc.exe on PATH, or set NULLVI_DXC_PATH to its full path. The diagnostic HLSL file contains a vertex and pixel shader. The commands below compile DXIL, create a graphics PSO, then submit a real draw and verify that non-clear pixels return from GPU readback:
 
-~~~
+~~~powershell
 .\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
-~~~
-
-Create both diagnostic shader stages and ask the actual D3D12 driver to build a graphics PSO:
-
-~~~
 .\engine\nullvi\target\release\nullvi.exe pipeline-smoke --source .\engine\native\shaders\diagnostic.hlsl
+.\engine\nullvi\target\release\nullvi.exe render-smoke --source .\engine\native\shaders\diagnostic.hlsl
 ~~~
 
-The PSO smoke test validates our native HLSL-to-DXIL path and driver pipeline creation. It does not render a frame and does not translate proprietary Xbox shader containers, RDNA 2 machine code or the game's shader metadata.
+The render test creates a 128x128 off-screen render target, draws a triangle, waits for a D3D12 fence, reads the texture back and counts non-clear pixels. This validates our native HLSL-to-DXIL and D3D12 execution path on the active adapter. It does not render GTA VI or translate proprietary Xbox shader containers, RDNA 2 machine code or the game's shader metadata.
 
 ## RTX 3050 Ti policy
 
