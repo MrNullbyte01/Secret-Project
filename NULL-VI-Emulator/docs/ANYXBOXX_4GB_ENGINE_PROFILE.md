@@ -21,7 +21,7 @@ The runner applies these values after AnyXboxX's measured Windows/NVIDIA profile
 
 | Setting | Value |
 |---|---:|
-| `VICTORY_OUTPUT` | `1280x720` |
+| `VICTORY_OUTPUT` | `1920x1080` output (`1280x720` internal render) |
 | `VICTORY_CARD_WINDOWS_MB` | `256` |
 | `VICTORY_CARD_BUFFERS_MB` | `256` |
 | `VICTORY_CARD_BUFFERS_MIN_KB` | unset |
