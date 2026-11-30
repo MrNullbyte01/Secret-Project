@@ -12,6 +12,7 @@ add_library(nullvi_core
   src/placed_heap.cpp
   src/gpu_va_space.cpp
   src/descriptor_heap.cpp
+  src/guest_descriptor.cpp
   src/shader_compiler.cpp
   src/pipeline.cpp
   src/render_probe.cpp
@@ -34,4 +35,15 @@ if(BUILD_TESTING)
   target_include_directories(nullvi-policy-tests PRIVATE include)
   target_compile_features(nullvi-policy-tests PRIVATE cxx_std_20)
   add_test(NAME nullvi-memory-policy COMMAND nullvi-policy-tests)
+
+  add_executable(nullvi-guest-descriptor-tests
+    tests/guest_descriptor_tests.cpp
+    src/guest_descriptor.cpp
+    src/descriptor_heap.cpp
+  )
+  target_include_directories(nullvi-guest-descriptor-tests PRIVATE include)
+  target_compile_features(nullvi-guest-descriptor-tests PRIVATE cxx_std_20)
+  target_compile_definitions(nullvi-guest-descriptor-tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(nullvi-guest-descriptor-tests PRIVATE d3d12 dxgi dxguid)
+  add_test(NAME nullvi-guest-descriptor-parser COMMAND nullvi-guest-descriptor-tests)
 endif()
