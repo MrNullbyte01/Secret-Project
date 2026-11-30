@@ -2,7 +2,7 @@
 
 NULL-VI iki ayrı qatdan ibarətdir:
 
-1. **Öz native D3D12 host-umuz (engine/native)** — C++20 ilə yazılmış DXGI adapter seçimi, D3D12 device yaradılması, Shader Model/Mesh Shader capability probe, dinamik VRAM budget monitorinqi, 4 GB sinif kartlar üçün yaddaş siyasəti, SHA-256 cache-li DXC HLSL→DXIL compiler və test Graphics PSO yaradılması.
+1. **Öz native D3D12 host-umuz (engine/native)** — C++20 ilə yazılmış DXGI adapter seçimi, D3D12 device yaradılması, Shader Model/Mesh Shader capability probe, dinamik VRAM budget monitorinqi, 4 GB sinif kartlar üçün yaddaş siyasəti, SHA-256 cache-li DXC HLSL→DXIL compiler, Graphics PSO və off-screen draw/readback testi.
 2. **Xbox uyğunluq runtime-ı (engine/vendor/vice-tay)** — Vice-Tay-ın cf15675e544645fe566e57f946ae4771a6378755 commit-inə bağlanmış recursive submodule. Xbox title loader, HLE, D3D12 uyğunluq qatı və oyuna məxsus shader translation hələ upstream VIctory/Vice-Tay kodudur. Rust supervisor iki hissəni build edir, GPU profilini seçir, shader/pipeline hazırlayır və RAM/VRAM telemetry yazır.
 
 C++ host-un source-u bu repoda özümüz yazdığımız koddur. Vice-Tay və AnyXboxX yalnız açıq arxitektura nümunəsi kimi istifadə olunub. Third-party qeydləri engine/native/THIRD_PARTY_NOTICES.md faylındadır; submodule öz GPL lisenziyasını və tarixçəsini saxlayır.
@@ -21,21 +21,17 @@ cargo build --release --manifest-path .\engine\nullvi\Cargo.toml
 
 nullvi build əvvəlcə öz native C++/D3D12 host-umuzu, sonra tam pinned Vice-Tay Rust runtime-ını compile edir. Bütün GitHub Actions build/test addımları keçəndə Windows x64 executable-ləri artifact kimi yüklənir.
 
-## Native HLSL compiler və graphics pipeline testi
+## Native shader compile, pipeline və render testləri
 
-Microsoft DXC dxc.exe PATH-də olmalıdır və ya NULLVI_DXC_PATH dəyişəni ilə göstərilməlidir:
+Microsoft DXC (DirectX Shader Compiler) PATH-də olmalıdır və ya NULLVI_DXC_PATH dəyişəni ilə göstərilməlidir. Bu üç əmri icra et:
 
 ~~~powershell
 .\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
-~~~
-
-Sonra vertex/pixel shader-ləri compile edib D3D12 driver-də graphics Pipeline State Object yarat:
-
-~~~powershell
 .\engine\nullvi\target\release\nullvi.exe pipeline-smoke --source .\engine\native\shaders\diagnostic.hlsl
+.\engine\nullvi\target\release\nullvi.exe render-smoke --source .\engine\native\shaders\diagnostic.hlsl
 ~~~
 
-Bu, DXIL və D3D12 pipeline obyektinin yaradılmasını yoxlayır; GTA VI-nin proprietary Xbox shader-lərinin tərcüməsi deyil. Oyunun Xbox shader translation hissəsi hələ pinned Vice-Tay runtime-ındadır.
+Render testi real D3D12 draw əmri göndərir, GPU fence-i gözləyir və readback texture-də clear olmayan pikselləri yoxlayır. Bu, öz shader və command submission zəncirimizin aktiv GPU-da işlədiyini yoxlayır; GTA VI render-i deyil və Xbox proprietary shader-lərini çevirmir.
 
 ## Oyunu hazırlamaq və başlatmaq
 
@@ -56,7 +52,7 @@ Pagefile Windows commit limitini artıra bilər, amma fiziki RAM/VRAM yaratmır;
 
 ## Hazırkı əhatə dairəsi
 
-**Hazırdır:** native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, Shader Model/Mesh Shader capability probe, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, diagnostic Graphics PSO yaradılması, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
+**Hazırdır:** native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, Shader Model/Mesh Shader capability probe, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, diagnostic Graphics PSO, off-screen draw/fence/readback testi, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
 
 **Tam clean-room Xbox emulatoru üçün hələ lazımdır:** Xbox kernel/GDK import uyğunluğu, title image loader, Xbox GPU virtual address/resource virtualizasiyası, Xbox/RDNA2 shader decoder və translator, command-list/descriptor/fence semantikası, audio/input/storage/platform servisləri və oyunun tam uyğunluq testi.
 
