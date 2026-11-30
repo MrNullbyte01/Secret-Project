@@ -77,6 +77,14 @@ try {
         }
     }
 
+    # Repair an older shallow clone that was created before recursive submodule checkout.
+    $xmaManifest = Join-Path $AnyXboxXRoot "third_party\tombox\crates\compat\xma\Cargo.toml"
+    if (-not (Test-Path -LiteralPath $xmaManifest -PathType Leaf)) {
+        Write-Host "Restoring AnyXboxX TomBox submodule..." -ForegroundColor Cyan
+        Invoke-GitChecked -GitArgs @("-C", $AnyXboxXRoot, "submodule", "sync", "--recursive") -Failure "AnyXboxX submodule sync failed"
+        Invoke-GitChecked -GitArgs @("-C", $AnyXboxXRoot, "submodule", "update", "--init", "--recursive", "--depth", "1") -Failure "AnyXboxX submodule checkout failed"
+    }
+
     if (-not (Test-Path -LiteralPath $tilesPath -PathType Leaf)) {
         throw "VIctory GPU source was not found: $tilesPath"
     }
