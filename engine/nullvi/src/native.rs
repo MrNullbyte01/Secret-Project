@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -75,12 +75,34 @@ pub fn build() -> Result<PathBuf> {
     Ok(exe)
 }
 
-pub fn preflight() -> Result<()> {
-    let exe = if binary_path().is_file() {
-        binary_path()
+fn ensure_binary() -> Result<PathBuf> {
+    if binary_path().is_file() {
+        Ok(binary_path())
     } else {
-        build()?
-    };
+        build()
+    }
+}
+
+/// Compiles NULL-VI-owned or user-supplied HLSL to DXIL via Microsoft DXC.
+/// This is not a translator for proprietary Xbox shader containers.
+pub fn compile_hlsl(source: &Path, profile: &str, entry: &str) -> Result<()> {
+    anyhow::ensure!(source.is_file(), "HLSL source file does not exist: {}", source.display());
+    let exe = ensure_binary()?;
+    info!(
+        "Compiling HLSL source {} as {profile} (entry {entry}).",
+        source.display()
+    );
+    let mut command = Command::new(&exe);
+    command
+        .arg("--compile")
+        .arg(source)
+        .arg(profile)
+        .arg(entry);
+    run_checked(command, "NULL-VI DXC shader compile")
+}
+
+pub fn preflight() -> Result<()> {
+    let exe = ensure_binary()?;
     info!("Running native DXGI/D3D12 adapter and VRAM preflight.");
     let status = Command::new(&exe)
         .status()
