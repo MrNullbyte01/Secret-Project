@@ -1,44 +1,76 @@
 [CmdletBinding()]
 param(
+    [Parameter(Mandatory = $true)]
     [string]$GameExe,
+    [string]$ViceTayRoot,
     [string]$ViceTayExe,
+    [switch]$Build,
+    [switch]$FetchFsr,
     [switch]$DryRun
 )
 
 $ErrorActionPreference = "Stop"
 
-function Resolve-RequiredFile {
-    param([string]$Value, [string]$Prompt)
-    if ([string]::IsNullOrWhiteSpace($Value)) {
-        $Value = Read-Host $Prompt
+function Resolve-FilePath {
+    param([string]$Path, [string]$Description)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "$Description not found: $Path"
     }
-    if ([string]::IsNullOrWhiteSpace($Value) -or -not (Test-Path -LiteralPath $Value -PathType Leaf)) {
-        throw "File not found: $Value"
-    }
-    return (Resolve-Path -LiteralPath $Value).Path
+    return (Resolve-Path -LiteralPath $Path).Path
 }
 
 try {
     Write-Host ""
-    Write-Host "NULL VI - RTX 3050 Ti experimental Vice-Tay profile" -ForegroundColor Cyan
-    Write-Host "This is an experiment, not a 60 FPS guarantee." -ForegroundColor Yellow
+    Write-Host "NULL VI - Vice-Tay RTX 3050 Ti test launcher" -ForegroundColor Cyan
+    Write-Warning "Experimental profile. It does not guarantee 30 rendered FPS or 60 presented FPS."
 
-    $GameExe = Resolve-RequiredFile -Value $GameExe -Prompt "Full path to game_scarlett_master.exe"
+    $GameExe = Resolve-FilePath -Path $GameExe -Description "Game executable"
     $gameDir = Split-Path -Parent $GameExe
-    $ViceTayExe = Resolve-RequiredFile -Value $ViceTayExe -Prompt "Full path to the compiled vice-tay.exe"
+
+    if ($Build) {
+        if ([string]::IsNullOrWhiteSpace($ViceTayRoot)) {
+            $ViceTayRoot = Read-Host "Path to the cloned Vice-Tay source folder"
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $ViceTayRoot "Cargo.toml") -PathType Leaf)) {
+            throw "Cargo.toml was not found in ViceTayRoot: $ViceTayRoot"
+        }
+        if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            throw "cargo was not found. Install Rust using the official Vice-Tay instructions, reopen PowerShell, then retry."
+        }
+
+        Write-Host "Building the current local Vice-Tay checkout..." -ForegroundColor Cyan
+        Push-Location $ViceTayRoot
+        try {
+            & cargo build --locked --release -p vice-tay
+            if ($LASTEXITCODE -ne 0) {
+                throw "Vice-Tay build failed with exit code $LASTEXITCODE."
+            }
+        }
+        finally {
+            Pop-Location
+        }
+        $ViceTayExe = Join-Path $ViceTayRoot "target\release\vice-tay.exe"
+    }
+    elseif ([string]::IsNullOrWhiteSpace($ViceTayExe) -and -not [string]::IsNullOrWhiteSpace($ViceTayRoot)) {
+        $ViceTayExe = Join-Path $ViceTayRoot "target\release\vice-tay.exe"
+    }
+    elseif ([string]::IsNullOrWhiteSpace($ViceTayExe)) {
+        $ViceTayExe = Read-Host "Full path to the compiled target\release\vice-tay.exe"
+    }
+
+    $ViceTayExe = Resolve-FilePath -Path $ViceTayExe -Description "Vice-Tay executable"
 
     $computer = Get-CimInstance -ClassName Win32_ComputerSystem
     $ramGiB = [math]::Round(($computer.TotalPhysicalMemory / 1GB), 1)
     Write-Host ("Installed RAM: {0} GiB" -f $ramGiB)
     if ($ramGiB -lt 32) {
-        Write-Warning "Vice-Tay documents 32 GiB or more as its tested system baseline. Memory pressure is possible."
+        Write-Warning "Upstream documents 32 GiB or more as its tested memory baseline. Paging and out-of-memory failures are possible."
     }
 
     $nvidiaSmi = Get-Command -Name "nvidia-smi.exe" -ErrorAction SilentlyContinue
     if (-not $nvidiaSmi) {
         $nvidiaSmi = Get-Command -Name "nvidia-smi" -ErrorAction SilentlyContinue
     }
-
     if ($nvidiaSmi) {
         $gpuLine = & $nvidiaSmi.Source --query-gpu=name,memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1
         if ($gpuLine) {
@@ -49,53 +81,74 @@ try {
                 [void][int]::TryParse($parts[1].Trim(), [ref]$vramMiB)
             }
             Write-Host ("GPU: {0} ({1} MiB dedicated VRAM)" -f $gpuName, $vramMiB)
-            if ($vramMiB -gt 0 -and $vramMiB -lt 4096) {
-                Write-Warning "Dedicated VRAM is below 4 GiB."
+            if ($vramMiB -lt 8192) {
+                Write-Warning "This GPU has less than 8 GiB dedicated VRAM. Upstream has no validated 4 GiB preset."
             }
-        } else {
-            Write-Warning "nvidia-smi did not return GPU information."
         }
-    } else {
-        Write-Warning "nvidia-smi was not found; GPU telemetry was skipped."
     }
 
     Write-Host ""
-    Write-Host "Experimental settings:" -ForegroundColor Cyan
-    Write-Host "  Series S profile"
-    Write-Host "  1440p output"
+    Write-Host "Launch profile (current upstream CLI):" -ForegroundColor Cyan
+    Write-Host "  Series S: 1280x720 internal render"
+    Write-Host "  Output: 2560x1440"
     Write-Host "  DLSS Super Resolution: Performance"
     Write-Host "  Frame generation: 2x, automatic backend"
-    Write-Host "  BVH builder: disabled"
-    Write-Host ""
-    Write-Warning "Frame generation does not increase true rendered FPS or input sampling."
+    Write-Host "  Runtime ray-tracing builder: disabled"
+    Write-Host "  Additional runtime FPS cap: none"
+    Write-Warning "Frame generation increases presented frames, not true rendered FPS or input sampling."
+
+    if ($FetchFsr) {
+        if ($DryRun) {
+            Write-Host "DRY RUN: would run the upstream get-fsr command before launch."
+        }
+        else {
+            Write-Host "Fetching the upstream AMD FSR 3 files..." -ForegroundColor Cyan
+            & $ViceTayExe get-fsr
+            if ($LASTEXITCODE -ne 0) {
+                throw "The get-fsr command failed with exit code $LASTEXITCODE."
+            }
+        }
+    }
 
     $arguments = @(
-        "play",
-        ('"' + $GameExe + '"'),
+        "play", $GameExe,
         "--series-s",
         "--res", "1440",
         "--dlss", "performance",
         "--framegen", "2",
         "--fg-type", "auto",
+        "--fps", "1000",
         "--set", "VICE_TAY_BVH_BUILDER=0"
     )
 
     if ($DryRun) {
-        Write-Host "DRY RUN - Vice-Tay was NOT started." -ForegroundColor Green
-        Write-Host ('"{0}" {1}' -f $ViceTayExe, ($arguments -join " "))
+        Write-Host ""
+        Write-Host "DRY RUN - game was NOT started." -ForegroundColor Green
+        Write-Host ('"{0}" {1}' -f $ViceTayExe, (($arguments | ForEach-Object {
+            if ($_ -match '\s') { '"' + $_ + '"' } else { $_ }
+        }) -join " "))
         return
     }
 
-    $answer = Read-Host "Start this experimental profile? Type YES"
+    $answer = Read-Host "Start Vice-Tay with this profile? Type YES"
     if ($answer -cne "YES") {
         Write-Host "Cancelled. No process was started." -ForegroundColor Yellow
         return
     }
 
-    $process = Start-Process -FilePath $ViceTayExe -ArgumentList $arguments -WorkingDirectory $gameDir -Wait -PassThru
+    Push-Location $gameDir
+    try {
+        & $ViceTayExe @arguments
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
+
     Write-Host ""
-    Write-Host ("Vice-Tay exited with code {0}." -f $process.ExitCode)
-    Write-Host "Measure rendered FPS and displayed FPS separately."
+    Write-Host ("Vice-Tay exited with code {0}." -f $exitCode)
+    Write-Host "Use F3 for the stats panel. Compare RENDER FPS with generated/presented FPS."
+    Write-Host "Logs: $env:LOCALAPPDATA\vice-tay\logs"
 }
 catch {
     Write-Host ("ERROR: {0}" -f $_) -ForegroundColor Red
