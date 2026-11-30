@@ -14,12 +14,13 @@ Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay d
 - 32 MiB-lıq təkrar istifadə edilən D3D12 default heap arena: aligned placed buffer/texture yaradır, boş sahələri izləyir və resurs buraxılanda birləşdirir.
 - Guest GPU virtual address xəritəsi: guest ünvanlarını host D3D12 buffer GPU VA-sına çevirir; overlap, overflow və sərhəddən kənar girişləri rədd edir.
 - Generation-tracked D3D12 descriptor heap arena: SRV, UAV, CBV, Sampler, RTV və DSV yazılması; CBV alignment/ölçü yoxlaması; yanlış heap allocation istifadəsinin rəddi; RAII ilə slotların təkrar istifadəsi. CBV/SRV/UAV və Sampler heap-ləri shader-visible, RTV/DSV heap-ləri CPU-only işləyir.
+- NULL-VI guest descriptor wire ABI (32-byte, versioned, little-endian): parser, resource-ID registry, buffer sərhəd yoxlaması və host D3D12 SRV/UAV descriptor-lərinə çevirmə. Bu bizim daxili körpü formatımızdır, reverse-engineered Xbox descriptor formatı deyil.
 - Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası və SHA-256 shader cache.
 - D3D12 root signature və Graphics Pipeline State Object yaradılması.
 - Həqiqi off-screen triangle draw: command queue, fence və GPU readback yoxlaması.
 - Yaddaş siyasəti üçün C++ unit testləri.
 
-Placed heap hazırda məhdud ilkin arena-dır, tam Xbox memory manager deyil. GPU command-ləri resursdan istifadə etməyi bitirmədən həmin resursu buraxmaq olmaz. Guest GPU VA xəritəsi hələ yalnız buffer resurslarını çevirən ilkin mexanizmdir; Xbox page-table və residency emulyasiyası deyil. Descriptor arena yalnız host D3D12 slotlarını ayırır; Xbox descriptor formatını parse edib məzmunu çevirmir. Aliasing barrier, residency paging və çoxsaylı heap pool hələ yoxdur.
+Placed heap hazırda məhdud ilkin arena-dır, tam Xbox memory manager deyil. GPU command-ləri resursdan istifadə etməyi bitirmədən həmin resursu buraxmaq olmaz. Guest GPU VA xəritəsi hələ yalnız buffer resurslarını çevirən ilkin mexanizmdir; Xbox page-table və residency emulyasiyası deyil. Descriptor arena yalnız host D3D12 slotlarını ayırır; Xbox descriptor formatını parse edib məzmunu çevirmir. Guest descriptor wire ABI NULL-VI-nin öz versiyalı buffer-view formatıdır; Xbox/XG descriptor byte-ları deyil. Translator hələ yalnız buffer SRV/UAV dəstəkləyir. Texture, sampler, CBV, RTV/DSV guest formatları və real Xbox descriptor decoding sonrakı mərhələlərdir. Aliasing barrier, residency paging və çoxsaylı heap pool hələ yoxdur.
 
 ## Build və test (Windows 10/11, Visual Studio 2022)
 
