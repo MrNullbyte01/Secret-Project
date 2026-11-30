@@ -112,6 +112,16 @@ pub fn pipeline_smoke(source: &Path) -> Result<()> {
     run_checked(command, "NULL-VI D3D12 pipeline smoke test")
 }
 
+/// Submits a D3D12 draw, waits on a fence and validates a CPU readback.
+pub fn render_smoke(source: &Path) -> Result<()> {
+    anyhow::ensure!(source.is_file(), "HLSL source file does not exist: {}", source.display());
+    let exe = ensure_binary()?;
+    info!("Running diagnostic off-screen D3D12 render and readback.");
+    let mut command = Command::new(&exe);
+    command.arg("--render-smoke").arg(source);
+    run_checked(command, "NULL-VI D3D12 render/readback test")
+}
+
 pub fn preflight() -> Result<()> {
     let exe = ensure_binary()?;
     info!("Running native DXGI/D3D12 adapter and VRAM preflight.");
