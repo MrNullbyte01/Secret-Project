@@ -10,6 +10,7 @@ add_library(nullvi_core
   src/memory_policy.cpp
   src/resource_allocator.cpp
   src/placed_heap.cpp
+  src/gpu_va_space.cpp
   src/shader_compiler.cpp
   src/pipeline.cpp
   src/render_probe.cpp
