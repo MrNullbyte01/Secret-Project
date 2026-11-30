@@ -71,6 +71,12 @@ public:
                                  const D3D12_CONSTANT_BUFFER_VIEW_DESC& desc) const;
     void writeSampler(const DescriptorAllocation& allocation,
                       const D3D12_SAMPLER_DESC& desc) const;
+    void writeRenderTargetView(const DescriptorAllocation& allocation,
+                               ID3D12Resource* resource,
+                               const D3D12_RENDER_TARGET_VIEW_DESC* desc = nullptr) const;
+    void writeDepthStencilView(const DescriptorAllocation& allocation,
+                               ID3D12Resource* resource,
+                               const D3D12_DEPTH_STENCIL_VIEW_DESC* desc = nullptr) const;
 
 private:
     void validateAllocation(const DescriptorAllocation& allocation,
