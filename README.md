@@ -1,11 +1,25 @@
 # Secret Project
 
-This repository contains the NULL VI Compatibility Console, an experimental Windows companion for hardware checks and a low-memory launch profile for the public Vice-Tay runtime.
+**NULL VI — AnyXboxX / VIctory 4 GB engine experiment**
 
-- [NULL VI documentation](./NULL-VI-Emulator/README.md)
-- [RTX 3050 Ti low-memory launch guide](./NULL-VI-Emulator/docs/RTX_3050_TI_VICETAY.md)
-- [Hardware-check CLI](./NULL-VI-Emulator/check_hardware.py)
+This branch moves the GTA VI Xbox-build experiment away from a parameter-only Vice-Tay wrapper and onto **AnyXboxX**, whose own source contains a more advanced VIctory runtime and published open-world measurements.
 
-NULL VI is not an Xbox emulator core or a GTA VI port. The launcher uses current public Vice-Tay source and only the user's own game files. It does not include game dumps, firmware, keys or proprietary assets.
+## Target laptop
 
-The target laptop has an i5-12450H, RTX 3050 Ti 4 GB and 23.6 GiB RAM. The profile disables the unstable Series S mode, uses Vice-Tay's automatic sub-8-GiB resolution/DLSS settings, disables frame generation for the first real-FPS test and activates the upstream conservative under-24-GiB memory path. No 30 FPS result has been verified on this laptop.
+- Intel Core i5-12450H
+- NVIDIA RTX 3050 Ti Laptop GPU — 4 GB dedicated VRAM
+- 24 GB system RAM (23.6 GiB visible)
+- Windows 11
+
+## Project files
+
+- [AnyXboxX 3050 Ti runner](./NULL-VI-Emulator/RUN_ANYXBOXX_3050TI.ps1)
+- [Engine patcher](./NULL-VI-Emulator/scripts/apply_4gb_engine_patch.py)
+- [4 GB engine experiment notes](./NULL-VI-Emulator/docs/ANYXBOXX_4GB_ENGINE_PROFILE.md)
+- [Previous Vice-Tay-only launcher](./NULL-VI-Emulator/RUN_3050TI_VICETAY_EXPERIMENTAL.ps1)
+
+The engine patch adds a conservative, adapter-aware texture mip cap for GPUs with at most 5 GiB of dedicated VRAM. It is intended to reduce host texture-copy pressure; it does not yet solve the CPU-side unified-memory copy/readback bottleneck.
+
+**30 rendered FPS remains the acceptance target, not a verified result.** The published AnyXboxX measurements are from a substantially faster RTX 4070 SUPER / i7-13700KF machine. No 3050 Ti benchmark has been completed.
+
+This project contains no GTA game files, firmware, keys, proprietary runtime assets or game executable. It uses only the user's own game folder and public source repositories.
