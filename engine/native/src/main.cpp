@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
                 nullvi::GuestDescriptorKind::UavBuffer, 77, 128, 32, 16);
             auto srvAllocation = guestTable.createBufferView(srvWire, destination);
             auto uavAllocation = guestTable.createBufferView(uavWire, destination);
-            if (destination.liveCount() != 2 || guestTable.resourceCount() != 1) {
+            if (destination.liveCount() != 2 || guestTable.resourceCount() != 2) {
                 throw std::runtime_error("Guest descriptor translation did not allocate expected host descriptors.");
             }
 
