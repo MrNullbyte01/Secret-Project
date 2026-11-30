@@ -225,10 +225,19 @@ int main(int argc, char** argv) {
             auto backing = resourceArena.allocateBuffer(
                 1ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            auto readOnlyBacking = resourceArena.allocateBuffer(
+                1ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
             nullvi::DescriptorHeapArena destination(
                 gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 16, true);
             nullvi::GuestDescriptorTable guestTable;
             guestTable.registerBuffer(77, backing.get());
+            guestTable.registerBuffer(78, readOnlyBacking.get());
+            bool duplicateIdRejected = false;
+            try { guestTable.registerBuffer(77, backing.get()); }
+            catch (const std::exception&) { duplicateIdRejected = true; }
+            if (!duplicateIdRejected) {
+                throw std::runtime_error("Guest descriptor table accepted a duplicate resource ID.");
+            }
 
             const auto srvWire = makeGuestBufferDescriptor(
                 nullvi::GuestDescriptorKind::SrvBuffer, 77, 4, 64, 16);
@@ -258,12 +267,23 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest descriptor translator accepted an unknown resource ID.");
             }
 
+            auto invalidUav = makeGuestBufferDescriptor(
+                nullvi::GuestDescriptorKind::UavBuffer, 78, 0, 4, 16);
+            bool unsupportedUavRejected = false;
+            try { (void)guestTable.createBufferView(invalidUav, destination); }
+            catch (const std::exception&) { unsupportedUavRejected = true; }
+            if (!unsupportedUavRejected) {
+                throw std::runtime_error("Guest descriptor translator accepted UAV on a non-UAV resource.");
+            }
+
             srvAllocation.reset();
             uavAllocation.reset();
             if (destination.liveCount() != 0 || destination.freeCount() != destination.capacity()) {
                 throw std::runtime_error("Guest descriptor host allocations did not release cleanly.");
             }
-            if (!guestTable.unregisterResource(77) || guestTable.resourceCount() != 0) {
+            if (!guestTable.unregisterResource(77) ||
+                !guestTable.unregisterResource(78) ||
+                guestTable.resourceCount() != 0) {
                 throw std::runtime_error("Guest descriptor resource unregister failed.");
             }
             std::cout << "NULL-VI guest wire descriptor -> D3D12 SRV/UAV translation, bounds and resource-ID checks: OK\\n";
