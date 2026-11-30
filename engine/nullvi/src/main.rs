@@ -34,6 +34,10 @@ enum Action {
         #[arg(long, default_value = "ps_main")]
         entry: String,
     },
+    PipelineSmoke {
+        #[arg(long)]
+        source: PathBuf,
+    },
     Shaders {
         #[arg(long)]
         game: PathBuf,
@@ -94,6 +98,7 @@ fn main() -> Result<()> {
             profile,
             entry,
         } => native::compile_hlsl(&source, &profile, &entry)?,
+        Action::PipelineSmoke { source } => native::pipeline_smoke(&source)?,
         Action::Shaders {
             game,
             runtime: named,
