@@ -61,7 +61,21 @@ public:
     std::uint32_t liveCount() const noexcept;
     std::uint32_t freeCount() const noexcept;
 
+    void writeShaderResourceView(const DescriptorAllocation& allocation,
+                                 ID3D12Resource* resource,
+                                 const D3D12_SHADER_RESOURCE_VIEW_DESC* desc) const;
+    void writeUnorderedAccessView(const DescriptorAllocation& allocation,
+                                  ID3D12Resource* resource,
+                                  const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc) const;
+    void writeConstantBufferView(const DescriptorAllocation& allocation,
+                                 const D3D12_CONSTANT_BUFFER_VIEW_DESC& desc) const;
+    void writeSampler(const DescriptorAllocation& allocation,
+                      const D3D12_SAMPLER_DESC& desc) const;
+
 private:
+    void validateAllocation(const DescriptorAllocation& allocation,
+                            D3D12_DESCRIPTOR_HEAP_TYPE expectedType) const;
+    Microsoft::WRL::ComPtr<ID3D12Device> device_;
     std::shared_ptr<DescriptorHeapState> state_;
 };
 
