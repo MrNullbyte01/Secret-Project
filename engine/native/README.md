@@ -10,14 +10,14 @@ This is the independently authored Windows graphics/host subsystem of NULL-VI. I
 - D3D12 device creation and actual feature probes for Shader Model 6.6 and Mesh Shader Tier 1.
 - Live DXGI local/non-local memory budget and usage queries.
 - Conservative 4 GB-class memory policy with dynamic budget awareness: 25% budget reserve, 85% of currently available local budget ceiling, upload ceiling 256 MiB and transient ceiling 384 MiB.
-- Budget-aware D3D12 committed-resource allocator for buffers and 2D textures. It re-queries the live DXGI local budget before each allocation, enforces separate upload/transient ceilings, tracks live bytes, and uses move-only RAII handles to return accounting when resources are released.
-- DXC command-line HLSL-to-DXIL compilation.
-- SHA-256 content-addressed shader cache using Windows CNG.
+- Budget-aware D3D12 committed-resource allocator for buffers and 2D textures. It re-queries the live DXGI local budget before each allocation, enforces separate upload/transient ceilings, tracks live bytes, and uses move-only RAII handles.
+- A reusable 32 MiB D3D12 default-heap arena. It allocates aligned placed buffers and textures from one heap, tracks free ranges, coalesces returned ranges, and rejects allocations that exceed the live local-memory safety budget.
+- DXC command-line HLSL-to-DXIL compilation and SHA-256 content-addressed shader cache using Windows CNG.
 - Diagnostic D3D12 root-signature and graphics Pipeline State Object creation.
 - Actual off-screen triangle draw, command-queue submission, fence synchronization and CPU readback validation.
-- Unit tests for budget limits and exhausted-budget behavior.
+- Unit tests for memory policy and exhausted-budget behavior.
 
-The allocator uses committed resources as a correctness-first baseline. It does not yet pool placed resources into shared D3D12 heaps, virtualize Xbox GPU virtual addresses, or subscribe to DXGI budget-change notifications. The limits are not pre-allocations.
+The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. It does not yet implement Xbox GPU virtual addresses, aliasing barriers, residency paging, multiple heap pools, or budget-change notifications.
 
 ## Build and test (Windows 10/11, Visual Studio 2022)
 
@@ -27,6 +27,7 @@ cmake --build engine/native/build --config Release --parallel
 ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe
 .\engine\native\build\Release\nullvi-host.exe --resource-smoke
+.\engine\native\build\Release\nullvi-host.exe --heap-smoke
 ~~~
 
 ## Compile, pipeline and render smoke tests
@@ -39,13 +40,11 @@ Install Microsoft's DirectX Shader Compiler (DXC) and put dxc.exe on PATH, or se
 .\engine\nullvi\target\release\nullvi.exe render-smoke --source .\engine\native\shaders\diagnostic.hlsl
 ~~~
 
-The render test creates a 128x128 off-screen render target, draws a triangle, waits for a D3D12 fence, reads the texture back and counts non-clear pixels. This validates our native HLSL-to-DXIL and D3D12 execution path on the active adapter. It does not render GTA VI or translate proprietary Xbox shader containers, RDNA 2 machine code or the game's shader metadata.
+The render test validates our native HLSL-to-DXIL and D3D12 execution path. It does not render GTA VI or translate proprietary Xbox shader containers, RDNA 2 machine code or the game's shader metadata.
 
 ## RTX 3050 Ti policy
 
 The host reads DXGI's dynamic local-memory budget rather than assuming that the full 4 GiB physical VRAM is available to this process. It reports shared memory separately and never counts it as dedicated VRAM. A 24 GiB system-RAM configuration is not equivalent to 24 GiB of GPU memory.
-
-The default runtime preflight also reports Shader Model and Mesh Shader support; it stops before launching the upstream runtime if the required D3D12 capabilities are not reported by the active adapter/driver.
 
 ## Not implemented yet
 
