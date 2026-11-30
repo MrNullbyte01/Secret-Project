@@ -197,6 +197,12 @@ int main(int argc, char** argv) {
             nullvi::PlacedHeapArena resourceArena(gpu.device(), gpu.adapter());
             auto structuredBuffer = resourceArena.allocateBuffer(
                 4ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+            auto writableBuffer = resourceArena.allocateBuffer(
+                1ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            nullvi::DescriptorHeapArena samplerHeap(
+                gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 8, true);
+            auto samplerAllocation = samplerHeap.allocate();
             {
                 std::vector<nullvi::DescriptorAllocation> allocations;
                 allocations.reserve(DescriptorCount);
@@ -225,8 +231,57 @@ int main(int argc, char** argv) {
                 srv.Buffer.NumElements = 256u * 1024u;
                 srv.Buffer.StructureByteStride = 16;
                 srv.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
-                gpu.device()->CreateShaderResourceView(
-                    structuredBuffer.get(), &srv, allocations.front().handle().cpu);
+                descriptors.writeShaderResourceView(
+                    allocations[0], structuredBuffer.get(), &srv);
+
+                D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+                uav.Format = DXGI_FORMAT_UNKNOWN;
+                uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+                uav.Buffer.FirstElement = 0;
+                uav.Buffer.NumElements = 65536;
+                uav.Buffer.StructureByteStride = 16;
+                uav.Buffer.CounterOffsetInBytes = 0;
+                uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
+                descriptors.writeUnorderedAccessView(
+                    allocations[1], writableBuffer.get(), &uav);
+
+                D3D12_CONSTANT_BUFFER_VIEW_DESC cbv{};
+                cbv.BufferLocation = structuredBuffer.get()->GetGPUVirtualAddress();
+                cbv.SizeInBytes = 256;
+                descriptors.writeConstantBufferView(allocations[2], cbv);
+
+                D3D12_SAMPLER_DESC sampler{};
+                sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+                sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                sampler.MaxLOD = D3D12_FLOAT32_MAX;
+                sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+                sampler.MaxAnisotropy = 1;
+                samplerHeap.writeSampler(samplerAllocation, sampler);
+
+                bool wrongHeapRejected = false;
+                try {
+                    descriptors.writeShaderResourceView(
+                        samplerAllocation, structuredBuffer.get(), &srv);
+                } catch (const std::exception&) {
+                    wrongHeapRejected = true;
+                }
+                if (!wrongHeapRejected) {
+                    throw std::runtime_error("Descriptor writer accepted an allocation from a different heap.");
+                }
+
+                bool invalidCbvRejected = false;
+                try {
+                    auto invalidCbv = cbv;
+                    invalidCbv.BufferLocation += 1;
+                    descriptors.writeConstantBufferView(allocations[3], invalidCbv);
+                } catch (const std::exception&) {
+                    invalidCbvRejected = true;
+                }
+                if (!invalidCbvRejected) {
+                    throw std::runtime_error("Descriptor writer accepted a misaligned CBV.");
+                }
 
                 bool exhaustionRejected = false;
                 try {
@@ -238,11 +293,15 @@ int main(int argc, char** argv) {
                     throw std::runtime_error("Descriptor heap did not reject an allocation after exhaustion.");
                 }
             }
+            samplerAllocation.reset();
+            if (samplerHeap.liveCount() != 0 || samplerHeap.freeCount() != samplerHeap.capacity()) {
+                throw std::runtime_error("Sampler descriptor RAII release did not restore its slot.");
+            }
             if (descriptors.liveCount() != 0 ||
                 descriptors.freeCount() != descriptors.capacity()) {
                 throw std::runtime_error("Descriptor RAII release did not restore all heap slots.");
             }
-            std::cout << "D3D12 shader-visible descriptor allocation, exhaustion and RAII reuse: OK\n";
+            std::cout << "D3D12 SRV/UAV/CBV/Sampler writes, wrong-heap rejection, CBV alignment, exhaustion and RAII release: OK\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
