@@ -10,12 +10,13 @@ Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay d
 - D3D12 device yaradılması və faktiki Shader Model 6.6 / Mesh Shader Tier 1 capability probe.
 - DXGI local/non-local memory budget və cari istifadənin oxunması.
 - 4 GB VRAM sinfi üçün dinamik yaddaş siyasəti: local budget-in 25%-i ehtiyat saxlanılır, cari boş budget-in maksimum 85%-i istifadə planına daxil edilir, upload limiti 256 MiB, transient limiti 384 MiB.
+- D3D12 committed-resource allocator: buffer və 2D texture yaradır, hər allocation-dan əvvəl canlı DXGI local budget-i yenidən oxuyur, upload/transient limitlərini ayrıca qoruyur və move-only RAII obyektləri ilə resurs buraxılanda istifadə sayğacını geri azaldır.
 - Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası və SHA-256 shader cache.
 - Compile edilmiş vertex/pixel shader-lərdən D3D12 root signature və Graphics Pipeline State Object yaradılması.
 - Həqiqi off-screen triangle draw: command queue, fence gözləməsi və GPU readback yoxlaması.
 - VRAM büdcəsi üçün C++ unit testləri.
 
-Yaddaş limitləri əvvəlcədən VRAM ayırmır, yalnız yuxarı hədlərdir. Tam allocator sonradan DXGI budget dəyişikliklərini izləməli və təzyiq zamanı resursları boşaltmalıdır.
+Allocator hazırda etibarlılıq üçün committed resource istifadə edir. Hələ placed-resource heap pooling, Xbox GPU virtual address virtualizasiyası və DXGI budget-change notification yoxdur.
 
 ## Build və test (Windows 10/11, Visual Studio 2022)
 
@@ -24,6 +25,7 @@ cmake -S engine/native -B engine/native/build -A x64
 cmake --build engine/native/build --config Release --parallel
 ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe
+.\engine\native\build\Release\nullvi-host.exe --resource-smoke
 ~~~
 
 ## Shader compile, pipeline və render testi
@@ -36,7 +38,7 @@ Microsoft DXC qurulmalı və dxc.exe PATH-də olmalıdır; yaxud NULLVI_DXC_PATH
 .\engine\nullvi\target\release\nullvi.exe render-smoke --source .\engine\native\shaders\diagnostic.hlsl
 ~~~
 
-Sonuncu əmr 128×128 off-screen render target yaradır, üçbucaq çəkir, D3D12 fence tamamlanmasını gözləyir, texture-i CPU-ya qaytarır və qara/clear olmayan pikselləri sayır. Beləliklə, aktiv GPU-da öz HLSL → DXIL → D3D12 draw/readback zəncirimizi yoxlayırıq. Bu, GTA VI render-i deyil və Xbox proprietary shader-lərini çevirmir.
+Sonuncu əmr 128×128 off-screen render target yaradır, üçbucaq çəkir, D3D12 fence tamamlanmasını gözləyir, texture-i CPU-ya qaytarır və clear olmayan pikselləri sayır. Bu, aktiv GPU-da öz HLSL → DXIL → D3D12 draw/readback zəncirimizi yoxlayır; GTA VI render-i deyil.
 
 ## Shader sərhədi
 
