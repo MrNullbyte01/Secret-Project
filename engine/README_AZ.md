@@ -1,16 +1,15 @@
 # NULL-VI Engine — quraşdırma və istifadə
 
-Bu layihə sıfırdan yazılmış, bütün Xbox oyunlarını açan emulator kimi təqdim edilmir. Real Xbox Series uyğunluq nüvəsi, PE loader/HLE, D3D12 GPU qatı və shader translator Vice-Tay-dan götürülüb və konkret commit-ə bağlanıb. NULL-VI isə öz Windows/DXGI hardware probe, 4 GB VRAM profili, shader hazırlama idarəetməsi, runtime başlatma və yaddaş telemetry modullarını əlavə edir.
+NULL-VI artıq iki ayrı hissədən ibarətdir:
 
-## Nə əlavə olunub?
+1. **Öz native D3D12 host-umuz (engine/native)** — C++20 ilə yazılmış DXGI adapter seçimi, D3D12 device yaradılması, dinamik VRAM budget monitorinqi, 4 GB sinif kartlar üçün yaddaş siyasəti və SHA-256 cache-li DXC HLSL→DXIL compiler.
+2. **Xbox uyğunluq runtime-ı (engine/vendor/vice-tay)** — Vice-Tay-ın cf15675e544645fe566e57f946ae4771a6378755 commit-inə bağlanmış recursive submodule. Xbox title loader, HLE, D3D12 uyğunluq qatı və oyuna məxsus shader translation hələ upstream VIctory/Vice-Tay kodudur. Rust supervisor iki hissəni build edir, GPU profilini seçir, shader/pipeline hazırlayır və RAM/VRAM telemetry yazır.
 
-- Windows-un real RAM və commit limitini GlobalMemoryStatusEx ilə oxuyur.
-- DXGI vasitəsilə NVIDIA adapterini seçir; mövcud olduqda VRAM budget və istifadəsini ölçür.
-- 4 GB sinif kart üçün 1080-to-1440, DLSS Performance, Frame Generation OFF, 75% texture room, 256 MB buffer-copy limiti və 8 fiziki nüvə üçün 3 pipeline worker profili qurur.
-- Vice-Tay-in shader translation, pipeline preload, PE import census və game run əmrlərini çağırır.
-- Hər saniyə RAM, commit və VRAM göstəricilərini logs\run-*.csv faylına yazır.
+C++ host-un source-u bu repoda özümüz yazdığımız koddur. Vice-Tay və AnyXboxX yalnız açıq arxitektura nümunəsi kimi istifadə olunub. Third-party qeydləri engine/native/THIRD_PARTY_NOTICES.md faylındadır; submodule öz GPL lisenziyasını və tarixçəsini saxlayır.
 
-## Quraşdırma
+## Windows 10/11 build
+
+Visual Studio 2022 (Desktop development with C++ workload), CMake, Rust stable/MSVC və Git lazımdır.
 
 ~~~powershell
 git clone --recurse-submodules -b null-vi-engine-3050ti https://github.com/MrNullbyte01/Secret-Project.git NULL-VI
@@ -20,9 +19,21 @@ cargo build --release --manifest-path .\engine\nullvi\Cargo.toml
 .\engine\nullvi\target\release\nullvi.exe build
 ~~~
 
-İlk build tam Vice-Tay Rust workspace və D3D12 shader translator-u da compile edir. Windows üçün Rust stable/MSVC və Visual Studio C++ Build Tools lazımdır.
+nullvi build əvvəlcə öz native C++/D3D12 host-umuzu, sonra tam pinned Vice-Tay Rust runtime-ını compile edir. Bu yalnız bir neçə KB launcher deyil. Bütün GitHub Actions build/test addımları keçəndə Windows x64 executable-ləri artifact kimi yüklənir.
 
-## Shader compile və oyun
+## Native host: GPU probe və HLSL compiler
+
+Host DXGI-nin cari local-memory budget göstəricisini oxuyur; fiziki 4 GiB VRAM-ın hamısını özümüzə aid hesab etmir. Shared memory ayrıca göstərilir. Upload limiti 256 MiB, transient limit 384 MiB-dir və hər ikisi cari DXGI budget-dən asılıdır; bunlar əvvəlcədən ayrılan yaddaş deyil.
+
+Microsoft DirectX Shader Compiler (DXC) dxc.exe PATH-də olmalıdır və ya NULLVI_DXC_PATH dəyişəni ilə göstərilməlidir:
+
+~~~powershell
+.\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
+~~~
+
+Bu modul özümüzün və ya istifadəçinin verdiyi HLSL source-u DXIL-ə compile edir və SHA-256 cache yaradır. Xbox-a məxsus shader container-ləri və RDNA 2/Xbox machine code-u hələ parse/translate etmir. GTA VI-nin Xbox shader translation hissəsi hələ pinned Vice-Tay runtime-ındadır.
+
+## Oyunu hazırlamaq və başlatmaq
 
 ~~~powershell
 .\engine\nullvi\target\release\nullvi.exe profile
@@ -31,12 +42,18 @@ cargo build --release --manifest-path .\engine\nullvi\Cargo.toml
 .\engine\nullvi\target\release\nullvi.exe run --game "C:\path\to\game_scarlett_master.exe"
 ~~~
 
-run --preload-shaders shader translation və əvvəlki run-lardan qeydə alınmış pipeline warm-up-ı oyun başlamazdan qabaq edir. İlk shader cache hazırlığı uzun çəkə bilər. Oyunun ilk dəfə yaratdığı yeni pipeline-lar yenə runtime zamanı compile oluna bilər.
+run oyunu açmazdan əvvəl öz native DXGI/D3D12 preflight yoxlamamızı işlədir. run --preload-shaders upstream shader translation və əvvəlki pipeline-ların warm-up prosesini əvvəlcədən edir. Yeni pipeline-lar yenə oyun zamanı compile oluna bilər. İlk real FPS ölçümündə frame generation söndürülür; runtime overlay-ində Render FPS və frametime-a baxmaq lazımdır.
 
-F3 panelində Render FPS və frametime göstəricilərinə bax. Frame Generation söndürülür ki, interpolated FPS real render FPS ilə qarışmasın. CSV FPS yazmır; RAM/commit/VRAM istifadəsini yazır.
+## RTX 3050 Ti 4 GB limitləri
 
-## 3050 Ti üçün limitlər
+Bu, low-memory profilidir, oyunun mütləq işləyəcəyinə zəmanət deyil. DXGI local budget fiziki VRAM-dan aşağı ola bilər. Vice-Tay-in Series X test qeydləri təxminən 48 GiB Windows commit-dən bəhs edir və bir 4 GB kartda device-lost problemi qeyd edir. Bu cloud build sənin RTX 3050 Ti-də real benchmark aparmır. 30 FPS nəticəsi təsdiqlənməyib.
 
-Vice-Tay upstream sənədlərində Series X üçün təxminən 48 GiB RAM+pagefile commit tələbatından danışır. NULL-VI Windows-un faktiki commit limitini ölçüb çatışmazlığı xəbər verir. Pagefile commit limitini artıra bilər, lakin fiziki RAM/VRAM yaratmır və paging çox yavaş ola bilər.
+Pagefile Windows commit limitini artıra bilər, amma fiziki RAM/VRAM yaratmır; ağır paging performansı aşağı sala bilər. Layihə oyun EXE-sini, driver-i, registry-ni, hesabı, DRM-i və lisenziyanı dəyişmir.
 
-Upstream bir 4 GB kartda device-lost problemi də qeydə alıb. RTX 3050 Ti 4 GB üzərində bu layihədə hələ oyun benchmark-ı aparılmayıb. 30 FPS zəmanəti yoxdur. Oyunun faylları, DRM, hesab və lisenziya yoxlamaları dəyişdirilmir.
+## Hazırkı əhatə dairəsi
+
+**Hazırdır:** native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
+
+**Tam clean-room Xbox emulatoru üçün hələ lazımdır:** Xbox kernel/GDK import uyğunluğu, title image loader, Xbox GPU virtual address/resource virtualizasiyası, Xbox/RDNA2 shader decoder və translator, command-list/descriptor/fence semantikası, audio/input/storage/platform servisləri və oyunun tam uyğunluq testi.
+
+Native C++ source bu repoda özümüz yazılıb; Xbox uyğunluq runtime-ı isə pinned upstream Vice-Tay olaraq qalır.
