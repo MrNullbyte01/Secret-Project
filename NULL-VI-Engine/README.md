@@ -31,7 +31,7 @@ $env:NULLVI_DXC_PATH = "C:\Tools\DXC\bin\x64\dxc.exe"
 .\NULL-VI-Engine\build\Release\nullvi-host.exe --compile .\NULL-VI-Engine\shaders\diagnostic.hlsl ps_6_0
 ```
 
-The compiler currently targets caller-supplied HLSL. It does **not** translate proprietary Xbox shader containers or intercept a game's shader API.
+The compiler currently targets caller-supplied HLSL (entry point defaults to `ps_main`; pass a fifth CLI argument to select another entry point). It does **not** translate proprietary Xbox shader containers or intercept a game's shader API.
 
 ## RTX 3050 Ti profile
 
