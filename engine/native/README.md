@@ -13,12 +13,13 @@ This is the independently authored Windows graphics/host subsystem of NULL-VI. I
 - Budget-aware D3D12 committed-resource allocator for buffers and 2D textures. It re-queries the live DXGI local budget before each allocation, enforces separate upload/transient ceilings, tracks live bytes, and uses move-only RAII handles.
 - A reusable 32 MiB D3D12 default-heap arena. It allocates aligned placed buffers and textures from one heap, tracks free ranges, coalesces returned ranges, and rejects allocations that exceed the live local-memory safety budget.
 - A guest GPU virtual-address map for D3D12 buffer resources. It translates guest addresses into host GPU virtual addresses with overflow, overlap, unmapped-range, and access-boundary checks while retaining backing resources.
+- A generation-tracked D3D12 descriptor heap arena with move-only RAII allocations, CPU/GPU handle calculation, exhaustion checks, and slot reuse. Shader-visible CBV/SRV/UAV and sampler heaps are supported; RTV/DSV heaps remain CPU-only.
 - DXC command-line HLSL-to-DXIL compilation and SHA-256 content-addressed shader cache using Windows CNG.
 - Diagnostic D3D12 root-signature and graphics Pipeline State Object creation.
 - Actual off-screen triangle draw, command-queue submission, fence synchronization and CPU readback validation.
 - Unit tests for memory policy and exhausted-budget behavior.
 
-The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. The guest GPU VA map currently supports buffer resources only; it is a translation primitive, not Xbox page-table or residency emulation. Aliasing barriers, residency paging, multiple heap pools, and budget-change notifications are still missing.
+The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. The guest GPU VA map currently supports buffer resources only; it is a translation primitive, not Xbox page-table or residency emulation. The descriptor arena allocates host D3D12 descriptor slots but does not yet decode Xbox descriptor formats or rewrite guest descriptor contents. Aliasing barriers, residency paging, multiple heap pools, and budget-change notifications are still missing.
 
 ## Build and test (Windows 10/11, Visual Studio 2022)
 
