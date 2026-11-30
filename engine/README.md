@@ -1,18 +1,15 @@
 # NULL-VI Engine
 
-NULL-VI is a hardware-aware Windows runtime integration for Xbox Series X title compatibility. It is deliberately not presented as a clean-room emulator written from scratch. The real title loader, Xbox HLE layer, D3D12 translation layer and shader translator come from the pinned Vice-Tay upstream engine, itself based on VIctory. NULL-VI adds its own device selection, 4 GB-class profile policy, build/run orchestration, shader-preload commands and per-second memory telemetry.
+NULL-VI is an experimental Windows host and Xbox Series compatibility project. It now has two distinct layers:
 
-The upstream engine is pinned as a recursive Git submodule at commit \`cf15675e544645fe566e57f946ae4771a6378755\`. Its GPL-3.0-or-later license and upstream history remain with that code.
+1. **Our native D3D12 host (engine/native)** — independently authored C++20 code for DXGI adapter selection, D3D12 device creation, live VRAM-budget inspection, a 4 GB-class memory policy, and a DXC HLSL-to-DXIL compiler with a SHA-256 cache.
+2. **Xbox compatibility runtime (engine/vendor/vice-tay)** — a recursive submodule pinned to Vice-Tay commit cf15675e544645fe566e57f946ae4771a6378755. Its Xbox title loader, HLE, D3D12 compatibility path and proprietary game-shader translation are upstream components based on VIctory. The Rust supervisor profiles the laptop, builds both layers, prepares shaders/pipelines, records memory telemetry and starts the runtime.
 
-## What NULL-VI owns
+The C++ host is our own source. We use public Vice-Tay and AnyXboxX repositories as architecture references; notices are in engine/native/THIRD_PARTY_NOTICES.md. The Vice-Tay submodule keeps its own license and history.
 
-- Native Windows physical RAM and commit-limit probe using \`GlobalMemoryStatusEx\`.
-- DXGI adapter selection that prefers NVIDIA hardware and queries the local video-memory budget where \`IDXGIAdapter3\` is available.
-- A tested 4 GB profile: 1080-to-1440 output path, DLSS Performance, frame generation disabled for real-FPS measurement, 75% texture room below 5 GiB, 256 MiB title-buffer copy ceiling below 8 GiB, and three pipeline workers on an eight-physical-core CPU.
-- A command-line runtime manager that builds the pinned engine, translates shaders, preloads previously observed D3D12 pipelines, runs PE import census and launches the game.
-- A CSV telemetry stream for free RAM, available system commit, dedicated VRAM, DXGI local budget and local usage.
+## Build on Windows 10/11
 
-## Build on Windows
+Install Visual Studio 2022 with the Desktop development with C++ workload, CMake, Rust stable/MSVC and Git.
 
 ~~~powershell
 git clone --recurse-submodules -b null-vi-engine-3050ti https://github.com/MrNullbyte01/Secret-Project.git NULL-VI
@@ -22,26 +19,41 @@ cargo build --release --manifest-path .\engine\nullvi\Cargo.toml
 .\engine\nullvi\target\release\nullvi.exe build
 ~~~
 
-The first runtime build compiles the full pinned Vice-Tay Rust workspace and its D3D12 shader translator. It is not a prebuilt 1 MB launcher. Windows requires Rust stable, the MSVC target and Visual Studio C++ Build Tools.
+nullvi build compiles our native C++/D3D12 host first, then compiles the full pinned Vice-Tay runtime. The native host and runtime are not a tiny launcher-only project. The GitHub Actions workflow also uploads the built Windows x64 executables as an artifact when all tests/builds pass.
 
-## Run and prepare shaders
+## Native host: GPU probe and HLSL compiler
+
+The native host reads the current DXGI local-memory budget; it does not assume all 4 GiB of physical VRAM are available. Shared system memory is reported separately and never counted as dedicated VRAM. Its allocation ceilings are 256 MiB for uploads and 384 MiB for transient work, subject to current DXGI budget. These are ceilings, not pre-allocations.
+
+Microsoft DirectX Shader Compiler (DXC) must be installed and available as dxc.exe on PATH, or set NULLVI_DXC_PATH to its full path. Compile an HLSL file:
+
+~~~powershell
+.\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
+~~~
+
+This native compiler compiles HLSL source supplied to NULL-VI into DXIL and caches the result by SHA-256. It does not parse proprietary Xbox shader containers or convert RDNA 2/Xbox shader machine code. GTA VI's Xbox-specific shader translation is still handled by the pinned compatibility runtime.
+
+## Prepare and run the game
 
 ~~~powershell
 .\engine\nullvi\target\release\nullvi.exe profile
+.\engine\nullvi\target\release\nullvi.exe shaders --game "C:\path\to\game_scarlett_master.exe"
 .\engine\nullvi\target\release\nullvi.exe preload --game "C:\path\to\game_scarlett_master.exe"
 .\engine\nullvi\target\release\nullvi.exe run --game "C:\path\to\game_scarlett_master.exe"
 ~~~
 
-Use \`run --preload-shaders\` to execute the upstream shader translation and pipeline warm-up first. Shader translation is also available separately with \`shaders --game <exe-or-folder>\`. The translated-shader cache is kept by Vice-Tay outside the source checkout. The title's own runtime pipeline creation can still compile new pipelines at first use.
+run executes our native DXGI/D3D12 preflight before starting the Xbox compatibility runtime. run --preload-shaders first invokes upstream shader translation and warms previously observed pipelines. New pipelines can still be compiled at runtime. Frame generation is disabled for the first real-render-FPS test; use the runtime's rendered-FPS and frametime overlay rather than interpolated FPS.
 
-For the supplied machine, the 4 GB policy turns frame generation off, so the F3 Render FPS remains a real rendered-frame metric. F3's Render FPS and frame time must be used for the gameplay result; the CSV records system/GPU memory only.
+## RTX 3050 Ti 4 GB limitations
 
-## Important hardware limit
+This is a low-memory host policy, not a promise that the game fits. DXGI's current local-memory budget can be lower than physical VRAM. The upstream Vice-Tay documentation cites about 48 GiB Windows commit for its Series X test setup and records a device-lost failure on one 4 GB card. The user's RTX 3050 Ti has not been benchmarked by this cloud build. No 30 FPS result is claimed.
 
-The upstream Vice-Tay documentation says its Series X test machine committed about 48 GiB across RAM and page file. NULL-VI reports the actual Windows commit limit and warns when it is lower. A larger page file can increase the commit limit, but paging can be extremely slow and does not create physical RAM or VRAM. The upstream project also records a lost-device failure on one 4 GB card. The RTX 3050 Ti 4 GB has not been validated by this project, and 30 sustained rendered FPS is not claimed.
+A larger page file may increase Windows commit limit but does not create physical RAM or VRAM and can result in heavy paging. The project does not modify the game executable, drivers, registry, accounts, DRM, licenses or platform protections. Use only game files already lawfully available to the user.
 
-The profile is conservative and measurable, not a promise. It does not alter the game executable, driver, registry, account, DRM, licensing or platform protections. Only the user's own game files are read.
+## Current scope
 
-## CI
+**Implemented:** native DXGI/D3D12 host bootstrap, adapter and VRAM telemetry, low-memory budget policy, HLSL-to-DXIL compiler/cache, Rust supervisor, upstream runtime build integration, memory CSV telemetry and shader/pipeline preparation commands.
 
-The Windows workflow tests the standalone policy crate, compiles NULL-VI, then builds the actual pinned Vice-Tay runtime. The cloud runner cannot measure the user's laptop GPU or validate sustained in-game FPS.
+**Still required for a standalone clean-room Xbox emulator:** Xbox kernel/GDK import compatibility, title image loading, Xbox GPU virtual-address/resource virtualization, proprietary Xbox/RDNA2 shader decoding and translation, command-list/descriptor/fence semantics, audio/input/storage/platform services, and full title-level compatibility validation.
+
+The native C++ source is independently authored in this repository; the Xbox compatibility runtime remains the pinned upstream Vice-Tay implementation.
