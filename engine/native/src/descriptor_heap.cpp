@@ -29,17 +29,20 @@ DescriptorAllocation::~DescriptorAllocation() {
 }
 
 void DescriptorAllocation::reset() noexcept {
-    if (!state_) return;
-    std::lock_guard<std::mutex> lock(state_->mutex);
-    const auto index = handle_.index;
-    if (index < state_->generations.size() &&
-        state_->generations[index] == handle_.generation) {
-        state_->freeSlots.push_back(index);
-        ++state_->generations[index];
-        if (state_->generations[index] == 0) ++state_->generations[index];
-        if (state_->liveCount != 0) --state_->liveCount;
+    auto state = std::move(state_);
+    if (!state) return;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        const auto index = handle_.index;
+        if (index < state->generations.size() &&
+            state->generations[index] == handle_.generation) {
+            state->freeSlots.push_back(index);
+            ++state->generations[index];
+            if (state->generations[index] == 0) ++state->generations[index];
+            if (state->liveCount != 0) --state->liveCount;
+        }
     }
-    state_.reset();
+    // Keep the shared state alive until after the mutex has been unlocked.
     handle_ = {};
 }
 
