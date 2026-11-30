@@ -1,68 +1,64 @@
-# NULL VI Emulator — Milestone 01
+# NULL VI Compatibility Console
 
-**Status:** erkən launcher/monitorinq prototipi. Bu layihə hələ Xbox emulator nüvəsi deyil və GTA VI-nı müstəqil şəkildə işə sala bilməz.
+**Versiya:** 0.2.1  
+**Status:** Windows üçün eksperimental köməkçi alətlər — Xbox emulator nüvəsi və GTA VI portu deyil.
 
-## Məqsəd
+NULL VI sistem monitorinqi, hardware hesabatı və rəsmi Vice-Tay CLI üçün başladılma skripti təqdim edir. Oyun faylları, firmware, açarlar və proprietary SDK faylları daxil deyil.
 
-NULL VI ilk mərhələdə Windows 11 üçün aşağıdakıları verir:
+## Hədəf kompüter
 
-- CPU, RAM və NVIDIA GPU monitorinqi;
-- NVIDIA GPU istifadə faizi, VRAM istifadəsi və temperaturu (`nvidia-smi` vasitəsilə);
-- AnyXboxX kimi ayrıca quraşdırılmış runtime-ı seçmək və komanda arqumentləri ilə başlatmaq;
-- 720p çıxış üçün eksperimental profil və upstream README-də göstərilən 1080p çıxış arqumenti;
-- Parametrləri `config.json`-da saxlamaq və hadisələri `null_vi.log` faylına yazmaq.
+- Intel Core i5-12450H — 8 nüvə / 12 məntiqi axın
+- NVIDIA GeForce RTX 3050 Ti Laptop GPU — 4 GB VRAM
+- 24 GB RAM
+- Windows 11
+- C diskində 177.7 GB boş yer
 
-## Sənin hədəf sistemin
+## Vacib reallıq
 
-- CPU: Intel Core i5-12450H
-- GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU, 4 GB VRAM
-- RAM: 24 GB
-- OS: Windows 11
+Cari Vice-Tay README-si layihənin RTX 4090 sistemində test edildiyini və 32 GB və ya daha çox RAM tövsiyə etdiyini bildirir. Sənin 4 GB VRAM və 24 GB RAM sistemin bu test bazasından aşağıdır. Layihənin bir testində oyun yaddaş istifadəsi təxminən 27 GB-a çatıb. Buna görə 30 FPS real render və ya 60 FPS təqdim olunan görüntü zəmanəti yoxdur.
 
-## Quraşdırma
+## Quraşdırma və hardware hesabatı
 
-1. ZIP-i çıxart.
-2. Python 3.10 və ya daha yeni versiyanı quraşdır (Windows üçün `python.org`-dan; quraşdırarkən **Add Python to PATH** seç).
-3. `INSTALL.bat` faylını işə sal.
-4. Sonra `RUN.bat` faylını aç.
+    py -m pip install -r requirements.txt
+    py null_vi_launcher.py
+    py check_hardware.py
+    py -m unittest discover -s tests -v
 
-Alternativ olaraq terminalda:
+## Vice-Tay üçün yenilənmiş başladılma skripti
 
-```powershell
-py -m pip install -r requirements.txt
-py null_vi_launcher.py
-```
+Skript cari upstream CLI formatından istifadə edir:
 
-## Runtime qoşmaq
+    vice-tay.exe play "game_scarlett_master.exe" --series-s --res 1440 --dlss performance --framegen 2 --fg-type auto --fps 1000 --set VICE_TAY_BVH_BUILDER=0
 
-1. `AnyXboxX` layihəsini yalnız onun rəsmi GitHub deposundan əldə et və qurma təlimatlarına əməl et.
-2. Özünə qanuni şəkildə məxsus oyun/build fayllarından istifadə et. Launcher heç bir oyun faylı, açar və ya firmware daxil etmir.
-3. NULL VI-də runtime executable (`anyxboxx.exe`) yolunu seç.
-4. Runtime-ın öz sənədlərində göstərilən iş qovluğunu və arqumentləri daxil et.
-5. Əvvəlcə `run` kimi minimal arqumentlərlə test et. Digər profillər eksperimentaldır və həmin build-də yoxlanmalıdır.
+Sənin RTX 3050 Ti kartında --fg-type auto AMD FSR 3 frame generation seçməlidir. DLSS Frame Generation RTX 40 və daha yeni kartlar üçündür.
 
-## Performans barədə vacib qeyd
+### Dry run
 
-Yüksək səviyyəli GPU ilə bildirilən emulator test nəticələri RTX 3050 Ti 4 GB / i5-12450H sisteminə köçürülə bilməz. 24 GB RAM və 4 GB VRAM ciddi məhdudiyyətlərdir. **40–60 FPS hazırda təsdiqlənmiş nəticə deyil və vəd edilmir.**
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayExe "D:\Vice-Tay\target\release\vice-tay.exe" -DryRun
 
-NULL VI bu mərhələdə Windows-da gizli parametrləri, registry-ni, driver-i və ya oyun fayllarını dəyişmir; overclock etmir və fon proseslərini avtomatik bağlamır.
+### Vice-Tay-i yenidən build edib başlatmaq
 
-## Fayllar
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build
 
-- `null_vi_launcher.py` — GUI və monitorinq
-- `config.json` — runtime parametrləri (ilk işə salınmada yaranır)
-- `null_vi.log` — runtime və diaqnostika jurnalı
-- `requirements.txt` — Python asılılığı
+FSR 3 fayllarını rəsmi mənbədən endirmək üçün -FetchFsr parametrini əlavə et. Skript bu faylları yalnız həmin parametr veriləndə endirir.
 
-## Məlum məhdudiyyətlər
+### Profil
 
-- FPS overlay və frametime capture hələ yoxdur.
-- GPU telemetriyası üçün NVIDIA driver quraşdırmasında `nvidia-smi` əlçatan olmalıdır.
-- CPU temperaturu hazırda göstərilmir.
-- AnyXboxX runtime-ı bu ZIP-in içində deyil.
-- Hər hansı runtime parametri upstream layihənin öz sənədi ilə uyğunlaşdırılmalıdır.
+- Series S — 1280×720 daxili render
+- 1440p çıxış
+- DLSS Performance
+- 2× Frame Generation, automatic backend
+- Ray tracing BVH builder söndürülür
+- Əlavə FPS limiti götürülür
 
-## Mənbələr
+F3 statistik panelini aç. RENDER FPS ilə generated/presented FPS-i ayrı qiymətləndir.
 
-- AnyXboxX: https://github.com/LooperSalty/AnyXboxX
-- Rockstar GTA VI platform information: https://support.rockstargames.com/articles/4QfG4FmZCf5W1gS8jy4UVT/grand-theft-auto-vi-platform-editions-and-versions
+## Məhdudiyyətlər
+
+Bu profilin məqsədi sistemdə 30 real render FPS-ə yaxınlaşmağın mümkün olub-olmadığını ölçməkdir. 2× Frame Generation görüntüdəki kadr sayını artıra bilər, lakin real render FPS-i və input cavabını ikiqat artırmır.
+
+İlk açılışda shader-lərin tərcüməsi səbəbindən donmalar ola bilər. Loglar:
+
+    %LOCALAPPDATA%\vice-tay\logs
+
+Yalnız qanuni istifadə hüququna malik olduğun oyun fayllarından istifadə et. Oyun dump-ları, firmware, açarlar və proprietary DLL-ləri GitHub-a yükləmə.

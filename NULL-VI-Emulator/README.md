@@ -1,52 +1,64 @@
-# NULL VI Emulator
+# NULL VI Compatibility Console
 
-**Version:** 0.1.0  
-**Status:** Early Windows launcher and monitoring prototype — not an Xbox emulator core.
+**Version:** 0.2.1  
+**Status:** Experimental Windows companion tools — not an Xbox emulator core or a GTA VI port.
 
-NULL VI is an experimental control panel for monitoring a Windows PC and launching a separately installed, user-selected compatibility runtime. It does not contain GTA VI, Xbox firmware, game keys, or any proprietary game assets.
+NULL VI provides system telemetry, a hardware report and a launch helper for the current public Vice-Tay CLI. It does not contain game files, firmware, keys or proprietary SDK assets.
 
-## Target development system
+## Target PC
 
-- CPU: Intel Core i5-12450H
-- GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU (4 GB VRAM)
-- RAM: 24 GB
-- OS: Windows 11
+- Intel Core i5-12450H — 8 cores / 12 logical processors
+- NVIDIA GeForce RTX 3050 Ti Laptop GPU — 4 GB VRAM
+- 24 GB RAM
+- Windows 11
+- 177.7 GB free on C:
 
-## Features in v0.1.0
+## Reality check
 
-- CPU, RAM and NVIDIA GPU telemetry
-- VRAM usage and GPU temperature through `nvidia-smi` when available
-- Runtime executable selection and launching
-- Editable runtime arguments and working directory
-- Saveable local configuration and diagnostic log
-- Experimental output-resolution presets
+The current Vice-Tay README describes an RTX 4090 test system and recommends 32 GB or more RAM. Your 4 GB VRAM and 24 GB RAM are below that test baseline. One upstream playtest used about 27 GB of game memory. There is no verified RTX 3050 Ti benchmark, so 30 rendered FPS or 60 presented FPS cannot be promised.
 
-## Install
+## Install and hardware report
 
-1. Extract the ZIP archive, or clone this repository.
-2. Install Python 3.10 or newer and enable **Add Python to PATH**.
-3. Run `INSTALL.bat`.
-4. Run `RUN.bat`.
+    py -m pip install -r requirements.txt
+    py null_vi_launcher.py
+    py check_hardware.py
+    py -m unittest discover -s tests -v
 
-Manual setup:
+## Updated Vice-Tay launcher
 
-```powershell
-py -m pip install -r requirements.txt
-py null_vi_launcher.py
-```
+Version 0.2.1 uses the current upstream CLI:
 
-## Important limitations
+    vice-tay.exe play "game_scarlett_master.exe" --series-s --res 1440 --dlss performance --framegen 2 --fg-type auto --fps 1000 --set VICE_TAY_BVH_BUILDER=0
 
-This project is **not an Xbox emulator** and does not currently run GTA VI by itself. The launcher can start a separately installed runtime only after the user supplies its executable path and valid arguments. No performance target is guaranteed. A 40–60 FPS result on the target laptop has not been demonstrated.
+On an RTX 3050 Ti, --fg-type auto is expected to select AMD FSR 3 frame generation. DLSS Frame Generation requires RTX 40 or newer.
 
-The app does not patch game files, bypass DRM, install drivers, edit the registry, or overclock hardware.
+### Dry run
 
-## Files
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayExe "D:\Vice-Tay\target\release\vice-tay.exe" -DryRun
 
-- `null_vi_launcher.py` — Tkinter launcher and monitoring UI
-- `README_AZ.md` — Azerbaijani documentation
-- `INSTALL.bat` — install Python dependency
-- `RUN.bat` — start launcher
-- `requirements.txt` — Python dependencies
-- `LICENSE.txt` — MIT license
-- `NULL_VI_Emulator_v0.1.0.zip` — packaged prototype
+### Rebuild Vice-Tay and launch
+
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build
+
+Add -FetchFsr to fetch the official AMD FSR 3 files before launching. The script only fetches them when that switch is explicitly supplied.
+
+### Profile
+
+- Series S — 1280×720 internal render
+- 1440p output
+- DLSS Performance
+- 2× frame generation, automatic backend
+- Ray-tracing BVH builder disabled
+- No additional runtime FPS cap
+
+Open the F3 stats panel. Evaluate RENDER FPS separately from generated/presented FPS.
+
+## Limitations
+
+The goal is to measure whether this PC can approach 30 real rendered FPS. 2× frame generation can increase the displayed frame count, but it does not double true rendering speed or input response.
+
+The first launch may stutter while shaders are translated. Logs:
+
+    %LOCALAPPDATA%\vice-tay\logs
+
+Use only game files you are legally entitled to use. Never commit game dumps, firmware, keys or proprietary DLLs.
