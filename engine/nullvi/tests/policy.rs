@@ -22,12 +22,14 @@ fn snapshot(ram_gib: u64, vram_gib: u64) -> Snapshot {
 #[test]
 fn rtx_3050_ti_4gb_profile_is_not_frame_generated() {
     let p = for_machine(&snapshot(23, 4), 8);
+    assert!(p.series_s);
     assert_eq!(p.output, "1080to1440");
     assert_eq!(p.dlss, "performance");
     assert_eq!(p.frame_generation, 0);
     assert_eq!(p.texture_room_percent, Some(75));
     assert_eq!(p.card_buffers_mb, Some(256));
     assert_eq!(p.pipeline_workers, 3);
+    assert!(p.vice_tay_args().iter().any(|v| v == "--series-s"));
 }
 
 #[test]
@@ -40,6 +42,7 @@ fn the_series_x_commit_warning_threshold_is_explicit() {
 #[test]
 fn no_small_vram_override_is_applied_to_a_16gb_card() {
     let p = for_machine(&snapshot(48, 16), 16);
+    assert!(!p.series_s);
     assert_eq!(p.texture_room_percent, None);
     assert_eq!(p.card_buffers_mb, None);
     assert_eq!(p.dlss, "quality");
