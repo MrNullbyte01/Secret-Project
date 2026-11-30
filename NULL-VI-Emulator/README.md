@@ -19,12 +19,18 @@ The RTX 3050 Ti is in the RTX 30 family, but its 4 GB VRAM and this system's 24 
 
 ## Install and run
 
-Run: py -m pip install -r requirements.txt  
-Then: py null_vi_launcher.py
+    py -m pip install -r requirements.txt
+    py null_vi_launcher.py
 
-Or run INSTALL.bat, then RUN.bat.
+For a quick read-only hardware report (no GUI):
 
-## Use
+    py check_hardware.py
+    py check_hardware.py --json
+    py check_hardware.py --report hardware-report.txt
+
+Or run INSTALL.bat, then RUN.bat for the GUI.
+
+## Use the companion launcher
 
 1. Download the official anyxboxx-launcher.exe from the AnyXboxX launcher releases page and verify its SHA-256 using the accompanying .sha256 file.
 2. Clone the official AnyXboxX repository. Follow its current setup instructions, including initializing submodules if required by the selected release.
@@ -36,11 +42,12 @@ Use only a game copy you are legally entitled to use. Never upload or commit gam
 
 ## Tests
 
-Run: py -m unittest discover -s tests -v
+    py -m unittest discover -s tests -v
 
 ## Project layout
-- null_vi_launcher.py — Tkinter UI and AnyXboxX launcher hand-off
+- null_vi_launcher.py — GUI companion
 - hardware.py — read-only system telemetry and hardware hints
+- check_hardware.py — read-only command-line report
 - tests/ — parser and detection tests
 - docs/RTX_3050_TI.md — target-hardware caveats and conservative test plan
 - CHANGELOG.md — version history
