@@ -139,10 +139,10 @@ try {
     Write-Host ""
     Write-Host "Selected test profile:" -ForegroundColor Cyan
     Write-Host "  Series X compatibility path (Series S mode is currently refused upstream)"
-    Write-Host "  Automatic resolution: under 8 GiB selects 1080to1440"
-    Write-Host "  Automatic DLSS mode: under 8 GiB selects Performance"
-    Write-Host "  3 pipeline workers for this 8-core CPU"
-    Write-Host "  256 MiB card-buffer budget for GPUs below 8 GiB"
+    Write-Host "  1080to1440 scene (the lowest supported non-Series-S CLI mode)"
+    Write-Host "  DLSS Performance"
+    Write-Host "  Force the actual 8-core / 4-GiB / 23-GiB machine profile"
+    Write-Host "  Upstream low-memory buffer and in-place RAM settings"
     Write-Host ("  Conservative RAM tier override: {0} GiB" -f $ramTier)
     Write-Host "  Ray-tracing BVH builder: off"
     if ($EnableFrameGeneration) {
@@ -154,13 +154,15 @@ try {
     $fgValue = if ($EnableFrameGeneration) { "2" } else { "0" }
     $arguments = @(
         "play", $GameExe,
-        "--res", "auto",
-        "--dlss", "auto",
+        "--res", "1080to1440",
+        "--dlss", "performance",
         "--framegen", $fgValue,
         "--fg-type", "auto",
         "--fps", "1000",
         "--set", "VICE_TAY_BVH_BUILDER=0",
-        "--set", "VICE_TAY_MACHINE_RAM_GB=$ramTier"
+        "--set", "VICE_TAY_MACHINE_RAM_GB=$ramTier",
+        "--set", "VICE_TAY_MACHINE_CARD_GB=4",
+        "--set", "VICE_TAY_MACHINE_CORES=8"
     )
     if ($PreloadShaders) {
         $arguments += "--preload"
