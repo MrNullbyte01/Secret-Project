@@ -21,14 +21,14 @@ function Resolve-FilePath {
 }
 
 function Set-LowMemoryMenuProfile {
-    $home = if (-not [string]::IsNullOrWhiteSpace($env:VICE_TAY_HOME)) {
+    $vtHome = if (-not [string]::IsNullOrWhiteSpace($env:VICE_TAY_HOME)) {
         $env:VICE_TAY_HOME
     } else {
         Join-Path $env:LOCALAPPDATA "vice-tay"
     }
 
-    $settingsPath = Join-Path $home "vice-tay-settings.txt"
-    New-Item -ItemType Directory -Path $home -Force | Out-Null
+    $settingsPath = Join-Path $vtHome "vice-tay-settings.txt"
+    New-Item -ItemType Directory -Path $vtHome -Force | Out-Null
 
     $managedKeys = @(
         "VICE_TAY_MENU_CONSOLE",
@@ -56,7 +56,7 @@ function Set-LowMemoryMenuProfile {
     )
 
     $fgValue = if ($EnableFrameGeneration) { "2" } else { "0" }
-    $profile = @(
+    $profileLines = @(
         "VICE_TAY_MENU_CONSOLE=series-x",
         "VICE_TAY_MENU_RES=1080to1440",
         "VICE_TAY_MENU_DLSS=performance",
@@ -66,7 +66,7 @@ function Set-LowMemoryMenuProfile {
     )
 
     $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
-    [System.IO.File]::WriteAllLines($settingsPath, [string[]]($kept + $profile), $utf8NoBom)
+    [System.IO.File]::WriteAllLines($settingsPath, [string[]]($kept + $profileLines), $utf8NoBom)
     Write-Host "Applied conservative Series X / 1080p / DLSS Performance profile." -ForegroundColor Green
 }
 
@@ -211,7 +211,8 @@ try {
     Write-Host ""
     Write-Host ("Vice-Tay exited with code {0}." -f $exitCode)
     Write-Host "Use F3 for the stats panel. Record RENDER FPS, presented FPS, RAM and VRAM separately."
-    Write-Host "Logs: $env:LOCALAPPDATA\vice-tay\logs"
+    $logHome = if (-not [string]::IsNullOrWhiteSpace($env:VICE_TAY_HOME)) { $env:VICE_TAY_HOME } else { Join-Path $env:LOCALAPPDATA "vice-tay" }
+    Write-Host ("Logs: {0}" -f (Join-Path $logHome "logs"))
 }
 catch {
     Write-Host ("ERROR: {0}" -f $_) -ForegroundColor Red
