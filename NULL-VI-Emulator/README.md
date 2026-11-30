@@ -40,7 +40,7 @@ The first launch builds the VIctory dependency and can spend a long time transla
 
 | Setting | Value |
 |---|---:|
-| Render output | 1280 × 720 |
+| Render output | 1920 × 1080 output (1280 × 720 internal render) |
 | Card windows | 256 MiB |
 | Card buffers | 256 MiB |
 | Minimum card buffer floor | unset |
@@ -48,7 +48,7 @@ The first launch builds the VIctory dependency and can spend a long time transla
 | Host texture mip cap | adapter-detected: 512 texels |
 | Frame generation | off for baseline |
 
-The 720p output and adapter-detected texture mip cap trade image detail for memory headroom. Frame generation remains off for the baseline so F10's rendered FPS can be distinguished from generated/presented frames.
+The Full HD output (with a 720p internal scene) and adapter-detected texture mip cap trade image detail for memory headroom. Frame generation remains off for the baseline so F10's rendered FPS can be distinguished from generated/presented frames.
 
 ## Acceptance target and limitations
 
