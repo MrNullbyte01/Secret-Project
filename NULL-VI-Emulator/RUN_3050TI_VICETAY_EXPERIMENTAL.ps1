@@ -56,9 +56,9 @@ try {
             if ($parts.Count -gt 1) {
                 [void][int]::TryParse($parts[1].Trim(), [ref]$vramMiB)
             }
-            Write-Host ("GPU: {0} ({1} MiB VRAM)" -f $gpuName, $vramMiB)
+            Write-Host ('GPU: ' + $gpuName + ' (' + $vramMiB + ' MiB VRAM)')
             if ($vramMiB -gt 0 -and $vramMiB -lt 8192) {
-                Write-Warning "This GPU is below the smallest 8 GiB low-memory preset documented by AnyXboxX. No official 4 GiB preset is published."
+                Write-Warning 'This GPU is below the smallest 8 GiB low-memory preset documented by AnyXboxX. No official 4 GiB preset is published.'
             }
         } else {
             Write-Warning "nvidia-smi could not read GPU telemetry."
