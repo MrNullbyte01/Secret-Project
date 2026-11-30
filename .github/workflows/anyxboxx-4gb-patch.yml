@@ -1,0 +1,51 @@
+name: Validate AnyXboxX 4GB engine patch
+
+on:
+  push:
+    branches: ["anyxboxx-3050ti-4gb-engine-path"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  patch-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone AnyXboxX
+        shell: pwsh
+        run: |
+          $checkout = Join-Path $env:RUNNER_TEMP "AnyXboxX"
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/LooperSalty/AnyXboxX.git $checkout
+          if ($LASTEXITCODE -ne 0) { throw "AnyXboxX clone failed." }
+          git -C $checkout submodule update --init --recursive --depth 1
+          if ($LASTEXITCODE -ne 0) { throw "AnyXboxX submodule checkout failed." }
+          "ANYXBOXX_ROOT=$checkout" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Apply the 4 GB VIctory source change
+        shell: pwsh
+        run: |
+          $patcher = Join-Path $env:GITHUB_WORKSPACE "NULL-VI-Emulator/scripts/apply_4gb_engine_patch.py"
+          python $patcher --repo-root $env:ANYXBOXX_ROOT
+          if ($LASTEXITCODE -ne 0) { throw "The source-anchored VIctory patcher failed." }
+
+      - name: Install the VIctory-pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Test patched GPU crate
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/AnyXboxX/third_party/victory
+        run: cargo test --locked -p victory-gpu
+
+      - name: Build patched VIctory runtime
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/AnyXboxX/third_party/victory
+        run: cargo build --locked --release -p victory
+
+      - name: Build AnyXboxX CLI with patched VIctory
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/AnyXboxX
+        run: cargo build --locked --release -p anyxboxx

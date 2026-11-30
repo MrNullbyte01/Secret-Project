@@ -2,7 +2,7 @@ name: Validate PowerShell scripts
 
 on:
   push:
-    branches: ["main", "rtx3050ti-lowmemory-0.2.2"]
+    branches: ["main", "rtx3050ti-lowmemory-0.2.2", "anyxboxx-3050ti-4gb-engine-path"]
   pull_request:
 
 jobs:
@@ -14,7 +14,8 @@ jobs:
         shell: pwsh
         run: |
           $files = @(
-            "NULL-VI-Emulator/RUN_3050TI_VICETAY_EXPERIMENTAL.ps1"
+            "NULL-VI-Emulator/RUN_3050TI_VICETAY_EXPERIMENTAL.ps1",
+            "NULL-VI-Emulator/RUN_ANYXBOXX_3050TI.ps1"
           )
           foreach ($file in $files) {
             $tokens = $null
