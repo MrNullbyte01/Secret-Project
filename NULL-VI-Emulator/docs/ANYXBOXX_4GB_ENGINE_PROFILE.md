@@ -46,3 +46,8 @@ The script clones AnyXboxX into `Secret-Project\AnyXboxX-3050Ti`, runs the sourc
 The target remains **30 rendered FPS**, not a 30 FPS overlay created by frame generation. There is no published 4 GB RTX 3050 Ti benchmark, and neither the AnyXboxX maintainer nor this patch has measured 30 FPS on this laptop. The 4 GB card and 24 GB system RAM are below the published smallest/ recommended configuration. The patch is intended to reduce VRAM pressure enough to make a real test possible; it cannot guarantee 30 FPS without a run on the actual machine.
 
 Use F10 in the AnyXboxX window for its telemetry. Keep the full log and the generated frame-time CSV for any later optimization.
+
+
+## Additional CPU-side experiment
+
+The runner enables `VICTORY_RELAY_WIDE_MERGE=1`, which moves relay landing merges onto several worker threads. Vice-Tay documents this switch as off by default and not measured on its current NVIDIA profile. A prior AnyXboxX test on an RTX 5060 8 GB / i5-12400F (6 cores / 12 threads), using the earlier Neptune base, reported 4.8 FPS without the multi-core option and 6.6–7.0 FPS with it; that old-base result is a reason to test the switch, not a prediction for this laptop. F10 and the frametime log remain the acceptance measure.
