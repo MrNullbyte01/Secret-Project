@@ -45,6 +45,26 @@ Microsoft DXC qurulmalı və dxc.exe PATH-də olmalıdır; yaxud NULLVI_DXC_PATH
 
 Bu testlər öz HLSL → DXIL → D3D12 zəncirimizi yoxlayır, GTA VI-nı render etmir və Xbox proprietary shader-lərini çevirmir.
 
+
+### NULL-VI guest descriptor wire format (v1)
+
+32-byte little-endian daxili NULL-VI ABI-dir, Xbox/XG byte layout-u deyil:
+
+| Offset | Ölçü | Sahə |
+|---:|---:|---|
+| 0 | 4 | `NVD1` magic |
+| 4 | 2 | Version (`1`) |
+| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer) |
+| 7 | 1 | Dimension (`1` buffer) |
+| 8 | 4 | Format (`0` structured, `1` R32 float, `2` R32 uint, `3` R32 sint, `4` R16 float, `5` R16 uint, `6` R8 uint) |
+| 12 | 4 | Qeydiyyatdan keçmiş resource ID |
+| 16 | 4 | First element |
+| 20 | 4 | Element count |
+| 24 | 4 | Structure stride (typed formatlarda sıfır) |
+| 28 | 4 | Reserved; sıfır olmalıdır |
+
+Hazırda yalnız buffer SRV/UAV çevrilir. Resource əvvəlcə ID ilə qeydiyyata alınmalıdır; view ölçüsü real D3D12 buffer ölçüsünə görə yoxlanılır. UAV üçün resource `ALLOW_UNORDERED_ACCESS` flag-i ilə yaradılmalıdır.
+
 ## RTX 3050 Ti yaddaş siyasəti
 
 Host 4 GiB VRAM-ın hamısını proses üçün əlçatan saymır; DXGI-nin dinamik local-memory budget göstəricisini əsas götürür. Shared memory ayrıca göstərilir və dedicated VRAM kimi hesablanmır. 24 GiB sistem RAM-ı 24 GiB VRAM demək deyil.
