@@ -13,7 +13,7 @@ diff --git a/third_party/victory/crates/victory-gpu/src/tiles.rs b/third_party/v
  /// still sees its texture as it described it (size, levels, layout, its
  /// memory); the host's views start at the first level within the cap, so a
  /// shader that samples it gets that level, sharp to the cap.
-@@ -159,13 +161,37 @@
+@@ -159,13 +161,38 @@
      static CAP: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
      *CAP.get_or_init(|| {
 -        let cap = parse_max_size(std::env::var("VICTORY_TEXTURE_MAX_SIZE").ok().as_deref());
