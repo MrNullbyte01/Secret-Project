@@ -17,8 +17,8 @@ int main(int argc, char** argv) {
     try {
         nullvi::GpuContext gpu;
         gpu.initialize();
-        std::wcout << L"NULL-VI native host 0.1.0\nAdapter: "
-                   << gpu.adapterName() << L"\n";
+        std::cout << "NULL-VI native host 0.1.0\nAdapter: "
+                  << nullvi::utf8(gpu.adapterName()) << "\n";
         std::cout << "Vendor ID: 0x" << std::hex << gpu.vendorId() << std::dec
                   << "\nD3D feature level: "
                   << std::hex << static_cast<unsigned>(gpu.featureLevel())
