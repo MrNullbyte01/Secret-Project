@@ -7,6 +7,9 @@
 #include <stdexcept>
 
 namespace {
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
 using Wire = std::array<std::byte, nullvi::GuestDescriptorBytes>;
 
 void put16(Wire& b, std::size_t o, std::uint16_t v) {
@@ -33,19 +36,19 @@ Wire validDescriptor() {
 template<class F> void mustReject(F&& fn) {
     bool rejected = false;
     try { fn(); } catch (const std::exception&) { rejected = true; }
-    assert(rejected);
+    require(rejected, "Expected malformed guest descriptor to be rejected.");
 }
 }
 
 int main() {
     const auto good = validDescriptor();
     const auto decoded = nullvi::decodeGuestBufferDescriptor(good);
-    assert(decoded.kind == nullvi::GuestDescriptorKind::SrvBuffer);
-    assert(decoded.format == nullvi::GuestBufferFormat::Structured);
-    assert(decoded.resourceId == 7);
-    assert(decoded.firstElement == 4);
-    assert(decoded.elementCount == 128);
-    assert(decoded.structureStride == 16);
+    require(decoded.kind == nullvi::GuestDescriptorKind::SrvBuffer, "kind mismatch");
+    require(decoded.format == nullvi::GuestBufferFormat::Structured, "format mismatch");
+    require(decoded.resourceId == 7, "resource ID mismatch");
+    require(decoded.firstElement == 4, "first element mismatch");
+    require(decoded.elementCount == 128, "element count mismatch");
+    require(decoded.structureStride == 16, "stride mismatch");
 
     mustReject([&] { nullvi::decodeGuestBufferDescriptor(
         std::span<const std::byte>(good.data(), good.size() - 1)); });
