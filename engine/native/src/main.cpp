@@ -200,6 +200,18 @@ int main(int argc, char** argv) {
             auto writableBuffer = resourceArena.allocateBuffer(
                 1ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            auto renderTarget = resourceArena.allocateTexture2D(
+                256, 256, DXGI_FORMAT_R8G8B8A8_UNORM,
+                D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+            auto depthTarget = resourceArena.allocateTexture2D(
+                256, 256, DXGI_FORMAT_D32_FLOAT,
+                D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+            nullvi::DescriptorHeapArena rtvHeap(
+                gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 8, false);
+            nullvi::DescriptorHeapArena dsvHeap(
+                gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 8, false);
+            auto rtvAllocation = rtvHeap.allocate();
+            auto dsvAllocation = dsvHeap.allocate();
             nullvi::DescriptorHeapArena samplerHeap(
                 gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 8, true);
             auto samplerAllocation = samplerHeap.allocate();
@@ -260,6 +272,26 @@ int main(int argc, char** argv) {
                 sampler.MaxAnisotropy = 1;
                 samplerHeap.writeSampler(samplerAllocation, sampler);
 
+                D3D12_RENDER_TARGET_VIEW_DESC rtv{};
+                rtv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+                rtv.Texture2D.MipSlice = 0;
+                rtvHeap.writeRenderTargetView(rtvAllocation, renderTarget.get(), &rtv);
+
+                D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
+                dsv.Format = DXGI_FORMAT_D32_FLOAT;
+                dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+                dsv.Flags = D3D12_DSV_FLAG_NONE;
+                dsv.Texture2D.MipSlice = 0;
+                dsvHeap.writeDepthStencilView(dsvAllocation, depthTarget.get(), &dsv);
+
+                if (rtvAllocation.handle().shaderVisible ||
+                    dsvAllocation.handle().shaderVisible ||
+                    rtvAllocation.handle().gpu.ptr != 0 ||
+                    dsvAllocation.handle().gpu.ptr != 0) {
+                    throw std::runtime_error("RTV/DSV heaps must be CPU-only.");
+                }
+
                 bool wrongHeapRejected = false;
                 try {
                     descriptors.writeShaderResourceView(
@@ -294,6 +326,12 @@ int main(int argc, char** argv) {
                 }
             }
             samplerAllocation.reset();
+            rtvAllocation.reset();
+            dsvAllocation.reset();
+            if (rtvHeap.liveCount() != 0 || rtvHeap.freeCount() != rtvHeap.capacity() ||
+                dsvHeap.liveCount() != 0 || dsvHeap.freeCount() != dsvHeap.capacity()) {
+                throw std::runtime_error("RTV/DSV descriptor RAII release did not restore all slots.");
+            }
             if (samplerHeap.liveCount() != 0 || samplerHeap.freeCount() != samplerHeap.capacity()) {
                 throw std::runtime_error("Sampler descriptor RAII release did not restore its slot.");
             }
@@ -301,7 +339,7 @@ int main(int argc, char** argv) {
                 descriptors.freeCount() != descriptors.capacity()) {
                 throw std::runtime_error("Descriptor RAII release did not restore all heap slots.");
             }
-            std::cout << "D3D12 SRV/UAV/CBV/Sampler writes, wrong-heap rejection, CBV alignment, exhaustion and RAII release: OK\n";
+            std::cout << "D3D12 SRV/UAV/CBV/Sampler/RTV/DSV writes, heap-type checks, CBV alignment, exhaustion and RAII release: OK\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
