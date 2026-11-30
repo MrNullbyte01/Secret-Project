@@ -18,7 +18,7 @@ Vice-Tay-in cari mənbə kodu Series S rejimini müvəqqəti bloklayır: 2026-11
 
 Cari source 8 GB-dan az VRAM üçün avtomatik olaraq 1080to1440 render profilini, DLSS Performance rejimini və 256 MiB GPU buffer büdcəsini seçir. 8 fiziki CPU nüvəsində 3 pipeline worker seçilir.
 
-Windows 23.6 GiB RAM göstərdiyinə görə Vice-Tay bunu 24 GiB-a yuvarlaqlaşdırır və <24 GiB optimallaşdırması aktiv olmur. Skript ölçülmüş RAM-ı aşağı yuvarlaqlaşdırıb --set VICE_TAY_MACHINE_RAM_GB=23 ötürür. Bu, upstream kodunda mövcud olan daha konservativ yaddaş rejimini aktivləşdirir.
+Windows 23.6 GiB RAM göstərdiyinə görə Vice-Tay bunu 24 GiB-a yuvarlaqlaşdırır və <24 GiB optimallaşdırması aktiv olmur. Skript ölçülmüş RAM-ı aşağı yuvarlaqlaşdırıb --set VICE_TAY_MACHINE_RAM_GB=23, --set VICE_TAY_MACHINE_CARD_GB=4 and --set VICE_TAY_MACHINE_CORES=8 ötürür. Bu, upstream kodunda mövcud olan daha konservativ yaddaş rejimini aktivləşdirir.
 
 ## İstifadə
 
@@ -40,7 +40,7 @@ Skript YES təsdiqindən sonra vice-tay-settings.txt faylının timestamp ilə e
 
 ## Profil
 
-- --res auto — 4 GB GPU üçün 1080to1440 rejimi.
+- --res 1080to1440 — 4 GB GPU üçün 1080to1440 rejimi.
 - --dlss auto — 4 GB GPU üçün Performance.
 - --framegen 0 — ilkin testdə əlavə 1.5-2 GB yaddaş rezervini aradan qaldırır.
 - VICE_TAY_BVH_BUILDER=0 — ray tracing builder söndürülür.
