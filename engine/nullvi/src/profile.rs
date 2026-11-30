@@ -6,6 +6,7 @@ pub const SERIES_X_COMMIT_REQUIRED: u64 = 48 * GIB;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
+    pub series_s: bool,
     pub output: &'static str,
     pub dlss: &'static str,
     pub frame_generation: u32,
@@ -20,10 +21,15 @@ pub struct Profile {
 impl Profile {
     pub fn one_line(&self) -> String {
         format!(
-            "NULL-VI profile: output={}, DLSS={}, frame-generation={}x, texture-room={}%, workers={}, RAM={} GiB, VRAM={} GiB",
-            self.output, self.dlss, self.frame_generation,
+            "NULL-VI profile: console={}, output={}, DLSS={}, frame-generation={}x, texture-room={}%, workers={}, RAM={} GiB, VRAM={} GiB",
+            if self.series_s { "Series S" } else { "Series X" },
+            self.output,
+            self.dlss,
+            self.frame_generation,
             self.texture_room_percent.map_or_else(|| "upstream-default".to_owned(), |v| v.to_string()),
-            self.pipeline_workers, self.ram_gib_floor, self.vram_gib_rounded,
+            self.pipeline_workers,
+            self.ram_gib_floor,
+            self.vram_gib_rounded,
         )
     }
 
@@ -55,6 +61,9 @@ impl Profile {
             "--set".to_owned(), format!("VICE_TAY_MACHINE_CORES={}", self.physical_cores.max(1)),
             "--set".to_owned(), "VICE_TAY_BVH_BUILDER=0".to_owned(),
         ];
+        if self.series_s {
+            args.push("--series-s".to_owned());
+        }
         if let Some(percent) = self.texture_room_percent {
             args.extend(["--set".to_owned(), format!("VICE_TAY_TEXTURE_ROOM_PERCENT={percent}")]);
         }
@@ -65,9 +74,9 @@ impl Profile {
     }
 }
 
-/// Targeted host policy derived from Vice-Tay's current machine profiles.
+/// 4 GiB-class cards use Series S (720p internal), not the Series X workload.
 /// Under 5 GiB gets a 75% texture residency line; under 8 GiB uses 256 MiB
-/// title-buffer copies; all such cards use 1080-to-1440 and DLSS Performance.
+/// title-buffer copies. Frame generation stays off for honest rendered-FPS data.
 pub fn for_machine(snapshot: &Snapshot, physical_cores: usize) -> Profile {
     let dedicated = snapshot.gpu.as_ref().map_or(0, |g| g.dedicated_bytes);
     let rounded_vram = if dedicated == 0 { 0 } else { (dedicated + GIB / 2) / GIB };
@@ -75,6 +84,7 @@ pub fn for_machine(snapshot: &Snapshot, physical_cores: usize) -> Profile {
     let small = dedicated > 0 && dedicated < 8 * GIB;
     let constrained = dedicated == 0 || dedicated < 8 * GIB;
     Profile {
+        series_s: tiny,
         output: if constrained { "1080to1440" } else { "1440" },
         dlss: if constrained { "performance" } else if dedicated < 12 * GIB { "balanced" } else { "quality" },
         frame_generation: 0,
@@ -82,8 +92,6 @@ pub fn for_machine(snapshot: &Snapshot, physical_cores: usize) -> Profile {
         card_buffers_mb: if small { Some(256) } else { None },
         pipeline_workers: if physical_cores <= 8 { 3 } else { (physical_cores * 3 / 4).clamp(2, 8) },
         physical_cores,
-        // Floor GiB deliberately activates Vice-Tay's existing <24 GiB host-memory
-        // settings on Windows reporting 23.x GiB; it does not invent extra RAM.
         ram_gib_floor: snapshot.ram_total_bytes / GIB,
         vram_gib_rounded: rounded_vram,
     }
@@ -112,8 +120,9 @@ mod tests {
     }
 
     #[test]
-    fn four_gib_3050_ti_uses_conservative_profile() {
+    fn four_gib_3050_ti_uses_series_s_and_conservative_memory_profile() {
         let p = for_machine(&machine(23, 4), 8);
+        assert!(p.series_s);
         assert_eq!(p.output, "1080to1440");
         assert_eq!(p.dlss, "performance");
         assert_eq!(p.frame_generation, 0);
@@ -123,6 +132,7 @@ mod tests {
         assert_eq!(p.ram_gib_floor, 23);
         assert_eq!(p.vram_gib_rounded, 4);
         let args = p.vice_tay_args();
+        assert!(args.iter().any(|v| v == "--series-s"));
         let framegen = args.iter().position(|v| v == "--framegen").unwrap();
         assert_eq!(args.get(framegen + 1).map(String::as_str), Some("0"));
     }
@@ -130,6 +140,7 @@ mod tests {
     #[test]
     fn six_gib_card_gets_the_small_card_policy_not_the_tiny_policy() {
         let p = for_machine(&machine(32, 6), 8);
+        assert!(!p.series_s);
         assert_eq!(p.texture_room_percent, Some(85));
         assert_eq!(p.card_buffers_mb, Some(256));
         assert_eq!(p.dlss, "performance");
@@ -138,6 +149,7 @@ mod tests {
     #[test]
     fn large_card_is_not_forced_into_the_four_gib_policy() {
         let p = for_machine(&machine(48, 16), 16);
+        assert!(!p.series_s);
         assert_eq!(p.texture_room_percent, None);
         assert_eq!(p.card_buffers_mb, None);
         assert_eq!(p.dlss, "quality");
@@ -149,6 +161,7 @@ mod tests {
         let mut s = machine(24, 4);
         s.gpu = None;
         let p = for_machine(&s, 8);
+        assert!(!p.series_s);
         assert_eq!(p.frame_generation, 0);
         assert_eq!(p.output, "1080to1440");
     }
