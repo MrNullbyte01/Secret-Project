@@ -2,5 +2,6 @@ __pycache__/
 *.py[cod]
 config.json
 null_vi.log
+null_vi_hardware_report.txt
 .venv/
 venv/
