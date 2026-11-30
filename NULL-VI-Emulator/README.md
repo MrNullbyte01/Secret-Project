@@ -1,64 +1,56 @@
 # NULL VI Compatibility Console
 
-**Version:** 0.2.1  
-**Status:** Experimental Windows companion tools — not an Xbox emulator core or a GTA VI port.
+**Version:** 0.2.2 — RTX 3050 Ti low-memory profile
 
-NULL VI provides system telemetry, a hardware report and a launch helper for the current public Vice-Tay CLI. It does not contain game files, firmware, keys or proprietary SDK assets.
+NULL VI provides read-only system telemetry, a hardware report and a low-memory launch helper for Vice-Tay. It is not an Xbox emulator core or a GTA VI port.
 
 ## Target PC
 
-- Intel Core i5-12450H — 8 cores / 12 logical processors
-- NVIDIA GeForce RTX 3050 Ti Laptop GPU — 4 GB VRAM
-- 24 GB RAM
+- Intel Core i5-12450H — 8 cores / 12 threads
+- RTX 3050 Ti Laptop GPU — 4 GB VRAM
+- 24 GB installed RAM (23.6 GiB visible)
 - Windows 11
 - 177.7 GB free on C:
 
-## Reality check
+## Important upstream finding
 
-The current Vice-Tay README describes an RTX 4090 test system and recommends 32 GB or more RAM. Your 4 GB VRAM and 24 GB RAM are below that test baseline. One upstream playtest used about 27 GB of game memory. There is no verified RTX 3050 Ti benchmark, so 30 rendered FPS or 60 presented FPS cannot be promised.
+Current Vice-Tay source refuses the Series S profile. Its source comment records a 2026-11-30 test where Series S stopped at a white screen and left the NVIDIA driver stuck until the PC froze. The updated wrapper therefore does not use --series-s.
 
-## Install and hardware report
+For a GPU under 8 GiB, current Vice-Tay automatically selects 1080to1440 and DLSS Performance, and sets a 256 MiB card-buffer budget. For eight physical CPU cores it selects three pipeline workers.
 
-    py -m pip install -r requirements.txt
-    py null_vi_launcher.py
-    py check_hardware.py
-    py -m unittest discover -s tests -v
+Windows reports 23.6 GiB RAM, which Vice-Tay rounds to 24 GiB and therefore misses its <24 GiB conservative-memory branch. The wrapper passes the measured RAM rounded down as --set VICE_TAY_MACHINE_RAM_GB=23, activating the upstream-supported under-24-GiB settings.
 
-## Updated Vice-Tay launcher
+## Run
 
-Version 0.2.1 uses the current upstream CLI:
+Update the local Vice-Tay clone first, then from PowerShell:
 
-    vice-tay.exe play "game_scarlett_master.exe" --series-s --res 1440 --dlss performance --framegen 2 --fg-type auto --fps 1000 --set VICE_TAY_BVH_BUILDER=0
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build -DryRun
 
-On an RTX 3050 Ti, --fg-type auto is expected to select AMD FSR 3 frame generation. DLSS Frame Generation requires RTX 40 or newer.
-
-### Dry run
-
-    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayExe "D:\Vice-Tay\target\release\vice-tay.exe" -DryRun
-
-### Rebuild Vice-Tay and launch
+Baseline launch (frame generation off while measuring real rendered FPS):
 
     .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build
 
-Add -FetchFsr to fetch the official AMD FSR 3 files before launching. The script only fetches them when that switch is explicitly supplied.
+Later, test FSR 3 frame generation:
 
-### Profile
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build -EnableFrameGeneration
 
-- Series S — 1280×720 internal render
-- 1440p output
-- DLSS Performance
-- 2× frame generation, automatic backend
-- Ray-tracing BVH builder disabled
-- No additional runtime FPS cap
+Add -PreloadShaders to prepare shaders before gameplay.
 
-Open the F3 stats panel. Evaluate RENDER FPS separately from generated/presented FPS.
+The script asks for YES before making changes. It backs up vice-tay-settings.txt with a timestamp, then updates only the saved F1 keys which can override this test profile. Other settings are preserved. DryRun does not modify settings.
+
+## Profile
+
+- --res auto — current upstream selects 1080to1440 under 8 GiB.
+- --dlss auto — current upstream selects Performance under 8 GiB.
+- --framegen 0 — removes the extra 1.5–2 GB frame-generation memory reservation for the baseline.
+- VICE_TAY_BVH_BUILDER=0 — disables the ray-tracing builder.
+- VICE_TAY_MACHINE_RAM_GB=23 — activates conservative memory settings.
+- Three pipeline workers for the eight-core CPU.
+
+-EnableFrameGeneration downloads the official NVIDIA Streamline/DLSS and AMD FSR 3 files, then starts at 2× with automatic backend selection. Current source uses AMD FSR 3 on RTX 30; FSR 3 requires DLSS upscaling to be active. Frame generation does not increase true rendered FPS and consumes additional GPU memory.
 
 ## Limitations
 
-The goal is to measure whether this PC can approach 30 real rendered FPS. 2× frame generation can increase the displayed frame count, but it does not double true rendering speed or input response.
+Current upstream testing is on RTX 4090 / 32 GB+ RAM. No 30 FPS result is published for this 4 GB / 23.6 GiB laptop. Keep Windows pagefile system-managed; it can prevent allocation failures but paging can make performance much worse. VICE_TAY_FILE_BACKED_PAGES is Wine-only and is not set by this Windows script.
 
-The first launch may stutter while shaders are translated. Logs:
-
-    %LOCALAPPDATA%\vice-tay\logs
-
-Use only game files you are legally entitled to use. Never commit game dumps, firmware, keys or proprietary DLLs.
+Use F3 to compare rendered FPS, presented FPS and memory. Logs: %LOCALAPPDATA%\vice-tay\logs.
