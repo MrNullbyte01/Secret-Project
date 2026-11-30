@@ -1,0 +1,33 @@
+name: NULL-VI native engine foundation
+on:
+  push:
+    branches:
+      - nullvi-native-engine-foundation
+  pull_request:
+    branches:
+      - anyxboxx-3050ti-4gb-engine-path
+      - main
+    paths:
+      - "NULL-VI-Engine/**"
+      - ".github/workflows/nullvi-native-engine.yml"
+  workflow_dispatch:
+
+jobs:
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S NULL-VI-Engine -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package diagnostic host
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Copy-Item build/Release/nullvi-host.exe artifacts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nullvi-native-host-windows-x64
+          path: artifacts/nullvi-host.exe

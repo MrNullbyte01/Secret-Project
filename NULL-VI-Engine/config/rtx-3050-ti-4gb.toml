@@ -1,0 +1,22 @@
+# Conservative starting ceilings. DXGI's live budget always takes precedence.
+[adapter]
+vendor_id = "0x10DE"
+prefer_high_performance = true
+minimum_feature_level = "12_0"
+
+[memory]
+reserve_budget_percent = 25
+available_budget_use_percent = 85
+upload_heap_max_mib = 256
+transient_max_mib = 384
+use_shared_memory_as_vram = false
+
+[shader]
+compiler = "dxc.exe"
+cache_directory = "shader-cache"
+default_profile = "ps_6_0"
+
+[render]
+# Diagnostic host defaults only; no GTA VI render resolution is forced here.
+frame_generation = false
+telemetry_csv = true
