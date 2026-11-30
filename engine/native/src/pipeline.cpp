@@ -64,7 +64,7 @@ void initializeDepthStencil(D3D12_DEPTH_STENCIL_DESC& depth) {
 }
 }
 
-Microsoft::WRL::ComPtr<ID3D12PipelineState> createDiagnosticPipeline(
+DiagnosticPipeline createDiagnosticPipeline(
     ID3D12Device* device,
     const ShaderCompiler& compiler,
     const std::filesystem::path& source) {
@@ -113,7 +113,7 @@ Microsoft::WRL::ComPtr<ID3D12PipelineState> createDiagnosticPipeline(
     description.VS = {vertexBytes.data(), vertexBytes.size()};
     description.PS = {pixelBytes.data(), pixelBytes.size()};
     initializeBlend(description.BlendState);
-    description.SampleMask = UINT_MAX;
+    description.SampleMask = 0xffffffffu;
     initializeRasterizer(description.RasterizerState);
     initializeDepthStencil(description.DepthStencilState);
     description.InputLayout = {nullptr, 0};
@@ -133,6 +133,6 @@ Microsoft::WRL::ComPtr<ID3D12PipelineState> createDiagnosticPipeline(
             "ID3D12Device::CreateGraphicsPipelineState failed (HRESULT " +
             std::to_string(static_cast<unsigned long>(hr)) + ")");
     }
-    return pipeline;
+    return {root, pipeline};
 }
 }
