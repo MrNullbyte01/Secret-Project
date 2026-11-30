@@ -7,20 +7,20 @@ This helper launches the current public Vice-Tay CLI. It is not an emulator core
 The current Vice-Tay source refuses the Series S profile. Its source comment says Series S starts on a white screen and, in a 2026-11-30 test, left the NVIDIA driver stuck until the PC froze. Therefore this profile deliberately does not pass --series-s and uses the Series X compatibility path.
 
 The current source automatically chooses:
-- under 8 GiB VRAM: --res auto resolves to 1080to1440 and --dlss auto resolves to Performance;
+- under 8 GiB VRAM: --res 1080to1440 resolves to 1080to1440 and --dlss auto resolves to Performance;
 - under 8 GiB VRAM: VICE_TAY_CARD_BUFFERS_MB=256;
 - eight physical CPU cores or fewer: VICE_TAY_PIPELINE_WORKERS=3.
 
-On this PC Windows reports 23.6 GiB RAM. Vice-Tay rounds this to 24 GiB, which misses its <24 GiB memory-conservative branch. The wrapper passes --set VICE_TAY_MACHINE_RAM_GB=23 (floor of measured physical GiB), activating the code's under-24-GiB settings: disable card buffer copies from 64 KiB, use in-place buffers, and 64 KiB window/tail settings. This is a conservative profile selector supported by the current source, not a claim that physical RAM has changed.
+On this PC Windows reports 23.6 GiB RAM. Vice-Tay rounds this to 24 GiB, which misses its <24 GiB memory-conservative branch. The wrapper passes --set VICE_TAY_MACHINE_RAM_GB=23, --set VICE_TAY_MACHINE_CARD_GB=4 and --set VICE_TAY_MACHINE_CORES=8 (floor of measured physical GiB), activating the code's under-24-GiB settings: disable card buffer copies from 64 KiB, use in-place buffers, and 64 KiB window/tail settings. This is a conservative profile selector supported by the current source, not a claim that physical RAM has changed.
 
 ## Profile
 
 Baseline (frame generation off):
-- --res auto -> 1080to1440 on a 4 GiB card
-- --dlss auto -> Performance on a 4 GiB card, when NVIDIA Streamline files are present
+- --res 1080to1440 -> 1080to1440 on a 4 GiB card
+- --dlss performance: low-memory upscaling
 - --framegen 0 to measure real rendered FPS without the extra 1.5-2 GB frame-generation reservation
 - --set VICE_TAY_BVH_BUILDER=0
-- --set VICE_TAY_MACHINE_RAM_GB=23
+- --set VICE_TAY_MACHINE_RAM_GB=23, --set VICE_TAY_MACHINE_CARD_GB=4 and --set VICE_TAY_MACHINE_CORES=8
 - no additional runtime frame cap (the game's own 30 FPS limit still applies)
 
 Optional later test: add -EnableFrameGeneration. The wrapper fetches official NVIDIA Streamline/DLSS and AMD FidelityFX FSR 3 files, then starts at 2x with --fg-type auto. On RTX 30, current source chooses AMD FSR 3. FSR 3 requires DLSS upscaling to be active; that is why both SDK file sets are fetched. Frame generation consumes more GPU memory and does not increase true rendered FPS or input sampling.
