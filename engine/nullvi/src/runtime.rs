@@ -22,7 +22,10 @@ pub fn upstream_root() -> PathBuf {
     repository_root().join("engine").join("vendor").join("vice-tay")
 }
 
+/// Builds our native D3D12 host before building the pinned Xbox compatibility runtime.
 pub fn build_upstream() -> Result<()> {
+    crate::native::build()?;
+
     let root = upstream_root();
     if !root.join("Cargo.toml").is_file() {
         bail!("Vice-Tay submodule is missing. Clone with --recurse-submodules or run: git submodule update --init --recursive");
@@ -40,6 +43,10 @@ pub fn build_upstream() -> Result<()> {
     anyhow::ensure!(exe.is_file(), "Cargo returned success but {} was not created", exe.display());
     info!("Built {}", exe.display());
     Ok(())
+}
+
+pub fn native_preflight() -> Result<()> {
+    crate::native::preflight()
 }
 
 pub fn ensure_runtime(named: Option<&Path>) -> Result<PathBuf> {
@@ -70,25 +77,45 @@ fn execute(runtime: &Path, args: &[String], working_dir: &Path) -> Result<ExitSt
 
 pub fn shader_compile(runtime: &Path, game: &Path, jobs: usize) -> Result<()> {
     let folder = game_folder(game);
-    let args = vec!["shaders".into(), folder.to_string_lossy().into_owned(), "--jobs".into(), jobs.max(1).to_string()];
+    let args = vec![
+        "shaders".into(),
+        folder.to_string_lossy().into_owned(),
+        "--jobs".into(),
+        jobs.max(1).to_string(),
+    ];
     let status = execute(runtime, &args, &folder)?;
-    if !status.success() { bail!("Vice-Tay shader translation exited with {status}"); }
+    if !status.success() {
+        bail!("Vice-Tay shader translation exited with {status}");
+    }
     Ok(())
 }
 
 pub fn preload(runtime: &Path, game: &Path, jobs: usize) -> Result<()> {
     let folder = game_folder(game);
-    let args = vec!["preload".into(), folder.to_string_lossy().into_owned(), "--jobs".into(), jobs.max(1).to_string()];
+    let args = vec![
+        "preload".into(),
+        folder.to_string_lossy().into_owned(),
+        "--jobs".into(),
+        jobs.max(1).to_string(),
+    ];
     let status = execute(runtime, &args, &folder)?;
-    if !status.success() { bail!("Vice-Tay shader/pipeline preload exited with {status}"); }
+    if !status.success() {
+        bail!("Vice-Tay shader/pipeline preload exited with {status}");
+    }
     Ok(())
 }
 
 pub fn census(runtime: &Path, game: &Path) -> Result<()> {
     let folder = game_folder(game);
-    let args = vec!["census".into(), folder.to_string_lossy().into_owned(), "--missing".into()];
+    let args = vec![
+        "census".into(),
+        folder.to_string_lossy().into_owned(),
+        "--missing".into(),
+    ];
     let status = execute(runtime, &args, &folder)?;
-    if !status.success() { bail!("Vice-Tay import census exited with {status}"); }
+    if !status.success() {
+        bail!("Vice-Tay import census exited with {status}");
+    }
     Ok(())
 }
 
@@ -105,5 +132,9 @@ pub fn play_command(runtime: &Path, game: &Path, profile: &Profile, snapshot: &S
 }
 
 fn game_folder(game: &Path) -> PathBuf {
-    if game.is_dir() { game.to_path_buf() } else { game.parent().unwrap_or_else(|| Path::new(".")).to_path_buf() }
+    if game.is_dir() {
+        game.to_path_buf()
+    } else {
+        game.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+    }
 }
