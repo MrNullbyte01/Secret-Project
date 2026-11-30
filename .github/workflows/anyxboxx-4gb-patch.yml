@@ -40,6 +40,11 @@ jobs:
         working-directory: ${{ runner.temp }}/AnyXboxX/third_party/victory
         run: cargo test --locked -p victory-gpu
 
+      - name: Build patched VIctory runtime
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/AnyXboxX/third_party/victory
+        run: cargo build --locked --release -p victory
+
       - name: Build AnyXboxX CLI with patched VIctory
         shell: pwsh
         working-directory: ${{ runner.temp }}/AnyXboxX
