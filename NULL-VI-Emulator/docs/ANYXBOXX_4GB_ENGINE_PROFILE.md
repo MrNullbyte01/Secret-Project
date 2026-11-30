@@ -6,7 +6,7 @@ This project now tests AnyXboxX rather than the earlier Vice-Tay-only wrapper. A
 
 ## What the patch changes inside VIctory
 
-The patch is applied to the cloned AnyXboxX source before building:
+The patcher in `scripts/apply_4gb_engine_patch.py` applies guarded, source-anchored changes to the cloned AnyXboxX source before building. It refuses to modify a source revision whose expected code anchors do not match.
 
 - If no `VICTORY_TEXTURE_MAX_SIZE` override is supplied, VIctory reads the dedicated VRAM size of the D3D12 adapter it actually selected.
 - On adapters with 5 GiB or less dedicated memory, the engine automatically caps host texture copies at 512 texels.
@@ -25,7 +25,7 @@ The runner applies these values after AnyXboxX's measured Windows/NVIDIA profile
 | `VICTORY_CARD_WINDOWS_MB` | `256` |
 | `VICTORY_CARD_BUFFERS_MB` | `256` |
 | `VICTORY_CARD_BUFFERS_MIN_KB` | unset |
-| `VICTORY_TEXTURE_ROOM_PERCENT` | `75` |
+| `VICTORY_TEXTURE_ROOM_PERCENT` | `80` |
 | `VICTORY_TEXTURE_MAX_SIZE` | `512` |
 
 The low output resolution and mip cap trade image detail for memory headroom. Frame generation is off for the baseline so the overlay measures rendered frames instead of generated frames.
@@ -39,7 +39,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 & "C:\Users\muham\Secret-Project\NULL-VI-Emulator\RUN_ANYXBOXX_3050TI.ps1" -GameExe "C:\Users\muham\Downloads\MediaGet Downloads\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe"
 ```
 
-The script clones AnyXboxX into `Secret-Project\AnyXboxX-3050Ti`, applies the source patch, builds the CLI, then asks AnyXboxX to build VIctory and run the game. It does not modify the game directory. Add `-WarmPipelines` on later runs to warm pipelines already recorded by earlier sessions.
+The script clones AnyXboxX into `Secret-Project\AnyXboxX-3050Ti`, runs the source patcher, builds the CLI, then asks AnyXboxX to build VIctory and run the game. It does not modify the game directory. Add `-WarmPipelines` on later runs to warm pipelines already recorded by earlier sessions.
 
 ## Honest target
 
