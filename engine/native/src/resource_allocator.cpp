@@ -164,9 +164,11 @@ GpuAllocation ResourceAllocator::create(
         if (bytes > plan_.usableBytes) {
             throw std::runtime_error("NULL-VI local VRAM budget exceeded; allocation rejected.");
         }
+        const std::uint64_t transientCeiling =
+            std::min(plan_.transientBytes, TransientHardCeiling);
         if (resourceClass == ResourceClass::Transient &&
-            (bytes > TransientHardCeiling ||
-             ledger_->transientBytes > TransientHardCeiling - bytes)) {
+            (bytes > transientCeiling ||
+             ledger_->transientBytes > transientCeiling - bytes)) {
             throw std::runtime_error("NULL-VI transient resource budget exceeded; allocation rejected.");
         }
     }
