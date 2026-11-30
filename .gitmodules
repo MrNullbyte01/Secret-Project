@@ -1,0 +1,3 @@
+[submodule "engine/vendor/vice-tay"]
+	path = engine/vendor/vice-tay
+	url = https://github.com/TaynanGT/Vice-Tay.git
