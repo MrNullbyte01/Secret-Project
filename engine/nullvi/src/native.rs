@@ -101,6 +101,17 @@ pub fn compile_hlsl(source: &Path, profile: &str, entry: &str) -> Result<()> {
     run_checked(command, "NULL-VI DXC shader compile")
 }
 
+/// Compiles our diagnostic vertex/pixel shaders and asks the driver to create
+/// a D3D12 graphics pipeline state object.
+pub fn pipeline_smoke(source: &Path) -> Result<()> {
+    anyhow::ensure!(source.is_file(), "HLSL source file does not exist: {}", source.display());
+    let exe = ensure_binary()?;
+    info!("Creating a diagnostic D3D12 graphics PSO from {}.", source.display());
+    let mut command = Command::new(&exe);
+    command.arg("--pipeline-smoke").arg(source);
+    run_checked(command, "NULL-VI D3D12 pipeline smoke test")
+}
+
 pub fn preflight() -> Result<()> {
     let exe = ensure_binary()?;
     info!("Running native DXGI/D3D12 adapter and VRAM preflight.");
