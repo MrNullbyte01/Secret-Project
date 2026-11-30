@@ -1,17 +1,18 @@
 # NULL-VI Native D3D12 Host
 
-**Status: 0.1.0 — öz yazdığımız Windows qrafika/GPU host qatının başlanğıcıdır. Hələ tam Xbox emulatoru və ya GTA VI compatibility runtime deyil.**
+**Status: 0.3.0 — öz yazdığımız native qrafika qatının başlanğıcıdır. Hələ tam Xbox emulatoru və ya GTA VI compatibility runtime deyil.**
 
 Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay daxilindəki Xbox uyğunluq runtime-ından ayrıdır.
 
 ## Hazırda işləyən hissələr
 
 - DXGI adapterlərinin aşkarlanması; yüksək performanslı adapter və NVIDIA üstünlüyü.
-- Direct3D 12 device yaradılması və feature-level fallback.
+- D3D12 device yaradılması və faktiki Shader Model 6.6 / Mesh Shader Tier 1 capability probe.
 - DXGI local/non-local memory budget və cari istifadənin oxunması.
-- 4 GB VRAM sinfi üçün konservativ büdcə: local budget-in 25%-i ehtiyat saxlanılır, cari boş büdcənin maksimum 85%-i istifadə planına daxil edilir, upload limiti 256 MiB, transient limiti 384 MiB.
+- 4 GB VRAM sinfi üçün dinamik yaddaş siyasəti: local budget-in 25%-i ehtiyat saxlanılır, cari boş budget-in maksimum 85%-i istifadə planına daxil edilir, upload limiti 256 MiB, transient limiti 384 MiB.
 - Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası.
 - Windows CNG ilə SHA-256 əsaslı shader cache.
+- Compile edilmiş vertex/pixel shader-lərdən D3D12 root signature və Graphics Pipeline State Object yaradılması.
 - Büdcə hesablaması və VRAM tükənməsi üçün C++ unit testləri.
 
 Bunlar əvvəlcədən VRAM ayırmır, yalnız yuxarı limitlər təyin edir. Tam allocator sonradan DXGI budget dəyişikliklərini izləməli və təzyiq zamanı resursları boşaltmalıdır.
@@ -25,22 +26,29 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe
 ~~~
 
-HLSL compile üçün Microsoft DXC qurulmalı və dxc.exe PATH-də olmalıdır. Alternativ olaraq:
+## Shader compile və pipeline test
+
+Microsoft DXC qurulmalı və dxc.exe PATH-də olmalıdır; yaxud NULLVI_DXC_PATH dəyişənində tam yolu göstər:
 
 ~~~
-$env:NULLVI_DXC_PATH = "C:\Tools\DXC\bin\x64\dxc.exe"
-.\engine\native\build\Release\nullvi-host.exe --compile .\engine\native\shaders\diagnostic.hlsl ps_6_0 ps_main
+.\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
 ~~~
 
-Birinci parametr HLSL faylı, sonra target profile və entry point-dir. Eyni shader yenidən compile ediləndə SHA-256 cache-dən istifadə olunur.
+Sonra iki shader stage compile edib NVIDIA/D3D12 driver-də real graphics PSO yaradılmasını yoxla:
+
+~~~
+.\engine\nullvi\target\release\nullvi.exe pipeline-smoke --source .\engine\native\shaders\diagnostic.hlsl
+~~~
+
+Bu smoke-test DXIL və D3D12 pipeline obyektinin yaradıla bildiyini yoxlayır; ekrana frame render etmir və Xbox proprietary shader-lərini çevirmir.
 
 ## Shader sərhədi
 
-Bu modul yalnız özümüzün və ya istifadəçinin verdiyi HLSL source-u compile edir. Xbox-a məxsus shader container-ləri, RDNA 2 machine code-u və oyunun shader metadata-sını hələ parse/translate etmir. GTA VI üçün xüsusi shader translation hazırda Rust supervisor vasitəsilə çağırılan pinned Vice-Tay/VIctory runtime tərəfindən edilir. Diaqnostik HLSL compile-ı oyunun shader-lərinin compile edilməsi kimi təqdim etmirik.
+Bu modul yalnız özümüzün və ya istifadəçinin verdiyi HLSL source-u compile edir. Xbox-a məxsus shader container-ləri, RDNA 2 machine code-u və oyunun shader metadata-sını hələ parse/translate etmir. GTA VI üçün xüsusi shader translation hazırda pinned Vice-Tay/VIctory runtime tərəfindən edilir.
 
 ## RTX 3050 Ti üçün yaddaş siyasəti
 
-Host 4 GiB VRAM-ın hamısını prosesi üçün əlçatan saymır; DXGI-nin dinamik local-memory budget göstəricisini əsas götürür. Shared memory ayrıca göstərilir və dedicated VRAM kimi hesablanmır. 24 GiB sistem RAM-ı 24 GiB VRAM demək deyil.
+Host 4 GiB VRAM-ın hamısını prosesi üçün əlçatan saymır; DXGI-nin dinamik local-memory budget göstəricisini əsas götürür. Shared memory ayrıca göstərilir və dedicated VRAM kimi hesablanmır. 24 GiB sistem RAM-ı 24 GiB VRAM demək deyil. Preflight aktiv adapterin Shader Model və Mesh Shader imkanlarını yoxlayır; tələb olunan capability yoxdursa oyun runtime-ını başlatmır.
 
 ## Hələ yazılmalı olan hissələr
 
@@ -51,4 +59,4 @@ Host 4 GiB VRAM-ın hamısını prosesi üçün əlçatan saymır; DXGI-nin dina
 - Audio, controller, storage və platform xidmətləri.
 - Təkcə native host üzərindən end-to-end GTA VI launch.
 
-Bunlar ayrıca böyük mərhələlərdir. Hazırda oyun üçün upstream compatibility runtime istifadə olunur; öz D3D12 host qatımız isə sonradan genişləndirib inteqrasiya edə biləcəyimiz real başlanğıcdır.
+Bunlar ayrıca böyük engineering mərhələləridir. Hazırda oyun üçün upstream compatibility runtime istifadə olunur; öz D3D12 host qatımız isə sonradan genişləndirib inteqrasiya edə biləcəyimiz real başlanğıcdır.
