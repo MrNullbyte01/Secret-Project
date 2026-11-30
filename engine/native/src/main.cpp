@@ -1,5 +1,6 @@
 #include "nullvi/gpu_context.hpp"
 #include "nullvi/pipeline.hpp"
+#include "nullvi/placed_heap.hpp"
 #include "nullvi/render_probe.hpp"
 #include "nullvi/resource_allocator.hpp"
 #include "nullvi/shader_compiler.hpp"
@@ -50,6 +51,8 @@ int main(int argc, char** argv) {
             argc >= 3 && std::string(argv[1]) == "--render-smoke";
         const bool resourceMode =
             argc >= 2 && std::string(argv[1]) == "--resource-smoke";
+        const bool heapMode =
+            argc >= 2 && std::string(argv[1]) == "--heap-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -99,6 +102,32 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Resource allocation ledger did not return to zero after RAII release.");
             }
             std::cout << "Budget-aware D3D12 allocation + RAII release: OK\n";
+        } else if (heapMode) {
+            nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
+            {
+                auto vertexBuffer = arena.allocateBuffer(
+                    4ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+                auto indexBuffer = arena.allocateBuffer(
+                    2ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+                auto texture = arena.allocateTexture2D(
+                    512, 512, DXGI_FORMAT_R8G8B8A8_UNORM,
+                    D3D12_RESOURCE_STATE_COMMON);
+                if (!vertexBuffer || !indexBuffer || !texture) {
+                    throw std::runtime_error("Placed heap smoke test returned an empty resource.");
+                }
+                mib("Placed heap capacity:", arena.capacityBytes());
+                mib("Placed heap live bytes:", arena.liveBytes());
+                mib("Placed heap free bytes:", arena.freeBytes());
+                if (vertexBuffer.offsetBytes() == indexBuffer.offsetBytes() ||
+                    vertexBuffer.offsetBytes() == texture.offsetBytes() ||
+                    indexBuffer.offsetBytes() == texture.offsetBytes()) {
+                    throw std::runtime_error("Placed heap returned overlapping resource offsets.");
+                }
+            }
+            if (arena.liveBytes() != 0 || arena.freeBytes() != arena.capacityBytes()) {
+                throw std::runtime_error("Placed heap free-list did not fully coalesce after RAII release.");
+            }
+            std::cout << "D3D12 shared heap + placed resources + free-list coalescing: OK\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
