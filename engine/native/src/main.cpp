@@ -194,6 +194,9 @@ int main(int argc, char** argv) {
             nullvi::DescriptorHeapArena descriptors(
                 gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
                 DescriptorCount, true);
+            nullvi::PlacedHeapArena resourceArena(gpu.device(), gpu.adapter());
+            auto structuredBuffer = resourceArena.allocateBuffer(
+                4ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
             {
                 std::vector<nullvi::DescriptorAllocation> allocations;
                 allocations.reserve(DescriptorCount);
@@ -213,6 +216,18 @@ int main(int argc, char** argv) {
                     descriptors.freeCount() != 0) {
                     throw std::runtime_error("Descriptor heap live/free accounting is inconsistent.");
                 }
+
+                D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+                srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                srv.Format = DXGI_FORMAT_UNKNOWN;
+                srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                srv.Buffer.FirstElement = 0;
+                srv.Buffer.NumElements = 256u * 1024u;
+                srv.Buffer.StructureByteStride = 16;
+                srv.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
+                gpu.device()->CreateShaderResourceView(
+                    structuredBuffer.get(), &srv, allocations.front().handle().cpu);
+
                 bool exhaustionRejected = false;
                 try {
                     (void)descriptors.allocate();
