@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NULLVIEngine VERSION 0.1.0 LANGUAGES CXX)
+project(NULLVIEngine VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "NULL-VI native host currently targets Windows 10/11 only.")
@@ -9,6 +9,7 @@ add_library(nullvi_core
   src/gpu_context.cpp
   src/memory_policy.cpp
   src/shader_compiler.cpp
+  src/pipeline.cpp
 )
 target_include_directories(nullvi_core PUBLIC include)
 target_compile_features(nullvi_core PUBLIC cxx_std_20)
