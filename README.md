@@ -18,7 +18,7 @@ This branch moves the GTA VI Xbox-build experiment away from a parameter-only Vi
 - [4 GB engine experiment notes](./NULL-VI-Emulator/docs/ANYXBOXX_4GB_ENGINE_PROFILE.md)
 - [Previous Vice-Tay-only launcher](./NULL-VI-Emulator/RUN_3050TI_VICETAY_EXPERIMENTAL.ps1)
 
-The engine patch adds a conservative, adapter-aware texture mip cap for GPUs with at most 5 GiB of dedicated VRAM. It is intended to reduce host texture-copy pressure; it does not yet solve the CPU-side unified-memory copy/readback bottleneck.
+The engine patch adds a conservative, adapter-aware texture mip cap for GPUs with at most 5 GiB of dedicated VRAM. The test runner uses 1920x1080 output (1280x720 internal rendering), reduced card memory pools and an experimental parallel relay-merge path. These changes target VRAM and CPU submission pressure; they do not yet solve the full CPU-side unified-memory copy/readback bottleneck.
 
 **30 rendered FPS remains the acceptance target, not a verified result.** The published AnyXboxX measurements are from a substantially faster RTX 4070 SUPER / i7-13700KF machine. No 3050 Ti benchmark has been completed.
 
