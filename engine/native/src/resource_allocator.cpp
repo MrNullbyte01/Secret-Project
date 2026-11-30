@@ -147,18 +147,28 @@ GpuAllocation ResourceAllocator::create(
     }
     const std::uint64_t bytes = allocationInfo.SizeInBytes;
 
-    const std::uint64_t localLive = ledger_->defaultBytes + ledger_->transientBytes;
+    constexpr std::uint64_t UploadHardCeiling = 256ull * 1024ull * 1024ull;
+    constexpr std::uint64_t TransientHardCeiling = 384ull * 1024ull * 1024ull;
     if (resourceClass == ResourceClass::Upload) {
+        if (initialState != D3D12_RESOURCE_STATE_GENERIC_READ) {
+            throw std::invalid_argument("Upload resources must start in GENERIC_READ state.");
+        }
         if (bytes > plan_.uploadBytes ||
-            ledger_->uploadBytes > plan_.uploadBytes - bytes) {
+            bytes > UploadHardCeiling ||
+            ledger_->uploadBytes > UploadHardCeiling - bytes) {
             throw std::runtime_error("NULL-VI upload heap budget exceeded; allocation rejected.");
         }
-    } else if (bytes > plan_.usableBytes || localLive > plan_.usableBytes - bytes) {
-        throw std::runtime_error("NULL-VI local VRAM budget exceeded; allocation rejected.");
-    } else if (resourceClass == ResourceClass::Transient &&
-               (bytes > plan_.transientBytes ||
-                ledger_->transientBytes > plan_.transientBytes - bytes)) {
-        throw std::runtime_error("NULL-VI transient resource budget exceeded; allocation rejected.");
+    } else {
+        // QueryVideoMemoryInfo already includes the live resources above. Do not
+        // subtract our ledger a second time: that would double-count allocations.
+        if (bytes > plan_.usableBytes) {
+            throw std::runtime_error("NULL-VI local VRAM budget exceeded; allocation rejected.");
+        }
+        if (resourceClass == ResourceClass::Transient &&
+            (bytes > TransientHardCeiling ||
+             ledger_->transientBytes > TransientHardCeiling - bytes)) {
+            throw std::runtime_error("NULL-VI transient resource budget exceeded; allocation rejected.");
+        }
     }
 
     D3D12_HEAP_PROPERTIES heap{};
