@@ -1,4 +1,5 @@
 #include "nullvi/gpu_context.hpp"
+#include "nullvi/gpu_va_space.hpp"
 #include "nullvi/pipeline.hpp"
 #include "nullvi/placed_heap.hpp"
 #include "nullvi/render_probe.hpp"
@@ -53,6 +54,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--resource-smoke";
         const bool heapMode =
             argc >= 2 && std::string(argv[1]) == "--heap-smoke";
+        const bool vaMode =
+            argc >= 2 && std::string(argv[1]) == "--va-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -128,6 +131,59 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Placed heap free-list did not fully coalesce after RAII release.");
             }
             std::cout << "D3D12 shared heap + placed resources + free-list coalescing: OK\n";
+        } else if (vaMode) {
+            nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
+            auto backingBuffer = arena.allocateBuffer(
+                4ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+            nullvi::GpuVirtualAddressSpace addressSpace;
+            constexpr std::uint64_t GuestBase = 0x100000000ull;
+            constexpr std::uint64_t MappingBytes = 1ull * 1024ull * 1024ull;
+            constexpr std::uint64_t ResourceOffset = 256;
+            addressSpace.mapBuffer(GuestBase, backingBuffer.get(),
+                                   ResourceOffset, MappingBytes);
+            const auto translated = addressSpace.resolve(GuestBase + 128, 64);
+            const auto expectedHostAddress =
+                backingBuffer.get()->GetGPUVirtualAddress() + ResourceOffset + 128;
+            if (translated.hostAddress != expectedHostAddress ||
+                translated.resourceOffset != ResourceOffset + 128 ||
+                translated.bytesRemaining != MappingBytes - 128 ||
+                addressSpace.mappingCount() != 1) {
+                throw std::runtime_error("Guest GPU VA translation returned an incorrect host mapping.");
+            }
+
+            bool overlapRejected = false;
+            try {
+                addressSpace.mapBuffer(GuestBase + 512, backingBuffer.get(), 0, 1024);
+            } catch (const std::exception&) {
+                overlapRejected = true;
+            }
+            if (!overlapRejected) {
+                throw std::runtime_error("Guest GPU VA map accepted an overlapping range.");
+            }
+
+            bool boundaryRejected = false;
+            try {
+                (void)addressSpace.resolve(GuestBase + MappingBytes - 8, 16);
+            } catch (const std::exception&) {
+                boundaryRejected = true;
+            }
+            if (!boundaryRejected) {
+                throw std::runtime_error("Guest GPU VA resolver accepted an out-of-range access.");
+            }
+
+            if (!addressSpace.unmap(GuestBase) || addressSpace.mappingCount() != 0) {
+                throw std::runtime_error("Guest GPU VA unmap did not remove the mapping.");
+            }
+            bool unmappedRejected = false;
+            try {
+                (void)addressSpace.resolve(GuestBase, 4);
+            } catch (const std::exception&) {
+                unmappedRejected = true;
+            }
+            if (!unmappedRejected) {
+                throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
+            }
+            std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
