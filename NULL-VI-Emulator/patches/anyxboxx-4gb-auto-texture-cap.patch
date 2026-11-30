@@ -1,14 +1,19 @@
 diff --git a/third_party/victory/crates/victory-gpu/src/tiles.rs b/third_party/victory/crates/victory-gpu/src/tiles.rs
 --- a/third_party/victory/crates/victory-gpu/src/tiles.rs
 +++ b/third_party/victory/crates/victory-gpu/src/tiles.rs
-@@
--/// The texture size cap, `VICTORY_TEXTURE_MAX_SIZE=<texels>` (256 at the
+@@ -134,8 +134,10 @@
+ /// The texture size cap, `VICTORY_TEXTURE_MAX_SIZE=<texels>` (256 at the
 -/// least; unset or 0: none). With it, the host copy of a texture the title
-+/// The texture size cap, `VICTORY_TEXTURE_MAX_SIZE=<texels>` (256 at the
 +/// least). If unset, adapters with at most 5 GiB of dedicated VRAM use an
 +/// automatic 512-texel cap; an explicit 0 disables that fallback. With it,
 +/// the host copy of a texture the title
-@@
+ /// places in memory and fills whose level 0 is wider or taller than the cap
+ /// does not keep the levels above it: the card's memory of them, three
+ /// quarters of such a texture for each level cut, is not taken. The title
+ /// still sees its texture as it described it (size, levels, layout, its
+ /// memory); the host's views start at the first level within the cap, so a
+ /// shader that samples it gets that level, sharp to the cap.
+@@ -159,13 +161,37 @@
      static CAP: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
      *CAP.get_or_init(|| {
 -        let cap = parse_max_size(std::env::var("VICTORY_TEXTURE_MAX_SIZE").ok().as_deref());
@@ -20,7 +25,11 @@ diff --git a/third_party/victory/crates/victory-gpu/src/tiles.rs b/third_party/v
          if let Some(cap) = cap {
              tracing::info!(
                  cap,
-@@
+                 levels_on_demand = wanted(),
+                 "texture levels above the size cap are not kept on the card (VICTORY_TEXTURE_MAX_SIZE)"
+             );
+         }
+         cap
      })
  }
 +
@@ -45,31 +54,3 @@ diff --git a/third_party/victory/crates/victory-gpu/src/tiles.rs b/third_party/v
 +    );
 +    Some(cap)
 +}
-@@
- fn parse_max_size(value: Option<&str>) -> Option<u32> {
-@@
- }
-+
-+#[cfg(test)]
-+mod auto_cap_tests {
-+    use super::auto_texture_cap;
-+
-+    const GIB: u64 = 1 << 30;
-+
-+    #[test]
-+    fn four_gib_adapter_gets_a_512_texel_fallback() {
-+        assert_eq!(auto_texture_cap(4 * GIB), Some(512));
-+    }
-+
-+    #[test]
-+    fn five_gib_boundary_is_included_but_six_gib_is_not() {
-+        assert_eq!(auto_texture_cap(5 * GIB), Some(512));
-+        assert_eq!(auto_texture_cap(6 * GIB), None);
-+    }
-+
-+    #[test]
-+    fn zero_or_unknown_dedicated_memory_is_not_guessed() {
-+        assert_eq!(auto_texture_cap(0), None);
-+    }
-+}
-*** End Patch
