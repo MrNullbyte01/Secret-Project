@@ -21,7 +21,7 @@ The new patch:
 - Preserves explicit user overrides; setting `VICTORY_TEXTURE_MAX_SIZE=0` disables the automatic cap. The 3050 Ti runner leaves it unset so the adapter-aware engine path is actually exercised.
 - Includes unit tests for 4 GiB, the 5 GiB boundary, and unknown / 6 GiB adapters.
 
-This reduces some host-side texture-copy memory. It does **not** solve unified-memory readbacks, CPU preparation cost, all render-target allocations, or the game's overall memory demand.
+The runner also enables ordered asynchronous GPU submission (`VICTORY_ASYNC_SUBMIT=1`) and experimental parallel relay merging (`VICTORY_RELAY_WIDE_MERGE=1`). These target CPU-side submission/merge overhead, while the mip cap targets VRAM pressure. They do **not** solve all unified-memory readbacks, render-target allocations, or the game's overall memory demand.
 
 ## Run
 
