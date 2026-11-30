@@ -18,7 +18,7 @@ The earlier 0.2.2 work only adjusted the public Vice-Tay launch path. This branc
 The new patch:
 - Reads dedicated VRAM from the D3D12 adapter actually selected by the runtime.
 - When no explicit texture cap is set, applies a 512-texel cap on adapters with at most 5 GiB dedicated VRAM.
-- Preserves explicit user overrides; setting `VICTORY_TEXTURE_MAX_SIZE=0` disables the automatic cap.
+- Preserves explicit user overrides; setting `VICTORY_TEXTURE_MAX_SIZE=0` disables the automatic cap. The 3050 Ti runner leaves it unset so the adapter-aware engine path is actually exercised.
 - Includes unit tests for 4 GiB, the 5 GiB boundary, and unknown / 6 GiB adapters.
 
 This reduces some host-side texture-copy memory. It does **not** solve unified-memory readbacks, CPU preparation cost, all render-target allocations, or the game's overall memory demand.
@@ -45,10 +45,10 @@ The first launch builds the VIctory dependency and can spend a long time transla
 | Card buffers | 256 MiB |
 | Minimum card buffer floor | unset |
 | Texture room | 80% |
-| Host texture mip cap | 512 texels |
+| Host texture mip cap | adapter-detected: 512 texels |
 | Frame generation | off for baseline |
 
-The 720p output and texture mip cap trade image detail for memory headroom. Frame generation remains off for the baseline so F10's rendered FPS can be distinguished from generated/presented frames.
+The 720p output and adapter-detected texture mip cap trade image detail for memory headroom. Frame generation remains off for the baseline so F10's rendered FPS can be distinguished from generated/presented frames.
 
 ## Acceptance target and limitations
 
