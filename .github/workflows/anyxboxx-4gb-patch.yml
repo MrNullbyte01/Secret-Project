@@ -20,14 +20,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "AnyXboxX clone failed." }
           "ANYXBOXX_ROOT=$checkout" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Check and apply the VIctory engine patch
+      - name: Apply the 4 GB VIctory source change
         shell: pwsh
         run: |
-          $patch = Join-Path $env:GITHUB_WORKSPACE "NULL-VI-Emulator/patches/anyxboxx-4gb-auto-texture-cap.patch"
-          git -C $env:ANYXBOXX_ROOT apply --check $patch
-          if ($LASTEXITCODE -ne 0) { throw "The patch does not match current AnyXboxX main." }
-          git -C $env:ANYXBOXX_ROOT apply $patch
-          if ($LASTEXITCODE -ne 0) { throw "Could not apply the VIctory engine patch." }
+          $patcher = Join-Path $env:GITHUB_WORKSPACE "NULL-VI-Emulator/scripts/apply_4gb_engine_patch.py"
+          python $patcher --repo-root $env:ANYXBOXX_ROOT
+          if ($LASTEXITCODE -ne 0) { throw "The source-anchored VIctory patcher failed." }
 
       - name: Install the VIctory-pinned Rust toolchain
         uses: dtolnay/rust-toolchain@1.98.1
