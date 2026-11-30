@@ -93,13 +93,13 @@ try {
         Write-Host ('"{0}" {1}' -f $ViceTayExe, (($arguments | ForEach-Object {
             if ($_ -match '\s') { '"' + $_ + '"' } else { $_ }
         }) -join " "))
-        exit 0
+        return
     }
 
     $answer = Read-Host "Start this experimental profile now? Type YES"
     if ($answer -cne "YES") {
         Write-Host "Cancelled. Nothing was changed." -ForegroundColor Yellow
-        exit 0
+        return
     }
 
     Push-Location $gameDir
@@ -113,9 +113,7 @@ try {
     Write-Host ""
     Write-Host ("Vice-Tay exited with code {0}." -f $code)
     Write-Host "For a meaningful comparison, record rendered FPS and presented FPS separately."
-    exit $code
 }
 catch {
-    Write-Error $_
-    exit 1
+    Write-Host ("ERROR: {0}" -f $_) -ForegroundColor Red
 }
