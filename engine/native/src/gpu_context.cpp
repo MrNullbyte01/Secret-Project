@@ -75,6 +75,21 @@ void GpuContext::initialize() {
         if (FAILED(hr)) fail("D3D12CreateDevice (11_0 fallback)", hr);
     }
 
+    // Vice-Tay documents a Shader Model 6.6 and mesh-shader capable D3D12
+    // path. Query the actual selected adapter/driver instead of assuming it.
+    D3D12_FEATURE_DATA_SHADER_MODEL shader{};
+    shader.HighestShaderModel = D3D_SHADER_MODEL_6_6;
+    hr = device_->CheckFeatureSupport(
+        D3D12_FEATURE_SHADER_MODEL, &shader, sizeof(shader));
+    shaderModel_ = SUCCEEDED(hr) ? shader.HighestShaderModel : D3D_SHADER_MODEL_6_0;
+
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7{};
+    hr = device_->CheckFeatureSupport(
+        D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7));
+    meshShaderTier_ = SUCCEEDED(hr)
+        ? options7.MeshShaderTier
+        : D3D12_MESH_SHADER_TIER_NOT_SUPPORTED;
+
     DXGI_QUERY_VIDEO_MEMORY_INFO local{};
     DXGI_QUERY_VIDEO_MEMORY_INFO shared{};
     hr = adapter_->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local);
