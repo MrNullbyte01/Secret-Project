@@ -1,6 +1,7 @@
 #include "nullvi/gpu_context.hpp"
 #include "nullvi/pipeline.hpp"
 #include "nullvi/render_probe.hpp"
+#include "nullvi/resource_allocator.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include <iostream>
 #include <iomanip>
@@ -47,6 +48,8 @@ int main(int argc, char** argv) {
             argc >= 3 && std::string(argv[1]) == "--pipeline-smoke";
         const bool renderMode =
             argc >= 3 && std::string(argv[1]) == "--render-smoke";
+        const bool resourceMode =
+            argc >= 2 && std::string(argv[1]) == "--resource-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -71,6 +74,31 @@ int main(int argc, char** argv) {
                 nullvi::renderDiagnosticTriangle(gpu.device(), shader);
             std::cout << "D3D12 off-screen draw + fence + readback: OK\n"
                       << "Non-clear pixels: " << colored << "\n";
+        } else if (resourceMode) {
+            nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
+            {
+                auto defaultBuffer = allocator.allocateBuffer(
+                    16ull * 1024ull * 1024ull, nullvi::ResourceClass::Default,
+                    D3D12_RESOURCE_STATE_COMMON);
+                auto uploadBuffer = allocator.allocateBuffer(
+                    1ull * 1024ull * 1024ull, nullvi::ResourceClass::Upload,
+                    D3D12_RESOURCE_STATE_GENERIC_READ);
+                auto transientBuffer = allocator.allocateBuffer(
+                    4ull * 1024ull * 1024ull, nullvi::ResourceClass::Transient,
+                    D3D12_RESOURCE_STATE_COMMON);
+                mib("Live default allocations:", allocator.liveBytes(nullvi::ResourceClass::Default));
+                mib("Live upload allocations:", allocator.liveBytes(nullvi::ResourceClass::Upload));
+                mib("Live transient allocations:", allocator.liveBytes(nullvi::ResourceClass::Transient));
+                if (!defaultBuffer || !uploadBuffer || !transientBuffer) {
+                    throw std::runtime_error("D3D12 resource allocation smoke test returned an empty resource.");
+                }
+            }
+            if (allocator.liveBytes(nullvi::ResourceClass::Default) != 0 ||
+                allocator.liveBytes(nullvi::ResourceClass::Upload) != 0 ||
+                allocator.liveBytes(nullvi::ResourceClass::Transient) != 0) {
+                throw std::runtime_error("Resource allocation ledger did not return to zero after RAII release.");
+            }
+            std::cout << "Budget-aware D3D12 allocation + RAII release: OK\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
