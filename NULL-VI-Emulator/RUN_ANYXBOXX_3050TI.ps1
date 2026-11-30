@@ -50,7 +50,7 @@ try {
         }
         New-Item -ItemType Directory -Path (Split-Path -Parent $AnyXboxXRoot) -Force | Out-Null
         Write-Host "Cloning AnyXboxX..." -ForegroundColor Cyan
-        Invoke-GitChecked -GitArgs @("clone", "--depth", "1", "https://github.com/LooperSalty/AnyXboxX.git", $AnyXboxXRoot) -Failure "AnyXboxX clone failed"
+        Invoke-GitChecked -GitArgs @("clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules", "https://github.com/LooperSalty/AnyXboxX.git", $AnyXboxXRoot) -Failure "AnyXboxX clone failed"
     }
     else {
         $origin = & git -C $AnyXboxXRoot remote get-url origin
@@ -72,6 +72,8 @@ try {
             }
             Write-Host "Updating clean AnyXboxX checkout..." -ForegroundColor Cyan
             Invoke-GitChecked -GitArgs @("-C", $AnyXboxXRoot, "pull", "--ff-only", "origin", "main") -Failure "AnyXboxX update failed"
+            Invoke-GitChecked -GitArgs @("-C", $AnyXboxXRoot, "submodule", "sync", "--recursive") -Failure "AnyXboxX submodule sync failed"
+            Invoke-GitChecked -GitArgs @("-C", $AnyXboxXRoot, "submodule", "update", "--init", "--recursive", "--depth", "1") -Failure "AnyXboxX submodule checkout failed"
         }
     }
 
