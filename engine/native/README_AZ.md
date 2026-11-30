@@ -31,6 +31,9 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe
 .\engine\native\build\Release\nullvi-host.exe --resource-smoke
 .\engine\native\build\Release\nullvi-host.exe --heap-smoke
+.\engine\native\build\Release\nullvi-host.exe --va-smoke
+.\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
+.\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
 ~~~
 
 ## Shader compile, pipeline və render testi
