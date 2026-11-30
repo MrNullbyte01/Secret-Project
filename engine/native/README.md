@@ -45,6 +45,26 @@ Install Microsoft's DirectX Shader Compiler (DXC) and put dxc.exe on PATH, or se
 
 The render test validates our native HLSL-to-DXIL and D3D12 execution path. It does not render GTA VI or translate proprietary Xbox shader containers, RDNA 2 machine code or the game's shader metadata.
 
+
+### NULL-VI guest descriptor wire format (v1)
+
+The 32-byte little-endian record is an internal NULL-VI ABI, not Xbox/XG bytes:
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 4 | Magic `NVD1` |
+| 4 | 2 | Version (`1`) |
+| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer) |
+| 7 | 1 | Dimension (`1` buffer) |
+| 8 | 4 | Format (`0` structured, `1` R32 float, `2` R32 uint, `3` R32 sint, `4` R16 float, `5` R16 uint, `6` R8 uint) |
+| 12 | 4 | Registered resource ID |
+| 16 | 4 | First element |
+| 20 | 4 | Element count |
+| 24 | 4 | Structure stride (zero for typed formats) |
+| 28 | 4 | Reserved; must be zero |
+
+Only buffer SRV/UAV translation is implemented. Resource IDs must be registered first; views are range-checked against the actual D3D12 buffer size. UAV creation also requires `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`.
+
 ## RTX 3050 Ti policy
 
 The host reads DXGI's dynamic local-memory budget rather than assuming that the full 4 GiB physical VRAM is available to this process. It reports shared memory separately and never counts it as dedicated VRAM. A 24 GiB system-RAM configuration is not equivalent to 24 GiB of GPU memory.
