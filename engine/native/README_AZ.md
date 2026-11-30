@@ -13,7 +13,7 @@ Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay d
 - D3D12 committed-resource allocator: buffer və 2D texture yaradır, hər allocation-dan əvvəl canlı DXGI local budget-i yenidən oxuyur və RAII ilə resurs buraxılmasını izləyir.
 - 32 MiB-lıq təkrar istifadə edilən D3D12 default heap arena: aligned placed buffer/texture yaradır, boş sahələri izləyir və resurs buraxılanda birləşdirir.
 - Guest GPU virtual address xəritəsi: guest ünvanlarını host D3D12 buffer GPU VA-sına çevirir; overlap, overflow və sərhəddən kənar girişləri rədd edir.
-- Generation-tracked D3D12 descriptor heap arena: CPU/GPU handle hesablanması, RAII allocation, exhaustion yoxlaması, slotların təkrar istifadəsi, köhnə handle generation yoxlaması və real structured-buffer SRV yazılması. Shader-visible CBV/SRV/UAV və sampler heap-ləri dəstəklənir; RTV/DSV heap-ləri CPU-only qalır.
+- Generation-tracked D3D12 descriptor heap arena: SRV, UAV, CBV, Sampler, RTV və DSV yazılması; CBV alignment/ölçü yoxlaması; yanlış heap allocation istifadəsinin rəddi; RAII ilə slotların təkrar istifadəsi. CBV/SRV/UAV və Sampler heap-ləri shader-visible, RTV/DSV heap-ləri CPU-only işləyir.
 - Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası və SHA-256 shader cache.
 - D3D12 root signature və Graphics Pipeline State Object yaradılması.
 - Həqiqi off-screen triangle draw: command queue, fence və GPU readback yoxlaması.
