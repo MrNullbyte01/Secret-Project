@@ -5,9 +5,13 @@
 #include <wrl/client.h>
 
 namespace nullvi {
-// Compiles a small caller-provided HLSL vertex/pixel pair and creates a real
-// D3D12 graphics PSO. It is a driver/pipeline smoke test, not Xbox translation.
-Microsoft::WRL::ComPtr<ID3D12PipelineState> createDiagnosticPipeline(
+struct DiagnosticPipeline {
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
+};
+
+// Compiles a caller-provided HLSL vertex/pixel pair and creates a D3D12 PSO.
+DiagnosticPipeline createDiagnosticPipeline(
     ID3D12Device* device,
     const ShaderCompiler& compiler,
     const std::filesystem::path& source);
