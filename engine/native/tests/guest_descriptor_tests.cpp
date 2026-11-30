@@ -69,6 +69,20 @@ int main() {
     put32(bad, 24, 4);
     mustReject([&] { nullvi::decodeGuestBufferDescriptor(bad); });
 
+    auto typed = good;
+    put32(typed, 8, static_cast<std::uint32_t>(nullvi::GuestBufferFormat::R32Uint));
+    put32(typed, 24, 0);
+    const auto typedDecoded = nullvi::decodeGuestBufferDescriptor(typed);
+    require(typedDecoded.format == nullvi::GuestBufferFormat::R32Uint,
+            "typed format decode failed");
+
+    auto uav = good;
+    uav[6] = static_cast<std::byte>(
+        static_cast<std::uint8_t>(nullvi::GuestDescriptorKind::UavBuffer));
+    const auto uavDecoded = nullvi::decodeGuestBufferDescriptor(uav);
+    require(uavDecoded.kind == nullvi::GuestDescriptorKind::UavBuffer,
+            "UAV kind decode failed");
+
     std::cout << "NULL-VI guest descriptor parser tests passed\n";
     return 0;
 }
