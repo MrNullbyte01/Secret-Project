@@ -1,0 +1,46 @@
+name: Validate AnyXboxX 4GB engine patch
+
+on:
+  push:
+    branches: ["anyxboxx-3050ti-4gb-engine-path"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  patch-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone AnyXboxX
+        shell: pwsh
+        run: |
+          $checkout = Join-Path $env:RUNNER_TEMP "AnyXboxX"
+          git clone --depth 1 https://github.com/LooperSalty/AnyXboxX.git $checkout
+          if ($LASTEXITCODE -ne 0) { throw "AnyXboxX clone failed." }
+          "ANYXBOXX_ROOT=$checkout" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Check and apply the VIctory engine patch
+        shell: pwsh
+        run: |
+          $patch = Join-Path $env:GITHUB_WORKSPACE "NULL-VI-Emulator/patches/anyxboxx-4gb-auto-texture-cap.patch"
+          git -C $env:ANYXBOXX_ROOT apply --check $patch
+          if ($LASTEXITCODE -ne 0) { throw "The patch does not match current AnyXboxX main." }
+          git -C $env:ANYXBOXX_ROOT apply $patch
+          if ($LASTEXITCODE -ne 0) { throw "Could not apply the VIctory engine patch." }
+
+      - name: Install the VIctory-pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Test patched GPU crate
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/AnyXboxX/third_party/victory
+        run: cargo test --locked -p victory-gpu
+
+      - name: Build AnyXboxX CLI with patched VIctory
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/AnyXboxX
+        run: cargo build --locked --release -p anyxboxx
