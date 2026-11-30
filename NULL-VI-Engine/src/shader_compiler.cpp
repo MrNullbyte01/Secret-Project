@@ -5,6 +5,7 @@
 #include <vector>
 #include <stdexcept>
 #include <sstream>
+#include <iterator>
 
 #pragma comment(lib, "bcrypt.lib")
 
