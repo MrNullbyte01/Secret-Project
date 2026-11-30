@@ -1,4 +1,5 @@
 #include "nullvi/descriptor_heap.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
