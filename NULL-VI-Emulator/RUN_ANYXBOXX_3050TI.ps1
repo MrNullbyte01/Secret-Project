@@ -119,8 +119,7 @@ try {
         "--override", "VICTORY_CARD_WINDOWS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MIN_KB=",
-        "--override", "VICTORY_TEXTURE_ROOM_PERCENT=80",
-        "--override", "VICTORY_TEXTURE_MAX_SIZE=512"
+        "--override", "VICTORY_TEXTURE_ROOM_PERCENT=80"
     )
     if ($WarmPipelines) {
         $arguments += "--warm"
@@ -129,7 +128,7 @@ try {
     Write-Host ""
     Write-Host "NULL VI / AnyXboxX — RTX 3050 Ti 4 GB engine experiment" -ForegroundColor Cyan
     Write-Host "  Resolution target: 1280x720 output"
-    Write-Host "  Texture cap: 512 texels"
+    Write-Host "  Texture cap: automatic adapter detection (512 texels at 4 GiB VRAM)"
     Write-Host "  Card windows/buffers: 256 MiB each"
     Write-Host "  Card buffer 64 KiB floor: removed"
     Write-Host "  Texture room: 80 percent"
