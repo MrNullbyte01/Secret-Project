@@ -1,0 +1,244 @@
+#include "nullvi/gpu_context.hpp"
+#include "nullvi/descriptor_heap.hpp"
+#include "nullvi/gpu_va_space.hpp"
+#include "nullvi/pipeline.hpp"
+#include "nullvi/placed_heap.hpp"
+#include "nullvi/render_probe.hpp"
+#include "nullvi/resource_allocator.hpp"
+#include "nullvi/shader_compiler.hpp"
+#include <iostream>
+#include <iomanip>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr double MiB = 1024.0 * 1024.0;
+void mib(const char* label, std::uint64_t bytes) {
+    std::cout << std::left << std::setw(28) << label
+              << std::right << std::fixed << std::setprecision(1)
+              << (static_cast<double>(bytes) / MiB) << " MiB\n";
+}
+}
+
+int main(int argc, char** argv) {
+    try {
+        nullvi::GpuContext gpu;
+        gpu.initialize();
+        std::cout << "NULL-VI native D3D12 host 0.4.0\nAdapter: "
+                  << nullvi::utf8(gpu.adapterName()) << "\n";
+        std::cout << "Vendor ID: 0x" << std::hex << gpu.vendorId() << std::dec
+                  << "\nD3D feature level: "
+                  << std::hex << static_cast<unsigned>(gpu.featureLevel())
+                  << std::dec << "\n";
+        const auto shaderModel = static_cast<unsigned>(gpu.shaderModel());
+        std::cout << "Shader Model: " << (shaderModel >> 4)
+                  << "." << (shaderModel & 0x0f) << "\n";
+        std::cout << "Mesh Shader tier: "
+                  << static_cast<unsigned>(gpu.meshShaderTier()) << "\n";
+        mib("Dedicated VRAM reported:", gpu.memory().dedicatedBytes);
+        mib("DXGI local budget:", gpu.memory().localBudgetBytes);
+        mib("Current local usage:", gpu.memory().localUsageBytes);
+        mib("Shared memory usage:", gpu.memory().sharedUsageBytes);
+        mib("NULL-VI usable budget:", gpu.plan().usableBytes);
+        mib("Upload ceiling:", gpu.plan().uploadBytes);
+        mib("Transient ceiling:", gpu.plan().transientBytes);
+        mib("Uncommitted safety margin:", gpu.plan().safetyBytes);
+
+        const bool compileMode =
+            argc >= 3 && std::string(argv[1]) == "--compile";
+        const bool pipelineMode =
+            argc >= 3 && std::string(argv[1]) == "--pipeline-smoke";
+        const bool renderMode =
+            argc >= 3 && std::string(argv[1]) == "--render-smoke";
+        const bool resourceMode =
+            argc >= 2 && std::string(argv[1]) == "--resource-smoke";
+        const bool heapMode =
+            argc >= 2 && std::string(argv[1]) == "--heap-smoke";
+        const bool vaMode =
+            argc >= 2 && std::string(argv[1]) == "--va-smoke";
+        const bool descriptorMode =
+            argc >= 2 && std::string(argv[1]) == "--descriptor-smoke";
+        if (compileMode) {
+            const std::filesystem::path shader = argv[2];
+            const std::wstring profile = argc >= 4
+                ? std::wstring(argv[3], argv[3] + std::char_traits<char>::length(argv[3]))
+                : L"ps_6_0";
+            const std::wstring entry = argc >= 5
+                ? std::wstring(argv[4], argv[4] + std::char_traits<char>::length(argv[4]))
+                : L"ps_main";
+            nullvi::ShaderCompiler compiler("shader-cache");
+            const auto result = compiler.compile(shader, entry, profile);
+            std::cout << "DXIL: " << result.bytecode.string()
+                      << (result.cacheHit ? " (cache hit)\n" : " (compiled)\n");
+        } else if (pipelineMode) {
+            const std::filesystem::path shader = argv[2];
+            nullvi::ShaderCompiler compiler("shader-cache");
+            const auto pipeline =
+                nullvi::createDiagnosticPipeline(gpu.device(), compiler, shader);
+            std::cout << "Vertex + pixel DXIL compiled; D3D12 graphics PSO creation: OK\n";
+        } else if (renderMode) {
+            const std::filesystem::path shader = argv[2];
+            const auto colored =
+                nullvi::renderDiagnosticTriangle(gpu.device(), shader);
+            std::cout << "D3D12 off-screen draw + fence + readback: OK\n"
+                      << "Non-clear pixels: " << colored << "\n";
+        } else if (resourceMode) {
+            nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
+            {
+                auto defaultBuffer = allocator.allocateBuffer(
+                    16ull * 1024ull * 1024ull, nullvi::ResourceClass::Default,
+                    D3D12_RESOURCE_STATE_COMMON);
+                auto uploadBuffer = allocator.allocateBuffer(
+                    1ull * 1024ull * 1024ull, nullvi::ResourceClass::Upload,
+                    D3D12_RESOURCE_STATE_GENERIC_READ);
+                auto transientBuffer = allocator.allocateBuffer(
+                    4ull * 1024ull * 1024ull, nullvi::ResourceClass::Transient,
+                    D3D12_RESOURCE_STATE_COMMON);
+                mib("Live default allocations:", allocator.liveBytes(nullvi::ResourceClass::Default));
+                mib("Live upload allocations:", allocator.liveBytes(nullvi::ResourceClass::Upload));
+                mib("Live transient allocations:", allocator.liveBytes(nullvi::ResourceClass::Transient));
+                if (!defaultBuffer || !uploadBuffer || !transientBuffer) {
+                    throw std::runtime_error("D3D12 resource allocation smoke test returned an empty resource.");
+                }
+            }
+            if (allocator.liveBytes(nullvi::ResourceClass::Default) != 0 ||
+                allocator.liveBytes(nullvi::ResourceClass::Upload) != 0 ||
+                allocator.liveBytes(nullvi::ResourceClass::Transient) != 0) {
+                throw std::runtime_error("Resource allocation ledger did not return to zero after RAII release.");
+            }
+            std::cout << "Budget-aware D3D12 allocation + RAII release: OK\n";
+        } else if (heapMode) {
+            nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
+            {
+                auto vertexBuffer = arena.allocateBuffer(
+                    4ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+                auto indexBuffer = arena.allocateBuffer(
+                    2ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+                auto texture = arena.allocateTexture2D(
+                    512, 512, DXGI_FORMAT_R8G8B8A8_UNORM,
+                    D3D12_RESOURCE_STATE_COMMON);
+                if (!vertexBuffer || !indexBuffer || !texture) {
+                    throw std::runtime_error("Placed heap smoke test returned an empty resource.");
+                }
+                mib("Placed heap capacity:", arena.capacityBytes());
+                mib("Placed heap live bytes:", arena.liveBytes());
+                mib("Placed heap free bytes:", arena.freeBytes());
+                if (vertexBuffer.offsetBytes() == indexBuffer.offsetBytes() ||
+                    vertexBuffer.offsetBytes() == texture.offsetBytes() ||
+                    indexBuffer.offsetBytes() == texture.offsetBytes()) {
+                    throw std::runtime_error("Placed heap returned overlapping resource offsets.");
+                }
+            }
+            if (arena.liveBytes() != 0 || arena.freeBytes() != arena.capacityBytes()) {
+                throw std::runtime_error("Placed heap free-list did not fully coalesce after RAII release.");
+            }
+            std::cout << "D3D12 shared heap + placed resources + free-list coalescing: OK\n";
+        } else if (vaMode) {
+            nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
+            auto backingBuffer = arena.allocateBuffer(
+                4ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+            nullvi::GpuVirtualAddressSpace addressSpace;
+            constexpr std::uint64_t GuestBase = 0x100000000ull;
+            constexpr std::uint64_t MappingBytes = 1ull * 1024ull * 1024ull;
+            constexpr std::uint64_t ResourceOffset = 256;
+            addressSpace.mapBuffer(GuestBase, backingBuffer.get(),
+                                   ResourceOffset, MappingBytes);
+            const auto translated = addressSpace.resolve(GuestBase + 128, 64);
+            const auto expectedHostAddress =
+                backingBuffer.get()->GetGPUVirtualAddress() + ResourceOffset + 128;
+            if (translated.hostAddress != expectedHostAddress ||
+                translated.resourceOffset != ResourceOffset + 128 ||
+                translated.bytesRemaining != MappingBytes - 128 ||
+                addressSpace.mappingCount() != 1) {
+                throw std::runtime_error("Guest GPU VA translation returned an incorrect host mapping.");
+            }
+
+            bool overlapRejected = false;
+            try {
+                addressSpace.mapBuffer(GuestBase + 512, backingBuffer.get(), 0, 1024);
+            } catch (const std::exception&) {
+                overlapRejected = true;
+            }
+            if (!overlapRejected) {
+                throw std::runtime_error("Guest GPU VA map accepted an overlapping range.");
+            }
+
+            bool boundaryRejected = false;
+            try {
+                (void)addressSpace.resolve(GuestBase + MappingBytes - 8, 16);
+            } catch (const std::exception&) {
+                boundaryRejected = true;
+            }
+            if (!boundaryRejected) {
+                throw std::runtime_error("Guest GPU VA resolver accepted an out-of-range access.");
+            }
+
+            if (!addressSpace.unmap(GuestBase) || addressSpace.mappingCount() != 0) {
+                throw std::runtime_error("Guest GPU VA unmap did not remove the mapping.");
+            }
+            bool unmappedRejected = false;
+            try {
+                (void)addressSpace.resolve(GuestBase, 4);
+            } catch (const std::exception&) {
+                unmappedRejected = true;
+            }
+            if (!unmappedRejected) {
+                throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
+            }
+            std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
+        } else if (descriptorMode) {
+            constexpr std::uint32_t DescriptorCount = 64;
+            nullvi::DescriptorHeapArena descriptors(
+                gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                DescriptorCount, true);
+            {
+                std::vector<nullvi::DescriptorAllocation> allocations;
+                allocations.reserve(DescriptorCount);
+                std::vector<bool> seen(DescriptorCount, false);
+                for (std::uint32_t i = 0; i < DescriptorCount; ++i) {
+                    auto allocation = descriptors.allocate();
+                    const auto& handle = allocation.handle();
+                    if (!handle.shaderVisible || handle.cpu.ptr == 0 ||
+                        handle.gpu.ptr == 0 || handle.index >= DescriptorCount ||
+                        seen[handle.index]) {
+                        throw std::runtime_error("Descriptor heap returned an invalid or duplicate handle.");
+                    }
+                    seen[handle.index] = true;
+                    allocations.push_back(std::move(allocation));
+                }
+                if (descriptors.liveCount() != DescriptorCount ||
+                    descriptors.freeCount() != 0) {
+                    throw std::runtime_error("Descriptor heap live/free accounting is inconsistent.");
+                }
+                bool exhaustionRejected = false;
+                try {
+                    (void)descriptors.allocate();
+                } catch (const std::exception&) {
+                    exhaustionRejected = true;
+                }
+                if (!exhaustionRejected) {
+                    throw std::runtime_error("Descriptor heap did not reject an allocation after exhaustion.");
+                }
+            }
+            if (descriptors.liveCount() != 0 ||
+                descriptors.freeCount() != descriptors.capacity()) {
+                throw std::runtime_error("Descriptor RAII release did not restore all heap slots.");
+            }
+            std::cout << "D3D12 shader-visible descriptor allocation, exhaustion and RAII reuse: OK\n";
+        } else {
+            if (!gpu.supportsViceTayRequirements()) {
+                std::cerr
+                    << "Unsupported D3D12 adapter: Vice-Tay needs Shader Model 6.6 "
+                    << "and Mesh Shader Tier 1. This GPU/driver did not report both.\n";
+                return 2;
+            }
+            std::cout << "D3D12, Shader Model 6.6 and Mesh Shader preflight: OK\n";
+        }
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "NULL-VI error: " << e.what() << '\n';
+        return 1;
+    }
+}

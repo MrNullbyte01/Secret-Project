@@ -1,0 +1,60 @@
+# NULL-VI Native D3D12 Host
+
+**Status: 0.4.0 native graphics foundation. This is not yet a complete Xbox emulator or a GTA VI compatibility runtime.**
+
+This is the independently authored Windows graphics/host subsystem of NULL-VI. It is separate from the pinned Xbox compatibility runtime in engine/vendor/vice-tay.
+
+## Implemented
+
+- DXGI adapter enumeration with high-performance preference and NVIDIA preference.
+- D3D12 device creation and actual feature probes for Shader Model 6.6 and Mesh Shader Tier 1.
+- Live DXGI local/non-local memory budget and usage queries.
+- Conservative 4 GB-class memory policy with dynamic budget awareness: 25% budget reserve, 85% of currently available local budget ceiling, upload ceiling 256 MiB and transient ceiling 384 MiB.
+- Budget-aware D3D12 committed-resource allocator for buffers and 2D textures. It re-queries the live DXGI local budget before each allocation, enforces separate upload/transient ceilings, tracks live bytes, and uses move-only RAII handles.
+- A reusable 32 MiB D3D12 default-heap arena. It allocates aligned placed buffers and textures from one heap, tracks free ranges, coalesces returned ranges, and rejects allocations that exceed the live local-memory safety budget.
+- A guest GPU virtual-address map for D3D12 buffer resources. It translates guest addresses into host GPU virtual addresses with overflow, overlap, unmapped-range, and access-boundary checks while retaining backing resources.
+- A generation-tracked D3D12 descriptor heap arena with move-only RAII allocations, CPU/GPU handle calculation, exhaustion checks, and slot reuse. Shader-visible CBV/SRV/UAV and sampler heaps are supported; RTV/DSV heaps remain CPU-only.
+- DXC command-line HLSL-to-DXIL compilation and SHA-256 content-addressed shader cache using Windows CNG.
+- Diagnostic D3D12 root-signature and graphics Pipeline State Object creation.
+- Actual off-screen triangle draw, command-queue submission, fence synchronization and CPU readback validation.
+- Unit tests for memory policy and exhausted-budget behavior.
+
+The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. The guest GPU VA map currently supports buffer resources only; it is a translation primitive, not Xbox page-table or residency emulation. The descriptor arena allocates host D3D12 descriptor slots but does not yet decode Xbox descriptor formats or rewrite guest descriptor contents. Aliasing barriers, residency paging, multiple heap pools, and budget-change notifications are still missing.
+
+## Build and test (Windows 10/11, Visual Studio 2022)
+
+~~~powershell
+cmake -S engine/native -B engine/native/build -A x64
+cmake --build engine/native/build --config Release --parallel
+ctest --test-dir engine/native/build -C Release --output-on-failure
+.\engine\native\build\Release\nullvi-host.exe
+.\engine\native\build\Release\nullvi-host.exe --resource-smoke
+.\engine\native\build\Release\nullvi-host.exe --heap-smoke
+~~~
+
+## Compile, pipeline and render smoke tests
+
+Install Microsoft's DirectX Shader Compiler (DXC) and put dxc.exe on PATH, or set NULLVI_DXC_PATH to its full path. The diagnostic HLSL file contains a vertex and pixel shader. The commands below compile DXIL, create a graphics PSO, then submit a real draw and verify that non-clear pixels return from GPU readback:
+
+~~~powershell
+.\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
+.\engine\nullvi\target\release\nullvi.exe pipeline-smoke --source .\engine\native\shaders\diagnostic.hlsl
+.\engine\nullvi\target\release\nullvi.exe render-smoke --source .\engine\native\shaders\diagnostic.hlsl
+~~~
+
+The render test validates our native HLSL-to-DXIL and D3D12 execution path. It does not render GTA VI or translate proprietary Xbox shader containers, RDNA 2 machine code or the game's shader metadata.
+
+## RTX 3050 Ti policy
+
+The host reads DXGI's dynamic local-memory budget rather than assuming that the full 4 GiB physical VRAM is available to this process. It reports shared memory separately and never counts it as dedicated VRAM. A 24 GiB system-RAM configuration is not equivalent to 24 GiB of GPU memory.
+
+## Not implemented yet
+
+- Xbox GDK/kernel import resolution and title loader.
+- Xbox GPU virtual-address/resource-heap virtualization for the game.
+- RDNA 2/XG shader-container parsing and recompilation.
+- Full D3D12 command-list, descriptor-heap and fence virtualization for the title.
+- Audio, controller, storage and platform-service compatibility.
+- An end-to-end GTA VI launch path using only the native host.
+
+These are separate engineering milestones. The current compatibility path remains the pinned upstream runtime; NULL-VI's native D3D12 host is the hardware foundation that we can expand and integrate without pretending the missing Xbox subsystems already exist.

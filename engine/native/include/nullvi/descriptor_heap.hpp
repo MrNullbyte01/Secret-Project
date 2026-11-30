@@ -1,0 +1,68 @@
+#pragma once
+
+#include <d3d12.h>
+#include <wrl/client.h>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace nullvi {
+
+struct DescriptorHandle {
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
+    D3D12_DESCRIPTOR_HEAP_TYPE type{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV};
+    std::uint32_t index{};
+    std::uint32_t generation{};
+    bool shaderVisible{};
+};
+
+struct DescriptorHeapState {
+    std::mutex mutex;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap;
+    std::vector<std::uint32_t> freeSlots;
+    std::vector<std::uint32_t> generations;
+    std::uint32_t descriptorIncrement{};
+    std::uint32_t liveCount{};
+    D3D12_DESCRIPTOR_HEAP_TYPE type{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV};
+    bool shaderVisible{};
+};
+
+class DescriptorAllocation {
+public:
+    DescriptorAllocation() = default;
+    DescriptorAllocation(const DescriptorAllocation&) = delete;
+    DescriptorAllocation& operator=(const DescriptorAllocation&) = delete;
+    DescriptorAllocation(DescriptorAllocation&& other) noexcept;
+    DescriptorAllocation& operator=(DescriptorAllocation&& other) noexcept;
+    ~DescriptorAllocation();
+
+    const DescriptorHandle& handle() const noexcept { return handle_; }
+    explicit operator bool() const noexcept { return state_ != nullptr; }
+    void reset() noexcept;
+
+private:
+    friend class DescriptorHeapArena;
+    DescriptorAllocation(std::shared_ptr<DescriptorHeapState> state,
+                         DescriptorHandle handle) noexcept;
+    std::shared_ptr<DescriptorHeapState> state_;
+    DescriptorHandle handle_{};
+};
+
+class DescriptorHeapArena {
+public:
+    DescriptorHeapArena(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type,
+                        std::uint32_t capacity, bool shaderVisible = false);
+
+    DescriptorAllocation allocate();
+    ID3D12DescriptorHeap* heap() const noexcept;
+    std::uint32_t capacity() const noexcept;
+    std::uint32_t liveCount() const noexcept;
+    std::uint32_t freeCount() const noexcept;
+
+private:
+    std::shared_ptr<DescriptorHeapState> state_;
+};
+
+} // namespace nullvi

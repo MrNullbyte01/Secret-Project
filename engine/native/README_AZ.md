@@ -1,0 +1,60 @@
+# NULL-VI Native D3D12 Host
+
+**Status: 0.4.0 — öz yazdığımız native qrafika qatıdır. Hələ tam Xbox emulatoru və ya GTA VI compatibility runtime deyil.**
+
+Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay daxilindəki Xbox uyğunluq runtime-ından ayrıdır.
+
+## Hazırda implementasiya olunan hissələr
+
+- DXGI adapterlərinin aşkarlanması; yüksək performanslı adapter və NVIDIA üstünlüyü.
+- D3D12 device yaradılması və faktiki Shader Model 6.6 / Mesh Shader Tier 1 capability probe.
+- DXGI local/non-local memory budget və cari istifadənin oxunması.
+- 4 GB VRAM sinfi üçün dinamik yaddaş siyasəti: local budget-in 25%-i ehtiyat saxlanılır, cari boş budget-in maksimum 85%-i istifadə planına daxil edilir, upload limiti 256 MiB, transient limiti 384 MiB.
+- D3D12 committed-resource allocator: buffer və 2D texture yaradır, hər allocation-dan əvvəl canlı DXGI local budget-i yenidən oxuyur və RAII ilə resurs buraxılmasını izləyir.
+- 32 MiB-lıq təkrar istifadə edilən D3D12 default heap arena: aligned placed buffer/texture yaradır, boş sahələri izləyir və resurs buraxılanda birləşdirir.
+- Guest GPU virtual address xəritəsi: guest ünvanlarını host D3D12 buffer GPU VA-sına çevirir; overlap, overflow və sərhəddən kənar girişləri rədd edir.
+- Generation-tracked D3D12 descriptor heap arena: CPU/GPU handle hesablanması, RAII allocation, exhaustion yoxlaması və slotların təkrar istifadəsi. Shader-visible CBV/SRV/UAV və sampler heap-ləri dəstəklənir; RTV/DSV heap-ləri CPU-only qalır.
+- Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası və SHA-256 shader cache.
+- D3D12 root signature və Graphics Pipeline State Object yaradılması.
+- Həqiqi off-screen triangle draw: command queue, fence və GPU readback yoxlaması.
+- Yaddaş siyasəti üçün C++ unit testləri.
+
+Placed heap hazırda məhdud ilkin arena-dır, tam Xbox memory manager deyil. GPU command-ləri resursdan istifadə etməyi bitirmədən həmin resursu buraxmaq olmaz. Guest GPU VA xəritəsi hələ yalnız buffer resurslarını çevirən ilkin mexanizmdir; Xbox page-table və residency emulyasiyası deyil. Descriptor arena yalnız host D3D12 slotlarını ayırır; Xbox descriptor formatını parse edib məzmunu çevirmir. Aliasing barrier, residency paging və çoxsaylı heap pool hələ yoxdur.
+
+## Build və test (Windows 10/11, Visual Studio 2022)
+
+~~~powershell
+cmake -S engine/native -B engine/native/build -A x64
+cmake --build engine/native/build --config Release --parallel
+ctest --test-dir engine/native/build -C Release --output-on-failure
+.\engine\native\build\Release\nullvi-host.exe
+.\engine\native\build\Release\nullvi-host.exe --resource-smoke
+.\engine\native\build\Release\nullvi-host.exe --heap-smoke
+~~~
+
+## Shader compile, pipeline və render testi
+
+Microsoft DXC qurulmalı və dxc.exe PATH-də olmalıdır; yaxud NULLVI_DXC_PATH dəyişənində tam yolu göstər:
+
+~~~powershell
+.\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
+.\engine\nullvi\target\release\nullvi.exe pipeline-smoke --source .\engine\native\shaders\diagnostic.hlsl
+.\engine\nullvi\target\release\nullvi.exe render-smoke --source .\engine\native\shaders\diagnostic.hlsl
+~~~
+
+Bu testlər öz HLSL → DXIL → D3D12 zəncirimizi yoxlayır, GTA VI-nı render etmir və Xbox proprietary shader-lərini çevirmir.
+
+## RTX 3050 Ti yaddaş siyasəti
+
+Host 4 GiB VRAM-ın hamısını proses üçün əlçatan saymır; DXGI-nin dinamik local-memory budget göstəricisini əsas götürür. Shared memory ayrıca göstərilir və dedicated VRAM kimi hesablanmır. 24 GiB sistem RAM-ı 24 GiB VRAM demək deyil.
+
+## Hələ yazılmalı olan hissələr
+
+- Xbox GDK/kernel import resolver və title loader.
+- Oyunun Xbox GPU virtual-address və resource-heap uyğunluğu.
+- RDNA 2/XG shader container parser və recompiler.
+- Oyunun D3D12 command list, descriptor heap və fence virtualizasiyası.
+- Audio, controller, storage və platform xidmətləri.
+- Təkcə native host üzərindən end-to-end GTA VI launch.
+
+Hazırda oyun üçün upstream compatibility runtime istifadə olunur; öz D3D12 host qatımız isə sonradan inteqrasiya edə biləcəyimiz real başlanğıcdır.

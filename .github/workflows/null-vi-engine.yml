@@ -1,0 +1,66 @@
+name: NULL-VI Engine
+
+on:
+  push:
+    branches: [null-vi-engine-3050ti]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-engine:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure native D3D12 host
+        run: cmake -S engine/native -B engine/native/build -A x64
+
+      - name: Build native D3D12 host
+        run: cmake --build engine/native/build --config Release --parallel
+
+      - name: Test native VRAM policy
+        run: ctest --test-dir engine/native/build -C Release --output-on-failure
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format Rust workspace
+        run: cargo fmt --manifest-path engine/nullvi/Cargo.toml
+
+      - name: Test NULL-VI profile and runtime policy
+        run: cargo test --manifest-path engine/nullvi/Cargo.toml
+
+      - name: Build NULL-VI supervisor
+        run: cargo build --release --manifest-path engine/nullvi/Cargo.toml
+
+      - name: Build pinned Xbox compatibility runtime and shader translator
+        working-directory: engine/vendor/vice-tay
+        run: cargo build --locked --release -p vice-tay
+
+      - name: Test upstream shader translation and PE inspection
+        working-directory: engine/vendor/vice-tay
+        run: cargo test --locked -p vice-tay-core -p vice-tay-shader
+
+      - name: Assemble Windows x64 engine bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Copy-Item engine/native/build/Release/nullvi-host.exe artifacts/
+          Copy-Item engine/nullvi/target/release/nullvi.exe artifacts/
+          Copy-Item engine/vendor/vice-tay/target/release/vice-tay.exe artifacts/
+          Copy-Item engine/native/shaders/diagnostic.hlsl artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: null-vi-windows-x64-engine
+          path: artifacts/*
+          if-no-files-found: error

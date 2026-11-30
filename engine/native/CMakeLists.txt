@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.24)
+project(NULLVIEngine VERSION 0.4.0 LANGUAGES CXX)
+
+if(NOT WIN32)
+  message(FATAL_ERROR "NULL-VI native host currently targets Windows 10/11 only.")
+endif()
+
+add_library(nullvi_core
+  src/gpu_context.cpp
+  src/memory_policy.cpp
+  src/resource_allocator.cpp
+  src/placed_heap.cpp
+  src/gpu_va_space.cpp
+  src/descriptor_heap.cpp
+  src/shader_compiler.cpp
+  src/pipeline.cpp
+  src/render_probe.cpp
+)
+target_include_directories(nullvi_core PUBLIC include)
+target_compile_features(nullvi_core PUBLIC cxx_std_20)
+target_compile_definitions(nullvi_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(nullvi_core PUBLIC d3d12 dxgi dxguid bcrypt)
+
+if(MSVC)
+  target_compile_options(nullvi_core PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+endif()
+
+add_executable(nullvi-host src/main.cpp)
+target_link_libraries(nullvi-host PRIVATE nullvi_core)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(nullvi-policy-tests tests/policy_tests.cpp src/memory_policy.cpp)
+  target_include_directories(nullvi-policy-tests PRIVATE include)
+  target_compile_features(nullvi-policy-tests PRIVATE cxx_std_20)
+  add_test(NAME nullvi-memory-policy COMMAND nullvi-policy-tests)
+endif()
