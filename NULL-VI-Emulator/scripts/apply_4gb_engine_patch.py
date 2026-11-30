@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Apply NULL VI's conservative small-VRAM change to AnyXboxX's vendored VIctory.
 
-The transformation uses unique source anchors rather than fixed unified-diff line
-numbers, so it fails closed when upstream changes the relevant implementation.
+Uses unique source anchors rather than fixed unified-diff line numbers, and
+refuses to edit an upstream version it does not recognize.
 """
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ from pathlib import Path
 import sys
 
 
-OLD_DOC = """/// The texture size cap, \`VICTORY_TEXTURE_MAX_SIZE=<texels>\` (256 at the
+OLD_DOC = """/// The texture size cap, `VICTORY_TEXTURE_MAX_SIZE=<texels>` (256 at the
 /// least; unset or 0: none). With it, the host copy of a texture the title"""
 
-NEW_DOC = """/// The texture size cap, \`VICTORY_TEXTURE_MAX_SIZE=<texels>\` (256 at the
+NEW_DOC = """/// The texture size cap, `VICTORY_TEXTURE_MAX_SIZE=<texels>` (256 at the
 /// least). If unset, adapters with at most 5 GiB of dedicated VRAM use an
 /// automatic 512-texel cap; an explicit 0 disables that fallback. With it,
 /// the host copy of a texture the title"""
@@ -76,7 +76,7 @@ mod auto_cap_tests {
 
 """
 
-TEST_ANCHOR = """/// The first level of a \`width\` x \`height\` texture of \`levels\` levels that"""
+TEST_ANCHOR = """/// The first level of a `width` x `height` texture of `levels` levels that"""
 
 def replace_once(text: str, old: str, new: str, label: str) -> str:
     count = text.count(old)
