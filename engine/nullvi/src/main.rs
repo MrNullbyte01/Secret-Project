@@ -38,6 +38,10 @@ enum Action {
         #[arg(long)]
         source: PathBuf,
     },
+    RenderSmoke {
+        #[arg(long)]
+        source: PathBuf,
+    },
     Shaders {
         #[arg(long)]
         game: PathBuf,
@@ -99,6 +103,7 @@ fn main() -> Result<()> {
             entry,
         } => native::compile_hlsl(&source, &profile, &entry)?,
         Action::PipelineSmoke { source } => native::pipeline_smoke(&source)?,
+        Action::RenderSmoke { source } => native::render_smoke(&source)?,
         Action::Shaders {
             game,
             runtime: named,
