@@ -1,4 +1,5 @@
 #include "nullvi/gpu_context.hpp"
+#include "nullvi/pipeline.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include <iostream>
 #include <iomanip>
@@ -19,7 +20,7 @@ int main(int argc, char** argv) {
     try {
         nullvi::GpuContext gpu;
         gpu.initialize();
-        std::cout << "NULL-VI native D3D12 host 0.2.0\nAdapter: "
+        std::cout << "NULL-VI native D3D12 host 0.3.0\nAdapter: "
                   << nullvi::utf8(gpu.adapterName()) << "\n";
         std::cout << "Vendor ID: 0x" << std::hex << gpu.vendorId() << std::dec
                   << "\nD3D feature level: "
@@ -41,6 +42,8 @@ int main(int argc, char** argv) {
 
         const bool compileMode =
             argc >= 3 && std::string(argv[1]) == "--compile";
+        const bool pipelineMode =
+            argc >= 3 && std::string(argv[1]) == "--pipeline-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -53,6 +56,12 @@ int main(int argc, char** argv) {
             const auto result = compiler.compile(shader, entry, profile);
             std::cout << "DXIL: " << result.bytecode.string()
                       << (result.cacheHit ? " (cache hit)\n" : " (compiled)\n");
+        } else if (pipelineMode) {
+            const std::filesystem::path shader = argv[2];
+            nullvi::ShaderCompiler compiler("shader-cache");
+            const auto pipeline =
+                nullvi::createDiagnosticPipeline(gpu.device(), compiler, shader);
+            std::cout << "Vertex + pixel DXIL compiled; D3D12 graphics PSO creation: OK\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
