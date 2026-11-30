@@ -6,10 +6,10 @@
 - Adds a guarded source transformation to VIctory's GPU texture residency code.
 - Automatically applies a 512-texel host texture mip cap when the selected D3D12 adapter has at most 5 GiB dedicated VRAM and no explicit cap is set.
 - Adds unit tests for 4 GiB, the 5 GiB boundary, and unknown / 6 GiB adapters.
-- Adds an AnyXboxX 3050 Ti runner with 720p output, smaller card windows/buffers, and frame generation disabled for the rendered-FPS baseline.
+- Adds an AnyXboxX 3050 Ti runner with 1920x1080 output (1280x720 internal rendering), smaller card windows/buffers, adapter auto-detection, experimental parallel relay merging, and frame generation disabled for the rendered-FPS baseline.
 - Adds Windows CI to apply the source change, test the VIctory GPU crate, build AnyXboxX and parse the PowerShell runner.
 
-**Not yet verified:** the 4 GB patch has not yet completed its Windows build CI and has not been run against the user's game. No 30 FPS result is claimed.
+**Verification:** the VIctory GPU crate tests passed in Windows CI (647 passed, 0 failed, 51 ignored). A first full AnyXboxX build stopped because its TomBox git submodule was not checked out; recursive submodule checkout has been added and the full build is being re-run. The patch has not been run against the user's game. No 30 FPS result is claimed.
 
 ## 0.2.2 — conservative RTX 3050 Ti Vice-Tay profile
 
