@@ -1,5 +1,7 @@
 #include "nullvi/gpu_va_space.hpp"
 #include <limits>
+#include <iterator>
+#include <utility>
 #include <stdexcept>
 #include <string>
 
