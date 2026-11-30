@@ -18,6 +18,7 @@ public:
     D3D_SHADER_MODEL shaderModel() const noexcept { return shaderModel_; }
     D3D12_MESH_SHADER_TIER meshShaderTier() const noexcept { return meshShaderTier_; }
     ID3D12Device* device() const noexcept { return device_.Get(); }
+    IDXGIAdapter3* adapter() const noexcept { return adapter_.Get(); }
     bool supportsViceTayRequirements() const noexcept {
         return shaderModel_ >= D3D_SHADER_MODEL_6_6 &&
                meshShaderTier_ >= D3D12_MESH_SHADER_TIER_1;
