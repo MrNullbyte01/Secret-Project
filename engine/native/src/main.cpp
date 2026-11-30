@@ -1,4 +1,5 @@
 #include "nullvi/gpu_context.hpp"
+#include "nullvi/descriptor_heap.hpp"
 #include "nullvi/gpu_va_space.hpp"
 #include "nullvi/pipeline.hpp"
 #include "nullvi/placed_heap.hpp"
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 constexpr double MiB = 1024.0 * 1024.0;
@@ -56,6 +58,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--heap-smoke";
         const bool vaMode =
             argc >= 2 && std::string(argv[1]) == "--va-smoke";
+        const bool descriptorMode =
+            argc >= 2 && std::string(argv[1]) == "--descriptor-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -184,6 +188,45 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
+        } else if (descriptorMode) {
+            constexpr std::uint32_t DescriptorCount = 64;
+            nullvi::DescriptorHeapArena descriptors(
+                gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                DescriptorCount, true);
+            {
+                std::vector<nullvi::DescriptorAllocation> allocations;
+                allocations.reserve(DescriptorCount);
+                std::vector<bool> seen(DescriptorCount, false);
+                for (std::uint32_t i = 0; i < DescriptorCount; ++i) {
+                    auto allocation = descriptors.allocate();
+                    const auto& handle = allocation.handle();
+                    if (!handle.shaderVisible || handle.cpu.ptr == 0 ||
+                        handle.gpu.ptr == 0 || handle.index >= DescriptorCount ||
+                        seen[handle.index]) {
+                        throw std::runtime_error("Descriptor heap returned an invalid or duplicate handle.");
+                    }
+                    seen[handle.index] = true;
+                    allocations.push_back(std::move(allocation));
+                }
+                if (descriptors.liveCount() != DescriptorCount ||
+                    descriptors.freeCount() != 0) {
+                    throw std::runtime_error("Descriptor heap live/free accounting is inconsistent.");
+                }
+                bool exhaustionRejected = false;
+                try {
+                    (void)descriptors.allocate();
+                } catch (const std::exception&) {
+                    exhaustionRejected = true;
+                }
+                if (!exhaustionRejected) {
+                    throw std::runtime_error("Descriptor heap did not reject an allocation after exhaustion.");
+                }
+            }
+            if (descriptors.liveCount() != 0 ||
+                descriptors.freeCount() != descriptors.capacity()) {
+                throw std::runtime_error("Descriptor RAII release did not restore all heap slots.");
+            }
+            std::cout << "D3D12 shader-visible descriptor allocation, exhaustion and RAII reuse: OK\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
