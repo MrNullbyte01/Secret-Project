@@ -54,6 +54,7 @@ DescriptorHeapArena::DescriptorHeapArena(
     if (!device || capacity == 0) {
         throw std::invalid_argument("Descriptor heap requires a device and non-zero capacity.");
     }
+    device_ = device;
     if (type < D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
         type > D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) {
         throw std::invalid_argument("Unsupported D3D12 descriptor heap type.");
@@ -134,6 +135,59 @@ std::uint32_t DescriptorHeapArena::liveCount() const noexcept {
 std::uint32_t DescriptorHeapArena::freeCount() const noexcept {
     std::lock_guard<std::mutex> lock(state_->mutex);
     return static_cast<std::uint32_t>(state_->freeSlots.size());
+}
+
+void DescriptorHeapArena::validateAllocation(
+    const DescriptorAllocation& allocation,
+    D3D12_DESCRIPTOR_HEAP_TYPE expectedType) const {
+    if (!allocation.state_ || allocation.state_.get() != state_.get()) {
+        throw std::invalid_argument("Descriptor allocation belongs to a different or expired heap.");
+    }
+    const auto& handle = allocation.handle_;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->type != expectedType || handle.type != expectedType ||
+        handle.index >= state_->generations.size() ||
+        state_->generations[handle.index] != handle.generation ||
+        std::find(state_->freeSlots.begin(), state_->freeSlots.end(), handle.index) !=
+            state_->freeSlots.end()) {
+        throw std::invalid_argument("Descriptor allocation is stale or has the wrong heap type.");
+    }
+}
+
+void DescriptorHeapArena::writeShaderResourceView(
+    const DescriptorAllocation& allocation, ID3D12Resource* resource,
+    const D3D12_SHADER_RESOURCE_VIEW_DESC* desc) const {
+    validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    if (!resource) throw std::invalid_argument("SRV requires a backing resource.");
+    device_->CreateShaderResourceView(resource, desc, allocation.handle_.cpu);
+}
+
+void DescriptorHeapArena::writeUnorderedAccessView(
+    const DescriptorAllocation& allocation, ID3D12Resource* resource,
+    const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc) const {
+    validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    if (!resource) throw std::invalid_argument("UAV requires a backing resource.");
+    device_->CreateUnorderedAccessView(resource, nullptr, desc, allocation.handle_.cpu);
+}
+
+void DescriptorHeapArena::writeConstantBufferView(
+    const DescriptorAllocation& allocation,
+    const D3D12_CONSTANT_BUFFER_VIEW_DESC& desc) const {
+    validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    constexpr UINT64 CbvAlignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+    if (desc.BufferLocation == 0 || desc.SizeInBytes == 0 ||
+        (desc.BufferLocation % CbvAlignment) != 0 ||
+        (desc.SizeInBytes % CbvAlignment) != 0) {
+        throw std::invalid_argument("CBV address and size must be non-zero and 256-byte aligned.");
+    }
+    device_->CreateConstantBufferView(&desc, allocation.handle_.cpu);
+}
+
+void DescriptorHeapArena::writeSampler(
+    const DescriptorAllocation& allocation,
+    const D3D12_SAMPLER_DESC& desc) const {
+    validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+    device_->CreateSampler(&desc, allocation.handle_.cpu);
 }
 
 } // namespace nullvi
