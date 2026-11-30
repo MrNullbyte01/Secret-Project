@@ -4,7 +4,7 @@ This repository contains the **NULL VI Compatibility Console**, an experimental 
 
 - [NULL VI project documentation](./NULL-VI-Emulator/README.md)
 - [RTX 3050 Ti compatibility notes](./NULL-VI-Emulator/docs/RTX_3050_TI.md)
-- [Version 0.2.0 source bundle](./NULL-VI-Emulator/NULL_VI_Compatibility_Console_v0.2.0.zip) — available as a conversation download; this repository branch contains the updated documentation.
+- [NULL VI hardware-check CLI](./NULL-VI-Emulator/check_hardware.py)
 
 ## Important scope
 
