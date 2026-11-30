@@ -37,8 +37,11 @@ int main(int argc, char** argv) {
             const std::wstring profile = argc >= 4
                 ? std::wstring(argv[3], argv[3] + std::char_traits<char>::length(argv[3]))
                 : L"ps_6_0";
+            const std::wstring entry = argc >= 5
+                ? std::wstring(argv[4], argv[4] + std::char_traits<char>::length(argv[4]))
+                : L"ps_main";
             nullvi::ShaderCompiler compiler("shader-cache");
-            const auto result = compiler.compile(shader, L"main", profile);
+            const auto result = compiler.compile(shader, entry, profile);
             std::cout << "DXIL: " << result.bytecode.string()
                       << (result.cacheHit ? " (cache hit)\n" : " (compiled)\n");
         } else {
