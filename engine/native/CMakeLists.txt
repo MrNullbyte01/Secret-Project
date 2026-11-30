@@ -8,6 +8,7 @@ endif()
 add_library(nullvi_core
   src/gpu_context.cpp
   src/memory_policy.cpp
+  src/resource_allocator.cpp
   src/shader_compiler.cpp
   src/pipeline.cpp
   src/render_probe.cpp
