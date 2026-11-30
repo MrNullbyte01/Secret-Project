@@ -125,7 +125,7 @@ try {
         "--console", "series-x",
         "--auto-a",
         "--frametime-dump",
-        "--override", "VICTORY_OUTPUT=1280x720",
+        "--override", "VICTORY_OUTPUT=1920x1080",
         "--override", "VICTORY_CARD_WINDOWS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MIN_KB=",
@@ -139,7 +139,7 @@ try {
 
     Write-Host ""
     Write-Host "NULL VI / AnyXboxX — RTX 3050 Ti 4 GB engine experiment" -ForegroundColor Cyan
-    Write-Host "  Resolution target: 1280x720 output"
+    Write-Host "  Resolution target: 1920x1080 output / 1280x720 internal render"
     Write-Host "  Texture cap: automatic adapter detection (512 texels at 4 GiB VRAM)"
     Write-Host "  Card windows/buffers: 256 MiB each"
     Write-Host "  Card buffer 64 KiB floor: removed"
