@@ -1,8 +1,8 @@
 # NULL-VI Engine — quraşdırma və istifadə
 
-NULL-VI artıq iki ayrı hissədən ibarətdir:
+NULL-VI iki ayrı qatdan ibarətdir:
 
-1. **Öz native D3D12 host-umuz (engine/native)** — C++20 ilə yazılmış DXGI adapter seçimi, D3D12 device yaradılması, dinamik VRAM budget monitorinqi, 4 GB sinif kartlar üçün yaddaş siyasəti və SHA-256 cache-li DXC HLSL→DXIL compiler.
+1. **Öz native D3D12 host-umuz (engine/native)** — C++20 ilə yazılmış DXGI adapter seçimi, D3D12 device yaradılması, Shader Model/Mesh Shader capability probe, dinamik VRAM budget monitorinqi, 4 GB sinif kartlar üçün yaddaş siyasəti, SHA-256 cache-li DXC HLSL→DXIL compiler və test Graphics PSO yaradılması.
 2. **Xbox uyğunluq runtime-ı (engine/vendor/vice-tay)** — Vice-Tay-ın cf15675e544645fe566e57f946ae4771a6378755 commit-inə bağlanmış recursive submodule. Xbox title loader, HLE, D3D12 uyğunluq qatı və oyuna məxsus shader translation hələ upstream VIctory/Vice-Tay kodudur. Rust supervisor iki hissəni build edir, GPU profilini seçir, shader/pipeline hazırlayır və RAM/VRAM telemetry yazır.
 
 C++ host-un source-u bu repoda özümüz yazdığımız koddur. Vice-Tay və AnyXboxX yalnız açıq arxitektura nümunəsi kimi istifadə olunub. Third-party qeydləri engine/native/THIRD_PARTY_NOTICES.md faylındadır; submodule öz GPL lisenziyasını və tarixçəsini saxlayır.
@@ -19,19 +19,23 @@ cargo build --release --manifest-path .\engine\nullvi\Cargo.toml
 .\engine\nullvi\target\release\nullvi.exe build
 ~~~
 
-nullvi build əvvəlcə öz native C++/D3D12 host-umuzu, sonra tam pinned Vice-Tay Rust runtime-ını compile edir. Bu yalnız bir neçə KB launcher deyil. Bütün GitHub Actions build/test addımları keçəndə Windows x64 executable-ləri artifact kimi yüklənir.
+nullvi build əvvəlcə öz native C++/D3D12 host-umuzu, sonra tam pinned Vice-Tay Rust runtime-ını compile edir. Bütün GitHub Actions build/test addımları keçəndə Windows x64 executable-ləri artifact kimi yüklənir.
 
-## Native host: GPU probe və HLSL compiler
+## Native HLSL compiler və graphics pipeline testi
 
-Host DXGI-nin cari local-memory budget göstəricisini oxuyur; fiziki 4 GiB VRAM-ın hamısını özümüzə aid hesab etmir. Shared memory ayrıca göstərilir. Upload limiti 256 MiB, transient limit 384 MiB-dir və hər ikisi cari DXGI budget-dən asılıdır; bunlar əvvəlcədən ayrılan yaddaş deyil.
-
-Microsoft DirectX Shader Compiler (DXC) dxc.exe PATH-də olmalıdır və ya NULLVI_DXC_PATH dəyişəni ilə göstərilməlidir:
+Microsoft DXC dxc.exe PATH-də olmalıdır və ya NULLVI_DXC_PATH dəyişəni ilə göstərilməlidir:
 
 ~~~powershell
 .\engine\nullvi\target\release\nullvi.exe compile-hlsl --source .\engine\native\shaders\diagnostic.hlsl --profile ps_6_0 --entry ps_main
 ~~~
 
-Bu modul özümüzün və ya istifadəçinin verdiyi HLSL source-u DXIL-ə compile edir və SHA-256 cache yaradır. Xbox-a məxsus shader container-ləri və RDNA 2/Xbox machine code-u hələ parse/translate etmir. GTA VI-nin Xbox shader translation hissəsi hələ pinned Vice-Tay runtime-ındadır.
+Sonra vertex/pixel shader-ləri compile edib D3D12 driver-də graphics Pipeline State Object yarat:
+
+~~~powershell
+.\engine\nullvi\target\release\nullvi.exe pipeline-smoke --source .\engine\native\shaders\diagnostic.hlsl
+~~~
+
+Bu, DXIL və D3D12 pipeline obyektinin yaradılmasını yoxlayır; GTA VI-nin proprietary Xbox shader-lərinin tərcüməsi deyil. Oyunun Xbox shader translation hissəsi hələ pinned Vice-Tay runtime-ındadır.
 
 ## Oyunu hazırlamaq və başlatmaq
 
@@ -42,7 +46,7 @@ Bu modul özümüzün və ya istifadəçinin verdiyi HLSL source-u DXIL-ə compi
 .\engine\nullvi\target\release\nullvi.exe run --game "C:\path\to\game_scarlett_master.exe"
 ~~~
 
-run oyunu açmazdan əvvəl öz native DXGI/D3D12 preflight yoxlamamızı işlədir. run --preload-shaders upstream shader translation və əvvəlki pipeline-ların warm-up prosesini əvvəlcədən edir. Yeni pipeline-lar yenə oyun zamanı compile oluna bilər. İlk real FPS ölçümündə frame generation söndürülür; runtime overlay-ində Render FPS və frametime-a baxmaq lazımdır.
+run oyunu açmazdan əvvəl öz native DXGI/D3D12 preflight yoxlamamızı işlədir, aktiv GPU-nun Shader Model və Mesh Shader imkanlarını ölçür. Tələb olunan capability yoxdursa runtime başlamır. run --preload-shaders upstream shader translation və əvvəlki pipeline-ların warm-up prosesini əvvəlcədən edir. İlk real FPS ölçümündə frame generation söndürülür; runtime overlay-ində Render FPS və frametime-a baxmaq lazımdır.
 
 ## RTX 3050 Ti 4 GB limitləri
 
@@ -52,7 +56,7 @@ Pagefile Windows commit limitini artıra bilər, amma fiziki RAM/VRAM yaratmır;
 
 ## Hazırkı əhatə dairəsi
 
-**Hazırdır:** native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
+**Hazırdır:** native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, Shader Model/Mesh Shader capability probe, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, diagnostic Graphics PSO yaradılması, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
 
 **Tam clean-room Xbox emulatoru üçün hələ lazımdır:** Xbox kernel/GDK import uyğunluğu, title image loader, Xbox GPU virtual address/resource virtualizasiyası, Xbox/RDNA2 shader decoder və translator, command-list/descriptor/fence semantikası, audio/input/storage/platform servisləri və oyunun tam uyğunluq testi.
 
