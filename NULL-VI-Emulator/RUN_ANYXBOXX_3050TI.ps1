@@ -119,6 +119,7 @@ try {
         "--override", "VICTORY_CARD_WINDOWS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MIN_KB=",
+        "--override", "VICTORY_TEXTURE_MAX_SIZE=",
         "--override", "VICTORY_TEXTURE_ROOM_PERCENT=80"
     )
     if ($WarmPipelines) {
