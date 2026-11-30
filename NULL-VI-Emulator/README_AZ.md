@@ -1,67 +1,64 @@
 # NULL VI Compatibility Console
 
-**Versiya:** 0.2.0  
-**Status:** Windows üçün eksperimental köməkçi alətlər — **Xbox emulator nüvəsi və GTA VI portu deyil**.
+**Versiya:** 0.2.1  
+**Status:** Windows üçün eksperimental köməkçi alətlər — Xbox emulator nüvəsi və GTA VI portu deyil.
 
-NULL VI sadə runtime launcher, yalnız oxuma rejimində sistem monitorinqi, command-line hardware hesabatı və açıq mənbəli Vice-Tay runtime-ı üçün eksperimental PowerShell skripti təqdim edir. GTA VI, Xbox firmware-i, açarlar və proprietary oyun faylları daxil deyil. Windows registry-sinə, driver-lərə, enerji parametrlərinə və GPU tezliklərinə müdaxilə etmir.
+NULL VI sistem monitorinqi, hardware hesabatı və rəsmi Vice-Tay CLI üçün başladılma skripti təqdim edir. Oyun faylları, firmware, açarlar və proprietary SDK faylları daxil deyil.
 
 ## Hədəf kompüter
-- Intel Core i5-12450H
-- NVIDIA GeForce RTX 3050 Ti Laptop GPU (4 GB VRAM)
+
+- Intel Core i5-12450H — 8 nüvə / 12 məntiqi axın
+- NVIDIA GeForce RTX 3050 Ti Laptop GPU — 4 GB VRAM
 - 24 GB RAM
-- Windows 11 x64
+- Windows 11
+- C diskində 177.7 GB boş yer
 
-## Reallıq yoxlaması
+## Vacib reallıq
 
-Vice-Tay-in cari README sənədində NVIDIA build-in RTX 4090 və 32 GB və ya daha çox RAM olan sistemdə sınaqdan keçirildiyi yazılıb. Sənədlərdə Series S 720p daxili render profili, DLSS Super Resolution və 2x frame generation seçimləri var. DLSS Frame Generation RTX 40 və daha yeni kartlar tələb edir; avtomatik backend seçimi RTX 30 kartında AMD FSR 3 istifadə edə bilər. Bu, RTX 3050 Ti laptopunda təsdiqlənməmiş eksperimentdir.
+Cari Vice-Tay README-si layihənin RTX 4090 sistemində test edildiyini və 32 GB və ya daha çox RAM tövsiyə etdiyini bildirir. Sənin 4 GB VRAM və 24 GB RAM sistemin bu test bazasından aşağıdır. Layihənin bir testində oyun yaddaş istifadəsi təxminən 27 GB-a çatıb. Buna görə 30 FPS real render və ya 60 FPS təqdim olunan görüntü zəmanəti yoxdur.
 
-AnyXboxX sənədləri 32 GB RAM və sistem diskində 30 GB-dan çox boş yer tövsiyə edir; aşağı yaddaşlı GPU profilləri 8 GB və 12 GB-dır, 4 GB profili yoxdur. AnyXboxX-in dərc etdiyi performans ölçmələri RTX 4070 SUPER və Core i7-13700KF sistemində aparılıb.
-
-4 GB VRAM və 24 GB RAM ilə bu sistem **eksperimentaldır və sənədləşdirilmiş yaddaş tövsiyələrindən aşağıdır**. NULL VI oyunun açılacağına və ya müəyyən FPS verəcəyinə zəmanət vermir. Frame generation ilə göstərilən FPS həqiqi render FPS-i ilə eyni deyil.
-
-## Quraşdırma və işə salma
+## Quraşdırma və hardware hesabatı
 
     py -m pip install -r requirements.txt
     py null_vi_launcher.py
-
-GUI olmadan hardware hesabatı:
-
     py check_hardware.py
-    py check_hardware.py --json
-    py check_hardware.py --report hardware-report.txt
+    py -m unittest discover -s tests -v
 
-Sadə generic launcher interfeysi üçün əvvəl INSTALL.bat, sonra RUN.bat faylını aç.
+## Vice-Tay üçün yenilənmiş başladılma skripti
 
-## Eksperimental Vice-Tay profili
+Skript cari upstream CLI formatından istifadə edir:
 
-1. Vice-Tay-i onun rəsmi təlimatına əsasən build et: https://github.com/TaynanGT/Vice-Tay
-2. Şəxsi oyun fayllarını bu repozitoriyadan kənarda saxla. Oyun qovluğunda game_scarlett_master.exe olmalıdır.
-3. NULL-VI-Emulator qovluğunda PowerShell aç və əvvəlcə dry-run et:
+    vice-tay.exe play "game_scarlett_master.exe" --series-s --res 1440 --dlss performance --framegen 2 --fg-type auto --fps 1000 --set VICE_TAY_BVH_BUILDER=0
+
+Sənin RTX 3050 Ti kartında --fg-type auto AMD FSR 3 frame generation seçməlidir. DLSS Frame Generation RTX 40 və daha yeni kartlar üçündür.
+
+### Dry run
 
     .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayExe "D:\Vice-Tay\target\release\vice-tay.exe" -DryRun
 
-4. Parametrləri yoxla. Sınağı başlatmaq üçün -DryRun parametrini çıxar; skript səndən YES yazmağı istəyəcək.
+### Vice-Tay-i yenidən build edib başlatmaq
 
-Profil Series S (720p daxili render), 1440p çıxış, DLSS Performance, avtomatik backend ilə 2x frame generation və ray-tracing BVH builder-in söndürülməsini seçir. RTX 30 kartında FSR 3 istifadə etməsi gözlənilir, amma bu laptopda test edilməyib. Bu üsul generated kadrlar yarada bilər, real 60 FPS-ə zəmanət vermir.
+    .\RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 -GameExe "D:\YourGame\game_scarlett_master.exe" -ViceTayRoot "D:\Vice-Tay" -Build
 
-Ətraflı: docs/RTX_3050_TI_VICETAY.md
+FSR 3 fayllarını rəsmi mənbədən endirmək üçün -FetchFsr parametrini əlavə et. Skript bu faylları yalnız həmin parametr veriləndə endirir.
 
-## Testlər
+### Profil
 
-    py -m unittest discover -s tests -v
+- Series S — 1280×720 daxili render
+- 1440p çıxış
+- DLSS Performance
+- 2× Frame Generation, automatic backend
+- Ray tracing BVH builder söndürülür
+- Əlavə FPS limiti götürülür
 
-## Layihə faylları
-- null_vi_launcher.py — əvvəlki generic Tkinter runtime launcher və sadə monitorinq
-- hardware.py — sistem telemetriyası
-- check_hardware.py — command-line hardware hesabatı
-- RUN_3050TI_VICETAY_EXPERIMENTAL.ps1 — təsdiq tələb edən sınaq skripti
-- tests/ — unit testlər
-- docs/ — hardware məhdudiyyətləri və sınaq qeydləri
+F3 statistik panelini aç. RENDER FPS ilə generated/presented FPS-i ayrı qiymətləndir.
 
-NULL_VI_Emulator_v0.1.0.zip köhnə prototipdir və 0.2.0 source paketini əhatə etmir.
+## Məhdudiyyətlər
 
-## Upstream layihələr
-- Vice-Tay — VIctory əsaslı NVIDIA build-i
-- AnyXboxX — Xbox Series uyğunluq prototipi
+Bu profilin məqsədi sistemdə 30 real render FPS-ə yaxınlaşmağın mümkün olub-olmadığını ölçməkdir. 2× Frame Generation görüntüdəki kadr sayını artıra bilər, lakin real render FPS-i və input cavabını ikiqat artırmır.
 
-Yalnız qanuni istifadə hüququna malik olduğun oyun fayllarından istifadə et. Oyun fayllarını, firmware, açarları, Streamline DLL-lərini və şəxsi dump-ları GitHub-a yükləmə.
+İlk açılışda shader-lərin tərcüməsi səbəbindən donmalar ola bilər. Loglar:
+
+    %LOCALAPPDATA%\vice-tay\logs
+
+Yalnız qanuni istifadə hüququna malik olduğun oyun fayllarından istifadə et. Oyun dump-ları, firmware, açarlar və proprietary DLL-ləri GitHub-a yükləmə.
