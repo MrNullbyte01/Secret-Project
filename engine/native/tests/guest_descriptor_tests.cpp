@@ -21,7 +21,7 @@ Wire validDescriptor() {
     Wire b{};
     put32(b, 0, nullvi::GuestDescriptorMagic);
     put16(b, 4, 1);
-    b[6] = static_cast<std::byte>(nullvi::GuestDescriptorKind::SrvBuffer);
+    b[6] = static_cast<std::byte>(static_cast<std::uint8_t>(nullvi::GuestDescriptorKind::SrvBuffer));
     b[7] = static_cast<std::byte>(1); // buffer dimension
     put32(b, 8, static_cast<std::uint32_t>(nullvi::GuestBufferFormat::Structured));
     put32(b, 12, 7);       // resource ID
