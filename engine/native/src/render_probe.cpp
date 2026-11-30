@@ -208,15 +208,35 @@ std::uint64_t renderDiagnosticTriangle(
     if (!event.value) {
         throw std::runtime_error("CreateEventW failed while waiting for GPU");
     }
-    if (fence->GetCompletedValue() < fenceValue) {
+    const UINT64 completedBeforeWait = fence->GetCompletedValue();
+    if (completedBeforeWait == UINT64_MAX) {
+        fail("D3D12 device removed before fence completion",
+             device->GetDeviceRemovedReason());
+    }
+    if (completedBeforeWait < fenceValue) {
         hr = fence->SetEventOnCompletion(fenceValue, event.value);
         if (FAILED(hr)) {
             fail("ID3D12Fence::SetEventOnCompletion", hr);
         }
-        const DWORD wait = WaitForSingleObject(event.value, INFINITE);
-        if (wait != WAIT_OBJECT_0) {
-            throw std::runtime_error("Failed waiting for D3D12 GPU fence");
+        // Never leave a diagnostic run blocked forever if the driver hangs.
+        constexpr DWORD kGpuWaitTimeoutMs = 30000;
+        const DWORD wait = WaitForSingleObject(event.value, kGpuWaitTimeoutMs);
+        if (wait == WAIT_TIMEOUT) {
+            const HRESULT removed = device->GetDeviceRemovedReason();
+            if (FAILED(removed)) {
+                fail("D3D12 device removed while waiting for GPU", removed);
+            }
+            throw std::runtime_error(
+                "Timed out after 30 seconds waiting for the D3D12 render fence");
         }
+        if (wait != WAIT_OBJECT_0) {
+            throw std::runtime_error(
+                "WaitForSingleObject failed while waiting for D3D12 GPU fence");
+        }
+    }
+    if (fence->GetCompletedValue() < fenceValue) {
+        fail("D3D12 fence did not complete",
+             device->GetDeviceRemovedReason());
     }
 
     D3D12_RANGE readRange{0, static_cast<SIZE_T>(totalBytes)};
