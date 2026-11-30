@@ -125,6 +125,7 @@ try {
         "--console", "series-x",
         "--auto-a",
         "--frametime-dump",
+        "--override", "VICTORY_ASYNC_SUBMIT=1",
         "--override", "VICTORY_OUTPUT=1920x1080",
         "--override", "VICTORY_CARD_WINDOWS_MB=256",
         "--override", "VICTORY_CARD_BUFFERS_MB=256",
