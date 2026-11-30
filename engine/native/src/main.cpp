@@ -1,5 +1,6 @@
 #include "nullvi/gpu_context.hpp"
 #include "nullvi/pipeline.hpp"
+#include "nullvi/render_probe.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include <iostream>
 #include <iomanip>
@@ -20,7 +21,7 @@ int main(int argc, char** argv) {
     try {
         nullvi::GpuContext gpu;
         gpu.initialize();
-        std::cout << "NULL-VI native D3D12 host 0.3.0\nAdapter: "
+        std::cout << "NULL-VI native D3D12 host 0.4.0\nAdapter: "
                   << nullvi::utf8(gpu.adapterName()) << "\n";
         std::cout << "Vendor ID: 0x" << std::hex << gpu.vendorId() << std::dec
                   << "\nD3D feature level: "
@@ -44,6 +45,8 @@ int main(int argc, char** argv) {
             argc >= 3 && std::string(argv[1]) == "--compile";
         const bool pipelineMode =
             argc >= 3 && std::string(argv[1]) == "--pipeline-smoke";
+        const bool renderMode =
+            argc >= 3 && std::string(argv[1]) == "--render-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -62,6 +65,12 @@ int main(int argc, char** argv) {
             const auto pipeline =
                 nullvi::createDiagnosticPipeline(gpu.device(), compiler, shader);
             std::cout << "Vertex + pixel DXIL compiled; D3D12 graphics PSO creation: OK\n";
+        } else if (renderMode) {
+            const std::filesystem::path shader = argv[2];
+            const auto colored =
+                nullvi::renderDiagnosticTriangle(gpu.device(), shader);
+            std::cout << "D3D12 off-screen draw + fence + readback: OK\n"
+                      << "Non-clear pixels: " << colored << "\n";
         } else {
             if (!gpu.supportsViceTayRequirements()) {
                 std::cerr
