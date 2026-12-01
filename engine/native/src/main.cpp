@@ -596,19 +596,58 @@ int main(int argc, char** argv) {
                     "Reserved Texture3D resource descriptor differs from the requested volume.");
             }
 
-            // The current public map/copy API is deliberately XY-only. A 3D
-            // volume must not silently alias every Z tile onto the same plane.
-            bool xyOnlyMappingRejected = false;
+            // The legacy 2D entry point must reject a volume instead of
+            // silently aliasing every Z slice onto the same XY plane.
+            bool twoDimensionalMappingRejected = false;
             try {
                 (void)tiled.mapTile(TextureId, 0, 0);
             } catch (const std::invalid_argument&) {
-                xyOnlyMappingRejected = true;
+                twoDimensionalMappingRejected = true;
             }
-            if (!xyOnlyMappingRejected || tiled.stats().mappedTiles != 0 ||
+            if (!twoDimensionalMappingRejected || tiled.stats().mappedTiles != 0 ||
                 tiled.stats().freeTiles != TileCapacity) {
                 throw std::runtime_error(
                     "The 2D tile mapping API accepted a Texture3D resource or changed pool accounting.");
             }
+
+            const std::uint32_t testTileZ = info.tilesDeep > 1 ? 1u : 0u;
+            bool invalidZRejected = false;
+            try {
+                (void)tiled.mapTile3D(
+                    TextureId, 0, 0, info.tilesDeep);
+            } catch (const std::out_of_range&) {
+                invalidZRejected = true;
+            }
+            if (!invalidZRejected || tiled.stats().mappedTiles != 0 ||
+                tiled.stats().freeTiles != TileCapacity) {
+                throw std::runtime_error(
+                    "Texture3D mapping accepted an out-of-range Z tile or changed pool accounting.");
+            }
+
+            const auto mapped3D = tiled.mapTile3D(
+                TextureId, 0, 0, testTileZ);
+            auto mappedStats = tiled.stats();
+            if (mappedStats.mappedTiles != 1 ||
+                mappedStats.freeTiles != TileCapacity - 1 ||
+                mapped3D.physicalTile >= TileCapacity) {
+                throw std::runtime_error(
+                    "Texture3D XYZ mapping did not reserve exactly one physical tile.");
+            }
+            tiled.setTile3DPriority(TextureId, 0, 0, testTileZ, 3);
+            tiled.markTile3DUsed(
+                TextureId, 0, 0, testTileZ, mapped3D.mappingFenceValue);
+            if (!tiled.waitForFence(mapped3D.mappingFenceValue, 30000)) {
+                throw std::runtime_error(
+                    "Timed out waiting for the Texture3D XYZ tile mapping update.");
+            }
+
+            const auto unmapFence = tiled.unmapTile3D(
+                TextureId, 0, 0, testTileZ);
+            if (!tiled.waitForFence(unmapFence, 30000)) {
+                throw std::runtime_error(
+                    "Timed out waiting for the Texture3D XYZ tile unmap update.");
+            }
+            (void)tiled.collectCompleted();
 
             const auto destroyFence = tiled.destroyTexture(TextureId);
             if (!tiled.waitForFence(destroyFence, 30000)) {
@@ -632,7 +671,7 @@ int main(int argc, char** argv) {
                       << "; tile grid " << info.tilesWide << "x"
                       << info.tilesHigh << "x" << info.tilesDeep
                       << "; " << info.totalTiles
-                      << " logical tiles; 2D-only mapping guard: OK\n";
+                      << " logical tiles; XYZ map/priority/use/unmap: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
