@@ -7,6 +7,7 @@
 #include "nullvi/resource_state_tracker.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include <windows.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -464,6 +465,33 @@ std::uint64_t runTextureUavComputeSmoke(
             GuestComputeDescriptorDimension::Texture2D,
             static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false},
     }};
+    auto mismatchedTextureReflection = readWritePipeline.reflectedBindings;
+    const auto reflectedSrv = std::find_if(
+        mismatchedTextureReflection.begin(), mismatchedTextureReflection.end(),
+        [](const ShaderResourceBinding& binding) {
+            return binding.registerClass == ShaderRegisterClass::ShaderResource &&
+                   binding.shaderRegister == 0;
+        });
+    if (reflectedSrv == mismatchedTextureReflection.end()) {
+        throw std::runtime_error(
+            "Texture2D format smoke could not find the reflected t0 SRV binding.");
+    }
+    reflectedSrv->format = "u32";
+    bool rejectedTextureNumericMismatch = false;
+    try {
+        textureProcessor.registerComputePipeline(
+            Nvc1TextureCopyPipelineId + 1, readWritePipeline.state.Get(),
+            readWritePipeline.rootSignature.Get(), mixedViewHeap.heap(),
+            mixedViewAllocations[0].handle().gpu, textureAccesses,
+            textureBindings, mismatchedTextureReflection);
+    } catch (const std::invalid_argument&) {
+        rejectedTextureNumericMismatch = true;
+    }
+    if (!rejectedTextureNumericMismatch ||
+        textureProcessor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "NVC1 registration accepted an integer DXC type for an UNORM float Texture2D SRV.");
+    }
     textureProcessor.registerComputePipeline(
         Nvc1TextureCopyPipelineId, readWritePipeline.state.Get(),
         readWritePipeline.rootSignature.Get(), mixedViewHeap.heap(),
