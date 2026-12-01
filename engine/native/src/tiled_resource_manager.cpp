@@ -847,6 +847,122 @@ TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
     return TileEvictionResult{evictionCount, fenceValue};
 }
 
+TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
+    std::uint32_t maxTiles, std::uint32_t maximumPriority) {
+    if (maxTiles == 0) {
+        throw std::invalid_argument("Global LRU tile eviction requires a non-zero tile count.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+
+    const UINT64 completed = mappingFence_->GetCompletedValue();
+    if (completed == std::numeric_limits<UINT64>::max()) {
+        return {};
+    }
+
+    struct Candidate {
+        std::uint64_t textureId{};
+        std::uint64_t key{};
+        std::uint32_t priority{};
+        std::uint64_t lastTouch{};
+        std::uint32_t physicalTile{};
+        std::uint32_t x{};
+        std::uint32_t y{};
+    };
+    std::vector<Candidate> candidates;
+    for (const auto& [textureId, texture] : textures_) {
+        for (const auto& [key, binding] : texture.mappings) {
+            const bool fenceComplete =
+                binding.lastUseFenceValue == 0 ||
+                binding.lastUseFenceValue <= completed;
+            if (binding.priority <= maximumPriority && fenceComplete) {
+                candidates.push_back(Candidate{
+                    textureId, key, binding.priority, binding.lastTouch,
+                    binding.physicalTile, binding.x, binding.y});
+            }
+        }
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+        [](const Candidate& a, const Candidate& b) {
+            if (a.priority != b.priority) return a.priority < b.priority;
+            if (a.lastTouch != b.lastTouch) return a.lastTouch < b.lastTouch;
+            if (a.textureId != b.textureId) return a.textureId < b.textureId;
+            return a.physicalTile < b.physicalTile;
+        });
+
+    const auto evictionCount = static_cast<UINT>(
+        std::min<std::size_t>(maxTiles, candidates.size()));
+    if (evictionCount == 0) {
+        return {};
+    }
+
+    struct ResourceBatch {
+        std::uint64_t textureId{};
+        Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+        std::vector<Candidate> tiles;
+        std::vector<D3D12_TILED_RESOURCE_COORDINATE> coordinates;
+        std::vector<D3D12_TILE_REGION_SIZE> regions;
+    };
+    std::map<std::uint64_t, ResourceBatch> batches;
+    for (UINT i = 0; i < evictionCount; ++i) {
+        const auto& candidate = candidates[i];
+        auto [it, inserted] = batches.try_emplace(candidate.textureId);
+        auto& batch = it->second;
+        if (inserted) {
+            batch.textureId = candidate.textureId;
+            batch.resource = requireTextureLocked(candidate.textureId).resource;
+        }
+        batch.tiles.push_back(candidate);
+
+        D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+        coordinate.X = candidate.x;
+        coordinate.Y = candidate.y;
+        coordinate.Z = 0;
+        coordinate.Subresource = 0;
+        batch.coordinates.push_back(coordinate);
+
+        D3D12_TILE_REGION_SIZE region{};
+        region.NumTiles = 1;
+        region.UseBox = TRUE;
+        region.Width = 1;
+        region.Height = 1;
+        region.Depth = 1;
+        batch.regions.push_back(region);
+    }
+
+    pendingTileReleases_.reserve(
+        pendingTileReleases_.size() + evictionCount);
+
+    // UpdateTileMappings accepts one resource per call. Batch all selected
+    // regions for each texture into one NULL mapping update.
+    const D3D12_TILE_RANGE_FLAGS rangeFlag = D3D12_TILE_RANGE_FLAG_NULL;
+    const UINT ignoredHeapOffset = 0;
+    for (const auto& [textureId, batch] : batches) {
+        (void)textureId;
+        const auto rangeTileCount = static_cast<UINT>(batch.tiles.size());
+        queue_->UpdateTileMappings(
+            batch.resource.Get(), rangeTileCount,
+            batch.coordinates.data(), batch.regions.data(), nullptr,
+            1, &rangeFlag, &ignoredHeapOffset, &rangeTileCount,
+            D3D12_TILE_MAPPING_FLAG_NONE);
+    }
+
+    // One queue fence protects every unmap issued above across all textures.
+    const auto fenceValue = signalQueueLocked();
+    for (const auto& [textureId, batch] : batches) {
+        auto& texture = requireTextureLocked(textureId);
+        for (const auto& tile : batch.tiles) {
+            texture.mappings.erase(tile.key);
+            pendingTileReleases_.push_back(PendingTileRelease{
+                tile.physicalTile, fenceValue, batch.resource});
+        }
+    }
+
+    return TileEvictionResult{evictionCount, fenceValue};
+}
+
 std::uint64_t TiledResourceManager::destroyTexture(std::uint64_t textureId) {
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
