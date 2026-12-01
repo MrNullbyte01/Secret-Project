@@ -9,6 +9,7 @@ add_library(nullvi_core
   src/gpu_context.cpp
   src/memory_policy.cpp
   src/resource_allocator.cpp
+  src/resource_state_tracker.cpp
   src/placed_heap.cpp
   src/residency_manager.cpp
   src/tiled_resource_manager.cpp
