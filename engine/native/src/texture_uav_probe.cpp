@@ -2,6 +2,7 @@
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/guest_descriptor.hpp"
 #include "nullvi/pipeline.hpp"
+#include "nullvi/resource_state_tracker.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include <windows.h>
 #include <array>
@@ -237,34 +238,37 @@ std::uint64_t runTextureUavComputeSmoke(
     commands->SetPipelineState(pipeline.state.Get());
     commands->SetComputeRootDescriptorTable(0, uavAllocations[0].handle().gpu);
 
-    D3D12_RESOURCE_BARRIER toUav[2]{};
-    for (UINT i = 0; i < 2; ++i) {
-        toUav[i].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        toUav[i].Transition.pResource = i == 0 ? target.Get() : target1.Get();
-        toUav[i].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        toUav[i].Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
-        toUav[i].Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    ResourceStateTracker stateTracker;
+    stateTracker.registerResource(target.Get(), D3D12_RESOURCE_STATE_COMMON);
+    stateTracker.registerResource(target1.Get(), D3D12_RESOURCE_STATE_COMMON);
+    if (stateTracker.trackedResourceCount() != 2) {
+        throw std::runtime_error(
+            "ResourceStateTracker did not retain both compute output textures.");
     }
-    commands->ResourceBarrier(2, toUav);
+
+    stateTracker.transitionAll(
+        commands.Get(), target.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    stateTracker.transitionAll(
+        commands.Get(), target1.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (stateTracker.state(target.Get()) != D3D12_RESOURCE_STATE_UNORDERED_ACCESS ||
+        stateTracker.state(target1.Get()) != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+        throw std::runtime_error(
+            "ResourceStateTracker failed to update UAV resource states.");
+    }
 
     commands->Dispatch(TextureWidth / 8, TextureHeight / 8, 1);
 
-    D3D12_RESOURCE_BARRIER uavBarriers[2]{};
-    uavBarriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-    uavBarriers[0].UAV.pResource = target.Get();
-    uavBarriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-    uavBarriers[1].UAV.pResource = target1.Get();
-    commands->ResourceBarrier(2, uavBarriers);
-
-    D3D12_RESOURCE_BARRIER toCopySource[2]{};
-    for (UINT i = 0; i < 2; ++i) {
-        toCopySource[i].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        toCopySource[i].Transition.pResource = i == 0 ? target.Get() : target1.Get();
-        toCopySource[i].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        toCopySource[i].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        toCopySource[i].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    stateTracker.uavBarrier(commands.Get(), target.Get());
+    stateTracker.uavBarrier(commands.Get(), target1.Get());
+    stateTracker.transitionAll(
+        commands.Get(), target.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+    stateTracker.transitionAll(
+        commands.Get(), target1.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (stateTracker.state(target.Get()) != D3D12_RESOURCE_STATE_COPY_SOURCE ||
+        stateTracker.state(target1.Get()) != D3D12_RESOURCE_STATE_COPY_SOURCE) {
+        throw std::runtime_error(
+            "ResourceStateTracker failed to update COPY_SOURCE resource states.");
     }
-    commands->ResourceBarrier(2, toCopySource);
 
     D3D12_TEXTURE_COPY_LOCATION destination{};
     destination.pResource = readback.Get();
