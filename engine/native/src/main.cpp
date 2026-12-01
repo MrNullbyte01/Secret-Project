@@ -12,6 +12,7 @@
 #include "nullvi/resource_allocator.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include "nullvi/tiled_resource_manager.hpp"
+#include "nullvi/upload_ring.hpp"
 #include "nullvi/texture_uav_probe.hpp"
 #include "nullvi/texture_mip_probe.hpp"
 #include "nullvi/texture_3d_probe.hpp"
@@ -21,6 +22,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iomanip>
+#include <limits>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -148,6 +150,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--texture-3d-mip-smoke";
         const bool bufferUavComputeMode =
             argc >= 2 && std::string(argv[1]) == "--buffer-uav-compute-smoke";
+        const bool uploadRingMode =
+            argc >= 2 && std::string(argv[1]) == "--upload-ring-smoke";
         if (queueSmokeMode) {
             const auto fenceValue = nullvi::runGpuQueueSmoke(gpu.device());
             std::cout << "D3D12 DIRECT queue submit + fence wait: OK (fence "
@@ -224,6 +228,131 @@ int main(int argc, char** argv) {
                 gpu.device(), shader);
             std::cout << "NVC1 two-pass SRV -> UAV compute -> readback: "
                       << verifiedElements << " verified uint32 elements\n";
+        } else if (uploadRingMode) {
+            nullvi::GpuQueue queue;
+            queue.initialize(gpu.device());
+            nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
+            nullvi::UploadRing ring(
+                allocator, queue, 64ull * 1024ull);
+
+            constexpr std::size_t CopyBytes = 4096;
+            std::array<std::byte, CopyBytes> expected{};
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                expected[i] = static_cast<std::byte>((i * 37u + 11u) & 0xffu);
+            }
+
+            const auto slice = ring.allocate(
+                CopyBytes, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+            std::memcpy(slice.cpuAddress, expected.data(), expected.size());
+
+            bool unsubmittedFenceRejected = false;
+            try {
+                ring.retire(
+                    slice, std::numeric_limits<std::uint64_t>::max());
+            } catch (const std::invalid_argument&) {
+                unsubmittedFenceRejected = true;
+            }
+            if (!unsubmittedFenceRejected) {
+                throw std::runtime_error(
+                    "Upload ring accepted a fence value not submitted by its queue.");
+            }
+
+            auto destination = allocator.allocateBuffer(
+                CopyBytes, nullvi::ResourceClass::Default,
+                D3D12_RESOURCE_STATE_COPY_DEST);
+
+            D3D12_HEAP_PROPERTIES readbackHeap{};
+            readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
+            readbackHeap.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+            readbackHeap.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+            readbackHeap.CreationNodeMask = 1;
+            readbackHeap.VisibleNodeMask = 1;
+
+            D3D12_RESOURCE_DESC readbackDesc{};
+            readbackDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            readbackDesc.Width = CopyBytes;
+            readbackDesc.Height = 1;
+            readbackDesc.DepthOrArraySize = 1;
+            readbackDesc.MipLevels = 1;
+            readbackDesc.Format = DXGI_FORMAT_UNKNOWN;
+            readbackDesc.SampleDesc.Count = 1;
+            readbackDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+            HRESULT hr = gpu.device()->CreateCommittedResource(
+                &readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                IID_PPV_ARGS(&readback));
+            if (FAILED(hr)) {
+                throw std::runtime_error(
+                    "Failed to create upload-ring readback buffer.");
+            }
+
+            Microsoft::WRL::ComPtr<ID3D12CommandAllocator> commandAllocator;
+            hr = gpu.device()->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT,
+                IID_PPV_ARGS(&commandAllocator));
+            if (FAILED(hr)) {
+                throw std::runtime_error(
+                    "Failed to create upload-ring command allocator.");
+            }
+            Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commandList;
+            hr = gpu.device()->CreateCommandList(
+                0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                commandAllocator.Get(), nullptr,
+                IID_PPV_ARGS(&commandList));
+            if (FAILED(hr)) {
+                throw std::runtime_error(
+                    "Failed to create upload-ring command list.");
+            }
+
+            commandList->CopyBufferRegion(
+                destination.get(), 0, ring.resource(),
+                slice.offsetBytes, CopyBytes);
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition.pResource = destination.get();
+            barrier.Transition.Subresource =
+                D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            commandList->ResourceBarrier(1, &barrier);
+            commandList->CopyBufferRegion(
+                readback.Get(), 0, destination.get(), 0, CopyBytes);
+
+            hr = commandList->Close();
+            if (FAILED(hr)) {
+                throw std::runtime_error(
+                    "Failed to close upload-ring command list.");
+            }
+            ID3D12CommandList* commandLists[] = {commandList.Get()};
+            const auto fenceValue = queue.submit(commandLists, 1);
+            ring.retire(slice, fenceValue);
+            queue.wait(fenceValue);
+            (void)ring.collectCompleted();
+
+            void* readbackMemory = nullptr;
+            const D3D12_RANGE readRange{0, CopyBytes};
+            hr = readback->Map(0, &readRange, &readbackMemory);
+            if (FAILED(hr) || !readbackMemory) {
+                throw std::runtime_error(
+                    "Failed to map upload-ring readback buffer.");
+            }
+            const bool dataMatches =
+                std::memcmp(readbackMemory, expected.data(), expected.size()) == 0;
+            const D3D12_RANGE noReadbackWrite{0, 0};
+            readback->Unmap(0, &noReadbackWrite);
+
+            const auto ringStats = ring.stats();
+            if (!dataMatches || ringStats.activeReservations != 0 ||
+                ringStats.occupiedBytes != 0 ||
+                ringStats.availableBytes != ring.capacityBytes()) {
+                throw std::runtime_error(
+                    "Upload ring GPU round trip or fence reclamation validation failed.");
+            }
+            std::cout << "D3D12 upload ring GPU copy + fence retirement: OK\n"
+                      << "Verified bytes: " << CopyBytes << "\n"
+                      << "Ring capacity: " << ring.capacityBytes() << " bytes\n";
         } else if (resourceMode) {
             nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
             {
