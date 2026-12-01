@@ -1,0 +1,36 @@
+#pragma once
+
+#include "nullvi/gpu_queue.hpp"
+#include "nullvi/resource_state_tracker.hpp"
+
+namespace nullvi {
+
+class ResidencyManager;
+
+// First unified host-side command context: one queue timeline and one
+// subresource-state tracker. Residency use marks are tied to this queue's fence.
+class GpuCommandContext {
+public:
+    GpuCommandContext() = default;
+    GpuCommandContext(const GpuCommandContext&) = delete;
+    GpuCommandContext& operator=(const GpuCommandContext&) = delete;
+
+    void initialize(ID3D12Device* device,
+                    D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT);
+    std::uint64_t submit(ID3D12CommandList* const* lists, std::uint32_t count);
+    void wait(std::uint64_t fenceValue);
+    std::uint64_t completedValue() const;
+    void markResidencyUse(ResidencyManager& residency, std::uint64_t pageableId,
+                          std::uint64_t submissionFenceValue);
+
+    GpuQueue& queue() noexcept { return queue_; }
+    const GpuQueue& queue() const noexcept { return queue_; }
+    ResourceStateTracker& states() noexcept { return states_; }
+    const ResourceStateTracker& states() const noexcept { return states_; }
+
+private:
+    GpuQueue queue_;
+    ResourceStateTracker states_;
+};
+
+} // namespace nullvi
