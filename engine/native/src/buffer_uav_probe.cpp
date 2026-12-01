@@ -280,6 +280,23 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error(
             "Compute pipeline accepted descriptor metadata that disagrees with its resource accesses.");
     }
+    D3D12_GPU_DESCRIPTOR_HANDLE outsideHeapTable{};
+    outsideHeapTable.ptr =
+        tableHeap.heap()->GetGPUDescriptorHandleForHeapStart().ptr +
+        static_cast<std::uint64_t>(tableHeap.capacity()) * increment;
+    bool rejectedDescriptorTableOutsideHeap = false;
+    try {
+        processor.registerComputePipeline(0x4e560208u, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), tableHeap.heap(), outsideHeapTable,
+            firstPassAccesses, firstPassDescriptors);
+    } catch (const std::out_of_range&) {
+        rejectedDescriptorTableOutsideHeap = true;
+    }
+    if (!rejectedDescriptorTableOutsideHeap ||
+        processor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "Compute pipeline accepted a descriptor table handle outside its heap.");
+    }
     processor.registerComputePipeline(ComputePipelineId, pipeline.state.Get(),
         pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
         firstPassAccesses, firstPassDescriptors);
