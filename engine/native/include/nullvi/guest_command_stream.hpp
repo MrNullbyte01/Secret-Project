@@ -18,6 +18,7 @@ enum class GuestCommandOpcode : std::uint16_t {
     BarrierAll = 1,
     Dispatch = 2,
     CopyBuffer = 3,
+    CopyBufferVa = 4,
 };
 
 struct GuestCommand {
@@ -26,7 +27,7 @@ struct GuestCommand {
     std::uint32_t arg0{};
     std::uint32_t arg1{};
     std::uint32_t arg2{};
-    std::uint32_t arg3{}; // CopyBuffer byte count (wire reserved dword for this opcode)
+    std::uint32_t arg3{}; // Copy byte count; CopyBufferVa packs two 64-bit VAs across the first four operands.
 };
 
 // Parses a complete NVC1 little-endian byte stream. All packet records are
