@@ -61,7 +61,8 @@ void put32(std::vector<std::byte>& b, std::size_t o, std::uint32_t v) {
 }
 std::array<std::byte, GuestDescriptorBytes> makeStructuredBufferWire(
     GuestDescriptorKind kind, std::uint32_t resourceId,
-    std::uint32_t firstElement = 0) {
+    std::uint32_t firstElement = 0,
+    GuestBufferFormat format = GuestBufferFormat::Structured) {
     std::array<std::byte, GuestDescriptorBytes> b{};
     auto write16 = [&](std::size_t o, std::uint16_t v) {
         b[o] = static_cast<std::byte>(v & 0xffu);
@@ -75,11 +76,11 @@ std::array<std::byte, GuestDescriptorBytes> makeStructuredBufferWire(
     write16(4, 1);
     b[6] = static_cast<std::byte>(static_cast<std::uint8_t>(kind));
     b[7] = static_cast<std::byte>(1);
-    write32(8, static_cast<std::uint32_t>(GuestBufferFormat::Structured));
+    write32(8, static_cast<std::uint32_t>(format));
     write32(12, resourceId);
     write32(16, firstElement);
     write32(20, ElementCount);
-    write32(24, ElementBytes);
+    write32(24, format == GuestBufferFormat::Structured ? ElementBytes : 0u);
     return b;
 }
 std::vector<std::byte> makeDispatchStream(std::uint32_t pipelineId) {
@@ -191,7 +192,7 @@ std::uint64_t runBufferUavComputeSmoke(
     if (!vaView.hasRetainedResource() || vaView.handle().gpu.ptr == 0)
         throw std::runtime_error("Guest VA buffer view translation failed.");
 
-    DescriptorHeapArena tableHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, true);
+    DescriptorHeapArena tableHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 6, true);
     const auto deniedSrv = makeStructuredBufferWire(
         GuestDescriptorKind::SrvBuffer, DeniedSrvId);
     const std::array<std::array<std::byte, GuestDescriptorBytes>, 1> deniedSrvTable{
@@ -226,18 +227,32 @@ std::uint64_t runBufferUavComputeSmoke(
         wireAAsSrv, makeStructuredBufferWire(GuestDescriptorKind::UavBuffer, OutputBId)};
     auto firstTable = guestDescriptors.createBufferViewTable(firstTableWire, tableHeap);
     auto secondTable = guestDescriptors.createBufferViewTable(secondTableWire, tableHeap);
-    if (firstTable.size() != 2 || secondTable.size() != 2 ||
+    const auto typedShader = shaderSource.parent_path() / "typed_buffer_uav.hlsl";
+    const auto typedPipeline = createTextureViewComputePipeline(
+        device, compiler, typedShader, 1, 1, L"cs_main", L"cs_6_0");
+    const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> typedTableWire{{
+        makeStructuredBufferWire(GuestDescriptorKind::SrvBuffer, InputId, 0,
+            GuestBufferFormat::R32Uint),
+        makeStructuredBufferWire(GuestDescriptorKind::UavBuffer, OutputBId, 0,
+            GuestBufferFormat::R32Uint),
+    }};
+    auto typedTable = guestDescriptors.createBufferViewTable(typedTableWire, tableHeap);
+    if (firstTable.size() != 2 || secondTable.size() != 2 || typedTable.size() != 2 ||
         !firstTable[0].hasRetainedResource() || !firstTable[1].hasRetainedResource() ||
         !secondTable[0].hasRetainedResource() || !secondTable[1].hasRetainedResource() ||
+        !typedTable[0].hasRetainedResource() || !typedTable[1].hasRetainedResource() ||
         firstTable[0].handle().gpu.ptr == 0 || firstTable[1].handle().gpu.ptr == 0 ||
-        secondTable[0].handle().gpu.ptr == 0 || secondTable[1].handle().gpu.ptr == 0)
+        secondTable[0].handle().gpu.ptr == 0 || secondTable[1].handle().gpu.ptr == 0 ||
+        typedTable[0].handle().gpu.ptr == 0 || typedTable[1].handle().gpu.ptr == 0)
         throw std::runtime_error("Two-pass SRV/UAV descriptor tables were not created.");
     const auto increment = device->GetDescriptorHandleIncrementSize(
         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     if (firstTable[1].handle().gpu.ptr != firstTable[0].handle().gpu.ptr + increment ||
         secondTable[1].handle().gpu.ptr != secondTable[0].handle().gpu.ptr + increment ||
-        secondTable[0].handle().gpu.ptr != firstTable[1].handle().gpu.ptr + increment)
-        throw std::runtime_error("Two-pass descriptor ranges are not physically contiguous.");
+        secondTable[0].handle().gpu.ptr != firstTable[1].handle().gpu.ptr + increment ||
+        typedTable[1].handle().gpu.ptr != typedTable[0].handle().gpu.ptr + increment ||
+        typedTable[0].handle().gpu.ptr != secondTable[1].handle().gpu.ptr + increment)
+        throw std::runtime_error("Structured and typed descriptor ranges are not physically contiguous.");
 
     GuestCommandProcessor processor;
     processor.registerResource(InputId, input.Get());
@@ -407,6 +422,23 @@ std::uint64_t runBufferUavComputeSmoke(
     processor.registerComputePipeline(SecondComputePipelineId, secondPipeline.state.Get(),
         secondPipeline.rootSignature.Get(), tableHeap.heap(), secondTable[0].handle().gpu,
         secondPassAccesses, secondPassDescriptors, secondPipeline.reflectedBindings);
+    const auto typedSrv = decodeGuestBufferDescriptor(typedTableWire[0]);
+    const auto typedUav = decodeGuestBufferDescriptor(typedTableWire[1]);
+    const std::array<GuestComputeResourceAccess, 2> typedAccesses{{
+        {typedSrv.resourceId, GuestComputeAccessKind::ShaderRead},
+        {typedUav.resourceId, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    const std::array<GuestComputeDescriptorBinding, 2> typedBindings{{
+        {typedSrv.resourceId, GuestComputeAccessKind::ShaderRead, 0, 0,
+            GuestComputeDescriptorDimension::Buffer,
+            static_cast<std::uint32_t>(typedSrv.format), true},
+        {typedUav.resourceId, GuestComputeAccessKind::UnorderedWrite, 0, 0,
+            GuestComputeDescriptorDimension::Buffer,
+            static_cast<std::uint32_t>(typedUav.format), true},
+    }};
+    processor.registerComputePipeline(0x4e56020eu, typedPipeline.state.Get(),
+        typedPipeline.rootSignature.Get(), tableHeap.heap(), typedTable[0].handle().gpu,
+        typedAccesses, typedBindings, typedPipeline.reflectedBindings);
     GpuCommandContext context;
     context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
     context.states().registerResource(input.Get(), D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -470,24 +502,53 @@ std::uint64_t runBufferUavComputeSmoke(
     verifyReadback(readbackA.Get(), 0);
     verifyReadback(readbackB.Get(), 17);
 
+    // Run the same workload through real typed R32_UINT buffer views. This
+    // exercises NVD1 decoding, DXGI typed descriptors, DXC reflection and NVC1
+    // registration together rather than mutating metadata for a negative test.
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> typedAllocator;
+    hr = device->CreateCommandAllocator(
+        D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&typedAllocator));
+    if (FAILED(hr)) throw std::runtime_error("Typed-buffer command allocator creation failed.");
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> typedCommands;
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+        typedAllocator.Get(), nullptr, IID_PPV_ARGS(&typedCommands));
+    if (FAILED(hr)) throw std::runtime_error("Typed-buffer command-list creation failed.");
+    context.states().transitionAll(typedCommands.Get(), outputB.Get(),
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    const auto typedStream = makeDispatchStream(0x4e56020eu);
+    processor.record(typedStream, typedCommands.Get(), context.states());
+    context.states().uavBarrier(typedCommands.Get(), outputB.Get());
+    context.states().transitionAll(typedCommands.Get(), outputB.Get(),
+        D3D12_RESOURCE_STATE_COPY_SOURCE);
+    typedCommands->CopyBufferRegion(readbackB.Get(), 0, outputB.Get(), 0, BufferBytes);
+    hr = typedCommands->Close();
+    if (FAILED(hr)) throw std::runtime_error("Typed-buffer command-list close failed.");
+    ID3D12CommandList* typedLists[] = {typedCommands.Get()};
+    const auto typedFence = context.submit(typedLists, 1);
+    context.wait(typedFence);
+    verifyReadback(readbackB.Get(), 29);
+
     // Descriptor slots and their retained resources are released only after
     // the command context confirms completion of the final submission.
     context.retireDescriptor(std::move(vaView), fence);
     for (auto& allocation : firstTable) {
-        context.retireDescriptor(std::move(allocation), fence);
+        context.retireDescriptor(std::move(allocation), typedFence);
     }
     for (auto& allocation : secondTable) {
-        context.retireDescriptor(std::move(allocation), fence);
+        context.retireDescriptor(std::move(allocation), typedFence);
+    }
+    for (auto& allocation : typedTable) {
+        context.retireDescriptor(std::move(allocation), typedFence);
     }
     if (vaHeap.pendingReleaseCount() != 1 ||
-        tableHeap.pendingReleaseCount() != firstTableWire.size() + secondTableWire.size() ||
+        tableHeap.pendingReleaseCount() != firstTableWire.size() + secondTableWire.size() + typedTableWire.size() ||
         vaHeap.liveCount() != 1 ||
-        tableHeap.liveCount() != firstTableWire.size() + secondTableWire.size()) {
+        tableHeap.liveCount() != firstTableWire.size() + secondTableWire.size() + typedTableWire.size()) {
         throw std::runtime_error(
             "Descriptor retirement did not preserve in-flight allocations.");
     }
     if (vaHeap.collectCompleted() != 1 ||
-        tableHeap.collectCompleted() != firstTableWire.size() + secondTableWire.size() ||
+        tableHeap.collectCompleted() != firstTableWire.size() + secondTableWire.size() + typedTableWire.size() ||
         vaHeap.liveCount() != 0 || tableHeap.liveCount() != 0 ||
         vaHeap.freeCount() != vaHeap.capacity() ||
         tableHeap.freeCount() != tableHeap.capacity()) {
