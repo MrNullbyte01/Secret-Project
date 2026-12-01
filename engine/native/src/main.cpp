@@ -465,16 +465,42 @@ int main(int argc, char** argv) {
                 auto texture = arena.allocateTexture2D(
                     512, 512, DXGI_FORMAT_R8G8B8A8_UNORM,
                     D3D12_RESOURCE_STATE_COMMON);
-                if (!vertexBuffer || !indexBuffer || !texture) {
+                auto arrayTexture = arena.allocateTexture2DArray(
+                    128, 128, 4, 3, DXGI_FORMAT_R8G8B8A8_UNORM,
+                    D3D12_RESOURCE_STATE_COMMON);
+                auto volumeTexture = arena.allocateTexture3D(
+                    64, 64, 16, 4, DXGI_FORMAT_R8G8B8A8_UNORM,
+                    D3D12_RESOURCE_STATE_COMMON);
+                if (!vertexBuffer || !indexBuffer || !texture ||
+                    !arrayTexture || !volumeTexture) {
                     throw std::runtime_error("Placed heap smoke test returned an empty resource.");
+                }
+                const auto textureDesc = texture.get()->GetDesc();
+                const auto arrayDesc = arrayTexture.get()->GetDesc();
+                const auto volumeDesc = volumeTexture.get()->GetDesc();
+                if (textureDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+                    arrayDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+                    arrayDesc.DepthOrArraySize != 4 || arrayDesc.MipLevels != 3 ||
+                    volumeDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE3D ||
+                    volumeDesc.DepthOrArraySize != 16 || volumeDesc.MipLevels != 4) {
+                    throw std::runtime_error(
+                        "Placed heap returned incorrect array/volume resource descriptors.");
                 }
                 mib("Placed heap capacity:", arena.capacityBytes());
                 mib("Placed heap live bytes:", arena.liveBytes());
                 mib("Placed heap free bytes:", arena.freeBytes());
-                if (vertexBuffer.offsetBytes() == indexBuffer.offsetBytes() ||
-                    vertexBuffer.offsetBytes() == texture.offsetBytes() ||
-                    indexBuffer.offsetBytes() == texture.offsetBytes()) {
-                    throw std::runtime_error("Placed heap returned overlapping resource offsets.");
+                const std::array<std::uint64_t, 5> offsets{
+                    vertexBuffer.offsetBytes(), indexBuffer.offsetBytes(),
+                    texture.offsetBytes(), arrayTexture.offsetBytes(),
+                    volumeTexture.offsetBytes()
+                };
+                for (std::size_t i = 0; i < offsets.size(); ++i) {
+                    for (std::size_t j = i + 1; j < offsets.size(); ++j) {
+                        if (offsets[i] == offsets[j]) {
+                            throw std::runtime_error(
+                                "Placed heap returned overlapping resource offsets.");
+                        }
+                    }
                 }
             }
             if (arena.liveBytes() != 0 || arena.freeBytes() != arena.capacityBytes()) {
