@@ -18,7 +18,7 @@ public:
     void initialize(ID3D12Device* device,
                     D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT);
     std::uint64_t submit(ID3D12CommandList* const* lists, std::uint32_t count);
-    void wait(std::uint64_t fenceValue);
+    void wait(std::uint64_t fenceValue, std::uint32_t timeoutMs = 30000);
     std::uint64_t completedValue() const;
     void markResidencyUse(ResidencyManager& residency, std::uint64_t pageableId,
                           std::uint64_t submissionFenceValue);
