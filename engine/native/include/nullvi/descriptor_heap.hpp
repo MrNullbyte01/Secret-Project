@@ -85,6 +85,9 @@ public:
                                   const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc) const;
     void writeConstantBufferView(const DescriptorAllocation& allocation,
                                  const D3D12_CONSTANT_BUFFER_VIEW_DESC& desc) const;
+    void writeConstantBufferView(const DescriptorAllocation& allocation,
+                                 ID3D12Resource* resource,
+                                 const D3D12_CONSTANT_BUFFER_VIEW_DESC& desc) const;
     void writeSampler(const DescriptorAllocation& allocation,
                       const D3D12_SAMPLER_DESC& desc) const;
     void writeRenderTargetView(const DescriptorAllocation& allocation,
