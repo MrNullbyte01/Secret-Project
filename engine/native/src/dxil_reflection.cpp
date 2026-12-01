@@ -1,6 +1,8 @@
 #include "nullvi/dxil_reflection.hpp"
 
 #include <charconv>
+#include <algorithm>
+#include <cctype>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -9,6 +11,12 @@
 
 namespace nullvi {
 namespace {
+std::string lower(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+}
+
 bool parseUnsigned(const std::string& text, std::uint32_t& value) {
     const auto* first = text.data();
     const auto* last = first + text.size();
@@ -17,12 +25,11 @@ bool parseUnsigned(const std::string& text, std::uint32_t& value) {
 }
 
 bool parseRegister(const std::string& token, ShaderRegisterBinding& binding) {
-    static const std::regex pattern(R"(^([tubs])([0-9]+)(?:,space([0-9]+))?$)",
-                                    std::regex::ECMAScript);
+    static const std::regex pattern(R"(^([tubs])([0-9]+)(?:,space([0-9]+))?$)",\n                                    std::regex::ECMAScript | std::regex::icase);
     std::smatch match;
     if (!std::regex_match(token, match, pattern)) return false;
 
-    const char kind = match[1].str()[0];
+    const char kind = static_cast<char>(std::tolower(match[1].str()[0]));
     std::uint32_t index{}, space{};
     if (!parseUnsigned(match[2].str(), index)) return false;
     if (match[3].matched && !parseUnsigned(match[3].str(), space)) return false;
@@ -49,7 +56,7 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
 
     while (std::getline(input, line)) {
         if (!inSection) {
-            if (line.find("Resource Bindings:") != std::string::npos)
+            if (lower(line).find("resource bindings:") != std::string::npos)
                 inSection = true;
             continue;
         }
@@ -62,8 +69,7 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
             continue;
         }
 
-        if (line.find("Resource ") != std::string::npos &&
-            line.find("Bindings:") != std::string::npos) break;
+        if (lower(line).find("resource ") != std::string::npos &&\n            lower(line).find("bindings:") != std::string::npos) break;
 
         std::string rowText = line;
         const auto first = rowText.find_first_not_of(" \t");
