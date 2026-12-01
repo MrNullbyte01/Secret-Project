@@ -36,6 +36,39 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
         throw std::runtime_error("Close command list failed in queue smoke");
     }
 
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> computeAllocator;
+    hr = device->CreateCommandAllocator(
+        D3D12_COMMAND_LIST_TYPE_COMPUTE, IID_PPV_ARGS(&computeAllocator));
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "CreateCommandAllocator failed in queue-type validation smoke");
+    }
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> computeList;
+    hr = device->CreateCommandList(
+        0, D3D12_COMMAND_LIST_TYPE_COMPUTE, computeAllocator.Get(), nullptr,
+        IID_PPV_ARGS(&computeList));
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "CreateCommandList failed in queue-type validation smoke");
+    }
+    hr = computeList->Close();
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "Close command list failed in queue-type validation smoke");
+    }
+    ID3D12CommandList* mismatchedLists[] = {computeList.Get()};
+    bool rejectedMismatchedType = false;
+    try {
+        (void)context.submit(mismatchedLists, 1);
+    } catch (const std::invalid_argument&) {
+        rejectedMismatchedType = true;
+    }
+    if (!rejectedMismatchedType ||
+        context.queue().lastSubmittedValue() != 0) {
+        throw std::runtime_error(
+            "DIRECT queue accepted a COMPUTE command list or advanced its fence.");
+    }
+
     DescriptorHeapArena descriptors(
         device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, false);
     auto descriptor = descriptors.allocate();
