@@ -906,6 +906,30 @@ int main(int argc, char** argv) {
                     "Texture3D box mapping accepted an out-of-range Z region or changed pool accounting.");
             }
 
+            const std::uint32_t capacityTestDepth =
+                std::min<std::uint32_t>(3, info.tilesDeep);
+            const std::uint64_t capacityTestTiles =
+                static_cast<std::uint64_t>(boxWidth) *
+                boxHeight * capacityTestDepth;
+            if (capacityTestDepth != 0 &&
+                capacityTestTiles > TileCapacity) {
+                bool insufficientPoolRejected = false;
+                try {
+                    (void)tiled.mapTileBox3D(
+                        TextureId, 0, 0, 0,
+                        boxWidth, boxHeight, capacityTestDepth);
+                } catch (const std::runtime_error&) {
+                    insufficientPoolRejected = true;
+                }
+                const auto afterCapacityRejection = tiled.stats();
+                if (!insufficientPoolRejected ||
+                    afterCapacityRejection.mappedTiles != 0 ||
+                    afterCapacityRejection.freeTiles != TileCapacity) {
+                    throw std::runtime_error(
+                        "Texture3D box mapping partially allocated tiles when the physical pool was insufficient.");
+                }
+            }
+
             const auto boxMap = tiled.mapTileBox3D(
                 TextureId, 0, 0, 0, boxWidth, boxHeight, boxDepth);
             if (boxMap.physicalTiles.size() != boxTileCount) {
@@ -1036,6 +1060,21 @@ int main(int argc, char** argv) {
             if (FAILED(hr)) {
                 throw std::runtime_error(
                     "Failed to create the Texture3D box CopyTiles command list.");
+            }
+
+            if (boxTileCount > 1) {
+                bool undersizedBoxBufferRejected = false;
+                try {
+                    tiled.copyTileBox3DFromBuffer(
+                        volumeBoxList.Get(), TextureId, 0, 0, 0,
+                        boxWidth, boxHeight, boxDepth, volumeUpload.Get(), 0);
+                } catch (const std::out_of_range&) {
+                    undersizedBoxBufferRejected = true;
+                }
+                if (!undersizedBoxBufferRejected) {
+                    throw std::runtime_error(
+                        "Texture3D box CopyTiles accepted a buffer smaller than the requested tile region.");
+                }
             }
 
             volumeBarrier.Transition.StateBefore =
