@@ -34,7 +34,7 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --va-smoke
 .\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
 .\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
-.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
+.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke` and `--descriptor-deferred-smoke
 ~~~
 
 
