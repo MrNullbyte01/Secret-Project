@@ -116,6 +116,31 @@ void GuestCommandProcessor::registerComputePipeline(
         (heapDesc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) == 0)
         throw std::invalid_argument("Compute pipeline requires a shader-visible CBV/SRV/UAV heap.");
 
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    const HRESULT deviceHr = descriptorHeap->GetDevice(IID_PPV_ARGS(&device));
+    if (FAILED(deviceHr) || !device) {
+        throw std::runtime_error(
+            "Compute pipeline descriptor heap has no accessible D3D12 device.");
+    }
+    const auto descriptorIncrement =
+        device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    const auto heapStart = descriptorHeap->GetGPUDescriptorHandleForHeapStart().ptr;
+    if (descriptorIncrement == 0 || descriptorTable.ptr < heapStart) {
+        throw std::invalid_argument(
+            "Compute pipeline descriptor table handle is outside its shader-visible heap.");
+    }
+    const auto descriptorByteOffset = descriptorTable.ptr - heapStart;
+    if ((descriptorByteOffset % descriptorIncrement) != 0) {
+        throw std::invalid_argument(
+            "Compute pipeline descriptor table handle is not descriptor-aligned.");
+    }
+    const auto firstDescriptor = descriptorByteOffset / descriptorIncrement;
+    if (firstDescriptor > heapDesc.NumDescriptors ||
+        descriptorBindings.size() > heapDesc.NumDescriptors - firstDescriptor) {
+        throw std::out_of_range(
+            "Compute pipeline descriptor table extends beyond its shader-visible heap.");
+    }
+
     GuestComputePipelineBinding binding;
     binding.pipeline = pipeline;
     binding.rootSignature = rootSignature;
