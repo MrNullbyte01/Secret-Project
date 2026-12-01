@@ -630,7 +630,7 @@ void GuestCommandProcessor::record(
             const auto destinationStateIt = simulatedStates.find(destination);
             const auto destinationState = destinationStateIt == simulatedStates.end()
                 ? states.state(destination) : destinationStateIt->second;
-            if (sourceState != D3D12_RESOURCE_STATE_COPY_SOURCE ||
+            if ((sourceState & D3D12_RESOURCE_STATE_COPY_SOURCE) == 0 ||
                 destinationState != D3D12_RESOURCE_STATE_COPY_DEST)
                 throw std::invalid_argument("NVC1 CopyBuffer requires COPY_SOURCE and COPY_DEST states.");
 
@@ -668,7 +668,7 @@ void GuestCommandProcessor::record(
             const auto destinationStateIt = simulatedStates.find(destinationResource);
             const auto destinationState = destinationStateIt == simulatedStates.end()
                 ? states.state(destinationResource) : destinationStateIt->second;
-            if (sourceState != D3D12_RESOURCE_STATE_COPY_SOURCE ||
+            if ((sourceState & D3D12_RESOURCE_STATE_COPY_SOURCE) == 0 ||
                 destinationState != D3D12_RESOURCE_STATE_COPY_DEST)
                 throw std::invalid_argument("NVC1 VA-copy requires COPY_SOURCE and COPY_DEST resource states.");
 
