@@ -11,9 +11,12 @@ struct GpuMemorySnapshot {
 };
 
 struct MemoryPlan {
+    // Additional allocation headroom after current usage and the safety cap.
     std::uint64_t usableBytes{};
+    // Per-class ceilings derived from usableBytes; not pre-allocations.
     std::uint64_t uploadBytes{};
     std::uint64_t transientBytes{};
+    // Currently free local budget intentionally left outside usableBytes.
     std::uint64_t safetyBytes{};
 };
 
