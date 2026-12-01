@@ -481,7 +481,7 @@ std::uint64_t runTextureMipSubresourceSmoke(
     }
     const D3D12_RANGE noWrites{0, 0};
     readback->Unmap(0, &noWrites);
-    return verifiedPixels;
+    return verifiedPixels + copyVerifiedPixels;
 }
 
 std::uint64_t runTexture2DArraySubresourceSmoke(
@@ -877,6 +877,195 @@ std::uint64_t runTexture2DArraySubresourceSmoke(
     }
     const D3D12_RANGE noWrites{0, 0};
     readback->Unmap(0, &noWrites);
+
+    // Second pass: sample the generated array through a Texture2DArray SRV
+    // and write a channel-swizzled result to another Texture2DArray UAV.
+    constexpr std::uint32_t ArrayDestinationId = 0x4e5603e1u;
+    constexpr std::uint32_t ArrayCopyPipelineId = 0x4e5603f0u;
+    D3D12_RESOURCE_DESC destinationDesc = textureDesc;
+    destinationDesc.MipLevels = 1;
+    Microsoft::WRL::ComPtr<ID3D12Resource> destinationTexture;
+    hr = device->CreateCommittedResource(
+        &defaultHeap, D3D12_HEAP_FLAG_NONE, &destinationDesc,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&destinationTexture));
+    if (FAILED(hr)) fail("CreateCommittedResource(Texture2DArray copy destination)", hr);
+
+    std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, ArraySliceCount> copyFootprints{};
+    std::array<UINT, ArraySliceCount> copyRowCounts{};
+    std::array<UINT64, ArraySliceCount> copyRowSizes{};
+    UINT64 copyTotalBytes = 0;
+    device->GetCopyableFootprints(
+        &destinationDesc, 0, ArraySliceCount, 0, copyFootprints.data(),
+        copyRowCounts.data(), copyRowSizes.data(), &copyTotalBytes);
+    if (copyTotalBytes == 0)
+        throw std::runtime_error("D3D12 returned invalid Texture2DArray copy footprints.");
+
+    D3D12_RESOURCE_DESC copyReadbackDesc{};
+    copyReadbackDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    copyReadbackDesc.Width = copyTotalBytes;
+    copyReadbackDesc.Height = 1;
+    copyReadbackDesc.DepthOrArraySize = 1;
+    copyReadbackDesc.MipLevels = 1;
+    copyReadbackDesc.SampleDesc.Count = 1;
+    copyReadbackDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    Microsoft::WRL::ComPtr<ID3D12Resource> copyReadback;
+    hr = device->CreateCommittedResource(
+        &readbackHeap, D3D12_HEAP_FLAG_NONE, &copyReadbackDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&copyReadback));
+    if (FAILED(hr)) fail("CreateCommittedResource(Texture2DArray copy readback)", hr);
+
+    guestDescriptors.registerTexture2D(ArrayDestinationId, destinationTexture.Get());
+    processor.registerResource(ArrayDestinationId, destinationTexture.Get());
+    states.registerResource(destinationTexture.Get(), D3D12_RESOURCE_STATE_COMMON);
+
+    auto copySrvWire = srvWire;
+    copySrvWire[6] = static_cast<std::byte>(
+        static_cast<std::uint8_t>(GuestDescriptorKind::SrvTexture2D));
+    writeWire32(copySrvWire, 12, ArrayResourceId);
+    writeWire32(copySrvWire, 16, 0);
+    writeWire32(copySrvWire, 20, 1);
+    writeWire32(copySrvWire, 24, 0);
+    writeWire32(copySrvWire, 28, ArraySliceCount);
+
+    auto copyUavWire = wires[0];
+    writeWire32(copyUavWire, 12, ArrayDestinationId);
+    writeWire32(copyUavWire, 16, 0);
+    writeWire32(copyUavWire, 20, 1);
+    writeWire32(copyUavWire, 24, 0);
+    writeWire32(copyUavWire, 28, ArraySliceCount);
+    const std::array copyWires{copySrvWire, copyUavWire};
+    DescriptorHeapArena copyDescriptorHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
+    auto copyDescriptors = guestDescriptors.createTexture2DViewTable(
+        copyWires, copyDescriptorHeap);
+    if (copyDescriptors.size() != 2 ||
+        !copyDescriptors[0].hasRetainedResource() ||
+        !copyDescriptors[1].hasRetainedResource() ||
+        copyDescriptors[1].handle().index != copyDescriptors[0].handle().index + 1) {
+        throw std::runtime_error(
+            "Texture2DArray SRV/UAV copy table did not create contiguous retained descriptors.");
+    }
+
+    const auto copyShader =
+        shaderSource.parent_path() / "texture_array_copy.hlsl";
+    const auto copyPipeline = createTextureViewComputePipeline(
+        device, compiler, copyShader, 1, 1);
+    const std::array<GuestComputeResourceAccess, 2> copyAccesses{{
+        {ArrayResourceId, GuestComputeAccessKind::ShaderRead},
+        {ArrayDestinationId, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    const std::array<GuestComputeDescriptorBinding, 2> copyBindings{{
+        {ArrayResourceId, GuestComputeAccessKind::ShaderRead,
+         0, 0, GuestComputeDescriptorDimension::Texture2DArray,
+         static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false,
+         0, 1, 0, 0, ArraySliceCount},
+        {ArrayDestinationId, GuestComputeAccessKind::UnorderedWrite,
+         0, 0, GuestComputeDescriptorDimension::Texture2DArray,
+         static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false,
+         0, 1, 0, 0, ArraySliceCount},
+    }};
+    processor.registerComputePipeline(
+        ArrayCopyPipelineId, copyPipeline.state.Get(),
+        copyPipeline.rootSignature.Get(), copyDescriptorHeap.heap(),
+        copyDescriptors[0].handle().gpu, copyAccesses, copyBindings,
+        copyPipeline.reflectedBindings);
+
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> copyAllocator;
+    hr = device->CreateCommandAllocator(
+        D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&copyAllocator));
+    if (FAILED(hr)) fail("CreateCommandAllocator(Texture2DArray copy)", hr);
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> copyCommands;
+    hr = device->CreateCommandList(
+        0, D3D12_COMMAND_LIST_TYPE_DIRECT, copyAllocator.Get(),
+        nullptr, IID_PPV_ARGS(&copyCommands));
+    if (FAILED(hr)) fail("CreateCommandList(Texture2DArray copy)", hr);
+
+    const std::vector<Nvc1Packet> copyTransitions{
+        {GuestCommandOpcode::BarrierSubresource, ArrayResourceId,
+         0, D3D12_RESOURCE_STATE_COPY_SOURCE,
+         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, 0},
+        {GuestCommandOpcode::BarrierSubresource, ArrayResourceId,
+         ArrayMipCount, D3D12_RESOURCE_STATE_COPY_SOURCE,
+         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, 0},
+        {GuestCommandOpcode::BarrierSubresource, ArrayDestinationId,
+         0, D3D12_RESOURCE_STATE_COMMON,
+         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0},
+        {GuestCommandOpcode::BarrierSubresource, ArrayDestinationId,
+         1, D3D12_RESOURCE_STATE_COMMON,
+         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0},
+        {GuestCommandOpcode::Dispatch, ArrayCopyPipelineId,
+         ArrayWidth / ThreadGroupSize, ArrayHeight / ThreadGroupSize,
+         ArraySliceCount, 0},
+    };
+    processor.record(makeStream(copyTransitions), copyCommands.Get(), states);
+    states.uavBarrier(copyCommands.Get(), destinationTexture.Get());
+
+    const std::vector<Nvc1Packet> copyToReadbackTransitions{
+        {GuestCommandOpcode::BarrierSubresource, ArrayDestinationId,
+         0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+         D3D12_RESOURCE_STATE_COPY_SOURCE, 0},
+        {GuestCommandOpcode::BarrierSubresource, ArrayDestinationId,
+         1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+         D3D12_RESOURCE_STATE_COPY_SOURCE, 0},
+    };
+    processor.record(
+        makeStream(copyToReadbackTransitions), copyCommands.Get(), states);
+
+    for (UINT slice = 0; slice < ArraySliceCount; ++slice) {
+        D3D12_TEXTURE_COPY_LOCATION destination{};
+        destination.pResource = copyReadback.Get();
+        destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        destination.PlacedFootprint = copyFootprints[slice];
+
+        D3D12_TEXTURE_COPY_LOCATION source{};
+        source.pResource = destinationTexture.Get();
+        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        source.SubresourceIndex = slice;
+        copyCommands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    }
+
+    hr = copyCommands->Close();
+    if (FAILED(hr)) fail("Close(Texture2DArray copy)", hr);
+    ID3D12CommandList* copySubmitted[] = {copyCommands.Get()};
+    queue->ExecuteCommandLists(1, copySubmitted);
+    constexpr UINT64 CopyFenceValue = 2;
+    hr = queue->Signal(fence.Get(), CopyFenceValue);
+    if (FAILED(hr)) fail("Signal(Texture2DArray copy)", hr);
+    waitForFence(device, fence.Get(), CopyFenceValue, 30000);
+
+    D3D12_RANGE copyReadRange{0, static_cast<SIZE_T>(copyTotalBytes)};
+    void* copyMapped = nullptr;
+    hr = copyReadback->Map(0, &copyReadRange, &copyMapped);
+    if (FAILED(hr)) fail("Map(Texture2DArray copy readback)", hr);
+    const auto* copyData = static_cast<const std::uint8_t*>(copyMapped);
+    std::uint64_t copyVerifiedPixels = 0;
+    for (UINT slice = 0; slice < ArraySliceCount; ++slice) {
+        for (UINT y = 0; y < ArrayHeight; ++y) {
+            const auto* row = copyData + copyFootprints[slice].Offset +
+                static_cast<SIZE_T>(y) * copyFootprints[slice].Footprint.RowPitch;
+            for (UINT x = 0; x < ArrayWidth; ++x) {
+                const auto* pixel = row + static_cast<SIZE_T>(x) * 4;
+                const int originalR = 48 + static_cast<int>(x % 5) * 40;
+                const int expectedG = 32 + static_cast<int>(y % 7) * 32;
+                const bool matches =
+                    std::abs(static_cast<int>(pixel[0]) - 191) <= 1 &&
+                    std::abs(static_cast<int>(pixel[1]) - expectedG) <= 1 &&
+                    std::abs(static_cast<int>(pixel[2]) - originalR) <= 1 &&
+                    pixel[3] == 255;
+                if (!matches) {
+                    const D3D12_RANGE noWrites{0, 0};
+                    copyReadback->Unmap(0, &noWrites);
+                    throw std::runtime_error(
+                        "Texture2DArray SRV-to-UAV readback mismatch at slice " +
+                        std::to_string(slice) + ", pixel (" +
+                        std::to_string(x) + ", " + std::to_string(y) + ").");
+                }
+                ++copyVerifiedPixels;
+            }
+        }
+    }
+    const D3D12_RANGE noCopyWrites{0, 0};
+    copyReadback->Unmap(0, &noCopyWrites);
     return verifiedPixels;
 }
 
