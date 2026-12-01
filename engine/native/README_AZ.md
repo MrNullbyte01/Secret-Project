@@ -168,3 +168,6 @@ Structured-buffer UAV smoke testi descriptor-i xəritələnmiş qonaq GPU virtua
 
 
 Buffer descriptor cədvəlləri: `GuestDescriptorTable::createBufferViewTable()` 1–64 NVD1 buffer SRV/UAV descriptor-ını bir fiziki ardıcıl, shader-visible CBV/SRV/UAV diapazonuna çevirir. Descriptor slotları ayrılmamışdan əvvəl bütün resource ID, buffer ölçüsü, element diapazonu, stride/format və UAV flag yoxlanılır. Bu, daxili host descriptor cədvəli alətidir; Xbox descriptor yaddaşını parse etmir.
+
+
+Buffer UAV smoke testi artıq iki ayrı structured buffer-i bir fiziki ardıcıl, iki girişli NVD1 descriptor cədvəli ilə eyni compute dispatch-ə bağlayır. Yanlış ikinci descriptor slot ayrılmadan rədd edilir, GPU handle-ların ardıcıllığı yoxlanılır, NVC1 dispatch hər iki UAV-ə yazır və readback mərhələsində 2048 dəyərin hamısı yoxlanılır. Eyni smoke daxilində guest-VA view və sərhəddən kənar müraciətin rəddi də saxlanılıb.
