@@ -106,7 +106,8 @@ void GuestCommandProcessor::registerComputePipeline(
     ID3D12RootSignature* rootSignature, ID3D12DescriptorHeap* descriptorHeap,
     D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable,
     std::span<const GuestComputeResourceAccess> resourceAccesses,
-    std::span<const GuestComputeDescriptorBinding> descriptorBindings) {
+    std::span<const GuestComputeDescriptorBinding> descriptorBindings,
+    std::span<const ShaderResourceBinding> reflectedBindings) {
     if (pipelineId == 0 || !pipeline || !rootSignature || !descriptorHeap ||
         descriptorTable.ptr == 0)
         throw std::invalid_argument("Compute pipeline registration has a null or zero argument.");
@@ -148,6 +149,44 @@ void GuestCommandProcessor::registerComputePipeline(
     binding.descriptorTable = descriptorTable;
     binding.resourceAccesses.assign(resourceAccesses.begin(), resourceAccesses.end());
     binding.descriptorBindings.assign(descriptorBindings.begin(), descriptorBindings.end());
+    binding.reflectedBindings.assign(reflectedBindings.begin(), reflectedBindings.end());
+
+    // Compare DXC's actual compiled-shader register ranges against the
+    // host-decoded NVD1 descriptor identities before accepting the pipeline.
+    std::vector<GuestComputeDescriptorBinding> reflectedSlots;
+    for (const auto& reflected : binding.reflectedBindings) {
+        if (reflected.registerSpace != 0 || reflected.count == 0 ||
+            reflected.count > 64 || reflected.shaderRegister > 64 ||
+            reflected.count > 64 - reflected.shaderRegister) {
+            throw std::invalid_argument(
+                "DXC reflection contains an unsupported register space or descriptor range.");
+        }
+        GuestComputeAccessKind kind{};
+        if (reflected.registerClass == ShaderRegisterClass::ShaderResource)
+            kind = GuestComputeAccessKind::ShaderRead;
+        else if (reflected.registerClass == ShaderRegisterClass::UnorderedAccess)
+            kind = GuestComputeAccessKind::UnorderedWrite;
+        else
+            throw std::invalid_argument(
+                "NVC1 compute root table currently supports reflected SRV and UAV resources only.");
+        for (std::uint32_t i = 0; i < reflected.count; ++i) {
+            reflectedSlots.push_back({
+                0, kind, reflected.shaderRegister + i, reflected.registerSpace
+            });
+        }
+    }
+    if (reflectedSlots.size() != binding.descriptorBindings.size()) {
+        throw std::invalid_argument(
+            "DXC reflected descriptor count does not match the NVD1 descriptor table.");
+    }
+    for (std::size_t i = 0; i < reflectedSlots.size(); ++i) {
+        if (reflectedSlots[i].kind != binding.descriptorBindings[i].kind ||
+            reflectedSlots[i].shaderRegister != binding.descriptorBindings[i].shaderRegister ||
+            reflectedSlots[i].registerSpace != binding.descriptorBindings[i].registerSpace) {
+            throw std::invalid_argument(
+                "DXC reflected register layout does not match the NVD1 descriptor table.");
+        }
+    }
 
     if (binding.resourceAccesses.size() != binding.descriptorBindings.size()) {
         throw std::invalid_argument(
