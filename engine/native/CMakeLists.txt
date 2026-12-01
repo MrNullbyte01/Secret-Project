@@ -8,6 +8,7 @@ endif()
 add_library(nullvi_core
   src/gpu_context.cpp
   src/gpu_queue.cpp
+  src/gpu_queue_probe.cpp
   src/memory_policy.cpp
   src/resource_allocator.cpp
   src/resource_state_tracker.cpp
