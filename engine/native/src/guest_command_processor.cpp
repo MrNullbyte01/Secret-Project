@@ -38,6 +38,8 @@ GuestComputeDescriptorDimension reflectedDimension(const std::string& dimension)
         return GuestComputeDescriptorDimension::Buffer;
     if (normalized == "2d" || normalized == "texture2d")
         return GuestComputeDescriptorDimension::Texture2D;
+    if (normalized == "2darray" || normalized == "texture2darray")
+        return GuestComputeDescriptorDimension::Texture2DArray;
     throw std::invalid_argument(
         "DXC reflection contains a resource dimension unsupported by the NVC1 descriptor ABI.");
 }
@@ -349,43 +351,63 @@ void GuestCommandProcessor::registerComputePipeline(
         }
         const auto& descriptor = binding.descriptorBindings[i];
         const auto hostDesc = resourceIt->second->GetDesc();
-        const auto expectedHostDimension =
-            descriptor.dimension == GuestComputeDescriptorDimension::Buffer
-                ? D3D12_RESOURCE_DIMENSION_BUFFER
-                : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        const bool texture2D =
+            descriptor.dimension == GuestComputeDescriptorDimension::Texture2D;
+        const bool texture2DArray =
+            descriptor.dimension == GuestComputeDescriptorDimension::Texture2DArray;
+        const bool textureBinding = texture2D || texture2DArray;
+        const auto expectedHostDimension = textureBinding
+            ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            : D3D12_RESOURCE_DIMENSION_BUFFER;
         if (hostDesc.Dimension != expectedHostDimension) {
             throw std::invalid_argument(
                 "NVC1 descriptor dimension does not match the registered host resource.");
         }
-        if (descriptor.dimension == GuestComputeDescriptorDimension::Texture2D &&
-            (hostDesc.DepthOrArraySize != 1 || hostDesc.SampleDesc.Count != 1 ||
+        if (textureBinding &&
+            (hostDesc.DepthOrArraySize == 0 || hostDesc.SampleDesc.Count != 1 ||
              hostDesc.MipLevels == 0 || hostDesc.Format == DXGI_FORMAT_UNKNOWN)) {
             throw std::invalid_argument(
-                "NVC1 Texture2D bindings require a single-slice, non-MSAA typed host texture.");
+                "NVC1 texture bindings require a non-MSAA typed 2D host resource.");
         }
-        if (descriptor.dimension == GuestComputeDescriptorDimension::Texture2D) {
+        if (texture2D && hostDesc.DepthOrArraySize != 1) {
+            throw std::invalid_argument(
+                "NVC1 Texture2D binding cannot target a multi-slice array resource.");
+        }
+        if (textureBinding) {
             if (descriptor.mipLevels == 0 ||
                 descriptor.mostDetailedMip >= hostDesc.MipLevels ||
                 descriptor.mipLevels > hostDesc.MipLevels - descriptor.mostDetailedMip ||
                 descriptor.planeSlice != 0) {
                 throw std::out_of_range(
-                    "NVC1 Texture2D binding mip range or plane slice exceeds the supported resource layout.");
+                    "NVC1 texture binding mip range or plane slice exceeds the supported resource layout.");
+            }
+            if (texture2D) {
+                if (descriptor.firstArraySlice != 0 || descriptor.arraySize != 1) {
+                    throw std::invalid_argument(
+                        "Non-array Texture2D binding must select the implicit single slice.");
+                }
+            } else if (descriptor.arraySize == 0 ||
+                       descriptor.firstArraySlice >= hostDesc.DepthOrArraySize ||
+                       descriptor.arraySize > hostDesc.DepthOrArraySize - descriptor.firstArraySlice) {
+                throw std::out_of_range(
+                    "NVC1 Texture2DArray slice range exceeds the registered host texture.");
             }
             if (descriptor.kind == GuestComputeAccessKind::UnorderedWrite &&
                 descriptor.mipLevels != 1) {
                 throw std::invalid_argument(
-                    "NVC1 Texture2D UAV binding must select exactly one mip level.");
+                    "NVC1 texture UAV binding must select exactly one mip level.");
             }
         } else if (descriptor.mostDetailedMip != 0 ||
-                   descriptor.mipLevels != 1 || descriptor.planeSlice != 0) {
+                   descriptor.mipLevels != 1 || descriptor.planeSlice != 0 ||
+                   descriptor.firstArraySlice != 0 || descriptor.arraySize != 1) {
             throw std::invalid_argument(
-                "NVC1 buffer descriptors must use the canonical mip and plane metadata.");
+                "NVC1 buffer descriptors must use canonical mip and array metadata.");
         }
-        if (descriptor.dimension == GuestComputeDescriptorDimension::Texture2D) {
+        if (textureBinding) {
             if (descriptor.wireFormat == static_cast<std::uint32_t>(DXGI_FORMAT_UNKNOWN) ||
                 descriptor.wireFormat != static_cast<std::uint32_t>(hostDesc.Format)) {
                 throw std::invalid_argument(
-                    "NVC1 Texture2D descriptor format does not match the registered host texture format.");
+                    "NVC1 texture descriptor format does not match the registered host texture format.");
             }
             const auto reflectedIt = std::find_if(
                 binding.reflectedBindings.begin(), binding.reflectedBindings.end(),
@@ -402,7 +424,7 @@ void GuestCommandProcessor::registerComputePipeline(
                 !reflectedTextureFormatMatches(
                     reflectedIt->format, static_cast<DXGI_FORMAT>(descriptor.wireFormat))) {
                 throw std::invalid_argument(
-                    "Texture2D DXGI numeric interpretation is incompatible with the DXC reflected shader type.");
+                    "Texture DXGI numeric interpretation is incompatible with the DXC reflected shader type.");
             }
         }
         if (descriptor.resourceId != access.resourceId ||
@@ -644,32 +666,42 @@ void GuestCommandProcessor::record(
                 const auto stateIt = simulatedStates.find(resource);
                 const auto allState = stateIt == simulatedStates.end()
                     ? D3D12_RESOURCE_STATE_COMMON : stateIt->second;
-                const UINT firstSubresource =
-                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2D
-                        ? descriptor.mostDetailedMip : 0;
-                const UINT subresourceCount =
-                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2D
-                        ? descriptor.mipLevels : 1;
-                for (UINT mip = 0; mip < subresourceCount; ++mip) {
-                    const UINT subresource = firstSubresource + mip;
-                    D3D12_RESOURCE_STATES currentState{};
-                    const auto overridesIt = simulatedSubresourceStates.find(resource);
-                    if (overridesIt != simulatedSubresourceStates.end() &&
-                        overridesIt->second.contains(subresource)) {
-                        currentState = overridesIt->second.at(subresource);
-                    } else {
-                        currentState = stateIt == simulatedStates.end()
-                            ? states.state(resource, subresource) : allState;
-                    }
-                    if (access.kind == GuestComputeAccessKind::ShaderRead) {
-                        if ((static_cast<std::uint32_t>(currentState) &
-                             static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) == 0) {
-                            throw std::invalid_argument(
-                                "NVC1 compute SRV mip is not in a non-pixel shader-readable state.");
+                const bool textureBinding =
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2D ||
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2DArray;
+                const auto hostDesc = resource->GetDesc();
+                const UINT mipCount = textureBinding ? descriptor.mipLevels : 1;
+                const UINT sliceCount =
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2DArray
+                        ? descriptor.arraySize : 1;
+                const UINT firstSlice =
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2DArray
+                        ? descriptor.firstArraySlice : 0;
+                for (UINT slice = 0; slice < sliceCount; ++slice) {
+                    for (UINT mip = 0; mip < mipCount; ++mip) {
+                        const UINT subresource = textureBinding
+                            ? (firstSlice + slice) * hostDesc.MipLevels +
+                                  descriptor.mostDetailedMip + mip
+                            : 0;
+                        D3D12_RESOURCE_STATES currentState{};
+                        const auto overridesIt = simulatedSubresourceStates.find(resource);
+                        if (overridesIt != simulatedSubresourceStates.end() &&
+                            overridesIt->second.contains(subresource)) {
+                            currentState = overridesIt->second.at(subresource);
+                        } else {
+                            currentState = stateIt == simulatedStates.end()
+                                ? states.state(resource, subresource) : allState;
                         }
-                    } else if (currentState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
-                        throw std::invalid_argument(
-                            "NVC1 compute UAV mip is not in UNORDERED_ACCESS state.");
+                        if (access.kind == GuestComputeAccessKind::ShaderRead) {
+                            if ((static_cast<std::uint32_t>(currentState) &
+                                 static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) == 0) {
+                                throw std::invalid_argument(
+                                    "NVC1 compute SRV texture subresource is not shader-readable.");
+                            }
+                        } else if (currentState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+                            throw std::invalid_argument(
+                                "NVC1 compute UAV texture subresource is not in UNORDERED_ACCESS state.");
+                        }
                     }
                 }
             }
