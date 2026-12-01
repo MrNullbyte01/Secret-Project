@@ -34,7 +34,13 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --va-smoke
 .\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
 .\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
+.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
 ~~~
+
+
+### Fence ilə gecikdirilmiş resurs boşaltma
+
+`PlacedAllocation::retireAfter(fence, value)` D3D12 resursunu və heap sahəsini fence tamamlanana qədər saxlayır. Tamamlanmış sahələri qaytarmaq üçün vaxtaşırı `PlacedHeapArena::collectCompleted()` çağırılmalıdır. Son GPU istifadəsindən sonra fence siqnalını vermək caller-in məsuliyyətidir. `reset()` dərhal boşaldır və yalnız GPU artıq resursa müraciət etməyəndə təhlükəsizdir. Device-removed sentinel alınarsa, sahə təkrar istifadəyə verilmir.
 
 ## Shader compile, pipeline və render testi
 
