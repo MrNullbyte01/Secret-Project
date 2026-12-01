@@ -73,6 +73,22 @@ Build uğurla tamamlandıqdan sonra real D3D12 GPU-da aşağıdakı smoke test-i
 
 GitHub Actions GPU smoke testini RTX 3050 Ti-də icra etmir. Hardware testini yalnız real lokal nəticə alındıqdan sonra tamamlanmış saymaq olar.
 
+## Native testləri bir əmrlə işə salmaq
+
+Repo-nun root qovluğunda bütün əsas D3D12 smoke testlərini ardıcıl işlət:
+
+~~~powershell
+.\scripts\run-native-smokes.ps1
+~~~
+
+`-Build` parametrini əlavə etsən, script CMake configure/build, CTest və sonra native GPU smoke testlərini özü icra edəcək:
+
+~~~powershell
+.\scripts\run-native-smokes.ps1 -Build
+~~~
+
+Diaqnostika üçün `-DebugLayer` və ya `-GpuValidation` istifadə et. GPU Validation yüksək yük yaradır və Windows Graphics Tools tələb edir. Hər hansı test uğursuz olsa script dərhal dayanır. Bu testlərin keçməsi Xbox və ya GTA VI uyğunluğunu sübut etmir.
+
 ## RTX 3050 Ti 4 GB limitləri
 
 Bu, low-memory profilidir, oyunun mütləq işləyəcəyinə zəmanət deyil. DXGI local budget fiziki VRAM-dan aşağı ola bilər. Vice-Tay-in Series X test qeydləri təxminən 48 GiB Windows commit-dən bəhs edir və bir 4 GB kartda device-lost problemi qeyd edir. Bu cloud build sənin RTX 3050 Ti-də real benchmark aparmır. 30 FPS nəticəsi təsdiqlənməyib.
