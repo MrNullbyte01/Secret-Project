@@ -22,6 +22,10 @@ GpuQueue::~GpuQueue() {
 
 void GpuQueue::initialize(ID3D12Device* device, D3D12_COMMAND_LIST_TYPE type) {
     if (!device) throw std::invalid_argument("D3D12 device pointer is null");
+    if (type == D3D12_COMMAND_LIST_TYPE_BUNDLE) {
+        throw std::invalid_argument(
+            "A D3D12 BUNDLE is not a command-queue type.");
+    }
     if (queue_ || fence_ || event_ || device_) {
         throw std::logic_error("GpuQueue is already initialized");
     }
@@ -52,6 +56,7 @@ void GpuQueue::initialize(ID3D12Device* device, D3D12_COMMAND_LIST_TYPE type) {
     queue_ = std::move(newQueue);
     fence_ = std::move(newFence);
     event_ = newEvent;
+    type_ = type;
 }
 
 std::uint64_t GpuQueue::submit(ID3D12CommandList* const* commandLists,
@@ -63,6 +68,10 @@ std::uint64_t GpuQueue::submit(ID3D12CommandList* const* commandLists,
     for (std::uint32_t i = 0; i < count; ++i) {
         if (!commandLists[i]) {
             throw std::invalid_argument("GpuQueue submit received a null command list");
+        }
+        if (commandLists[i]->GetType() != type_) {
+            throw std::invalid_argument(
+                "GpuQueue rejected a command list whose type does not match the queue.");
         }
     }
 
