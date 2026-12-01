@@ -165,3 +165,6 @@ NVC1 packet ölçüsü 24 bayta qaldırılıb və `Dispatch` opcode-u əlavə ed
 
 
 Structured-buffer UAV smoke testi descriptor-i xəritələnmiş qonaq GPU virtual ünvanı üzərindən həll edir, bütün element diapazonunun mapping daxilində qalmasını yoxlayır və sərhədi aşan müraciəti descriptor ayırmadan rədd edir. Tərcümə olunmuş view host D3D12 buffer-ə yönəlir; NVD1 NULL-VI daxili host ABI-sidir, Xbox descriptor formatı deyil.
+
+
+Buffer descriptor cədvəlləri: `GuestDescriptorTable::createBufferViewTable()` 1–64 NVD1 buffer SRV/UAV descriptor-ını bir fiziki ardıcıl, shader-visible CBV/SRV/UAV diapazonuna çevirir. Descriptor slotları ayrılmamışdan əvvəl bütün resource ID, buffer ölçüsü, element diapazonu, stride/format və UAV flag yoxlanılır. Bu, daxili host descriptor cədvəli alətidir; Xbox descriptor yaddaşını parse etmir.
