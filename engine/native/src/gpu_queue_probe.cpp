@@ -97,6 +97,18 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
         throw std::runtime_error(
             "Queue-owned signal did not advance the shared monotonic fence timeline");
     }
+    bool rejectedStaleSubmittedFence = false;
+    try {
+        context.retireDescriptor(std::move(descriptor), submitted);
+    } catch (const std::invalid_argument&) {
+        rejectedStaleSubmittedFence = true;
+    }
+    if (!rejectedStaleSubmittedFence || !descriptor ||
+        descriptors.liveCount() != 1) {
+        throw std::runtime_error(
+            "Command context accepted a stale submitted fence for descriptor retirement.");
+    }
+
     context.retireDescriptor(std::move(descriptor), signaled);
     if (descriptors.pendingReleaseCount() != 1 || descriptors.liveCount() != 1) {
         throw std::runtime_error(
