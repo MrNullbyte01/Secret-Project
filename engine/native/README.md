@@ -36,13 +36,18 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --va-smoke
 .\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
 .\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
+.\engine\native\build\Release\nullvi-host.exe --descriptor-deferred-smoke
 .\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
-.\\engine\\native\\build\\Release\\nullvi-host.exe --descriptor-deferred-smoke
+.\engine\native\build\Release\nullvi-host.exe --texture-uav-compute-smoke
 ~~~
 
 
 ### D3D12 tiled textures and 64 KiB tile streaming
 The tiled smoke test also registers its reserved texture with `GuestDescriptorTable` and creates a host D3D12 Texture2D SRV from the internal `NVD1` descriptor. The separate `--guest-descriptor-smoke` path now creates real buffer SRV/UAV and Texture2D SRV/UAV descriptors, and checks rejection of a non-UAV-capable texture and an out-of-range UAV mip slice.
+
+### Texture2D UAV compute dispatch and readback
+
+`--texture-uav-compute-smoke` compiles `engine/native/shaders/texture_uav_fill.hlsl` with DXC, creates a compute PSO with one root UAV descriptor table, translates an internal `NVD1` Texture2D UAV descriptor, dispatches a 128×128 fill over a 2D RGBA8 texture, transitions it to COPY_SOURCE, and copies it into a readback buffer. It validates all 16,384 pixels against the expected R/G gradient, blue value, and alpha. The shader path can be passed as the second argument when running from another working directory. This is a native D3D12 compute/descriptor/readback smoke test, not an Xbox shader translator or a GTA VI asset path. CI compiles the code but does not execute this GPU smoke; run it on the target Windows adapter with DXC installed. The descriptor translator checks typed UAV store support before creating the view.
 
 
 `TiledResourceManager` queries `TiledResourcesTier` and per-format `D3D12_FORMAT_SUPPORT2_TILED` support before creating a reserved resource. Version 1 supports one-mip, single-slice 2D textures with standard (non-packed) tile grids. A bounded default-heap tile pool backs the virtual texture; `mapTile`/`unmapTile` handle single tiles, while `mapTileRect`/`unmapTileRect` map a rectangle in one `UpdateTileMappings` call. A rectangle may map to non-contiguous physical tile indices; the manager emits one heap range per physical slot. Tile slots are held in a pending-release list and become reusable only after the manager's DIRECT-queue fence completes. `copyTileFromBuffer`/`copyTileToBuffer` copy a single 64 KiB tile, while `copyTileRectFromBuffer`/`copyTileRectToBuffer` use one `CopyTiles` call for a rectangular region. The caller owns resource-state transitions: upload requires the tiled resource in COPY_DEST and the linear buffer in COPY_SOURCE; readback requires the tiled resource in COPY_SOURCE and the buffer in COPY_DEST. The queue supplied to the manager must also order all commands that use these textures, unless the caller supplies external synchronization.
