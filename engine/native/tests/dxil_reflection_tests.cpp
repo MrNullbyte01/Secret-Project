@@ -14,7 +14,7 @@ void require(bool condition, const char* message) {
 int main() {
     try {
         const std::string listing = R"(;
-; Resource Bindings:
+; Resource bindings:
 ;
 ; Name                                 Type  Format         Dim      ID      HLSL Bind  Count
 ; ------------------------------ ---------- ------- ----------- ------- -------------- ------
@@ -40,7 +40,7 @@ int main() {
                 bindings[3].shaderRegister == 1, "wrong sampler binding");
 
         const std::string noId = R"(;
-; Resource Bindings:
+; Resource bindings:
 ; Name Type Format Dim HLSL Bind Count
 ; ---- ---- ------ --- --------- -----
 ; Tex texture f32 2d t4 1
@@ -51,7 +51,7 @@ int main() {
                 "failed to parse DXC table without ID column");
 
         const std::string withSpace = R"(;
-; Resource Bindings:
+; Resource bindings:
 ; Name Type Format Dim ID HLSL Bind Count
 ; ---- ---- ------ --- -- --------- -----
 ; Tex texture f32 2d T0 t2,space3 1
@@ -63,7 +63,7 @@ int main() {
 
         bool rejected = false;
         try {
-            (void)nullvi::parseDxcResourceBindings("; Resource Bindings:\n; Name Type HLSL Bind Count\n; Bad texture f32 2d t0 not-a-count\n");
+            (void)nullvi::parseDxcResourceBindings("; Resource bindings:\n; Name Type HLSL Bind Count\n; Bad texture f32 2d t0 not-a-count\n");
         } catch (const std::runtime_error&) { rejected = true; }
         require(rejected, "malformed binding row was not rejected");
     } catch (const std::exception& error) {
