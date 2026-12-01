@@ -171,3 +171,6 @@ Buffer descriptor cədvəlləri: `GuestDescriptorTable::createBufferViewTable()`
 
 
 Buffer UAV smoke testi artıq iki ayrı structured buffer-i bir fiziki ardıcıl, iki girişli NVD1 descriptor cədvəli ilə eyni compute dispatch-ə bağlayır. Yanlış ikinci descriptor slot ayrılmadan rədd edilir, GPU handle-ların ardıcıllığı yoxlanılır, NVC1 dispatch hər iki UAV-ə yazır və readback mərhələsində 2048 dəyərin hamısı yoxlanılır. Eyni smoke daxilində guest-VA view və sərhəddən kənar müraciətin rəddi də saxlanılıb.
+
+
+Buffer compute smoke testi indi upload buffer-dəki 1024 elementli structured SRV-dən oxuyur və bir NVC1 dispatch daxilində iki ayrı structured UAV buffer-ə çevrilmiş nəticələr yazır. Descriptor cədvəlinin ardıcıllığı SRV t0, sonra UAV u0 və u1-dir; mixed root signature ilə uyğun gəlir. Hər iki 1024 elementli nəticə readback-a köçürülür və CPU formuluna əsasən yoxlanılır. Bu, buffer SRV-dən iki UAV-ə məlumat axınını yoxlayır, Xbox GPU packet semantikasını yox.
