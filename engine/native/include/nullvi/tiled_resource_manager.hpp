@@ -12,15 +12,24 @@
 
 namespace nullvi {
 
+enum class TiledTextureDimension : std::uint8_t {
+    Texture2D,
+    Texture3D,
+};
+
 struct TiledTextureInfo {
     std::uint64_t id{};
+    TiledTextureDimension dimension{TiledTextureDimension::Texture2D};
     std::uint64_t width{};
     std::uint32_t height{};
+    std::uint32_t depth{1};
     DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
     std::uint32_t tileWidthTexels{};
     std::uint32_t tileHeightTexels{};
+    std::uint32_t tileDepthTexels{1};
     std::uint32_t tilesWide{};
     std::uint32_t tilesHigh{};
+    std::uint32_t tilesDeep{1};
     std::uint32_t totalTiles{};
 };
 
@@ -53,9 +62,11 @@ struct TiledResourceStats {
 };
 
 // D3D12 sparse/tiled texture baseline.
-// Version 1 intentionally supports one-mip, single-slice 2D textures only.
-// All mapping updates and all GPU uses of these resources must be ordered on
-// the supplied DIRECT queue, or externally synchronized by the caller.
+// Mapping/copy operations currently support one-mip 2D textures. Texture3D
+// resources can be created and queried for adapter tile-layout metadata, but
+// their XYZ mapping/copy operations are deliberately not exposed yet.
+// All mapping updates and all GPU uses must be ordered on the supplied DIRECT
+// queue, or externally synchronized by the caller.
 class TiledResourceManager {
 public:
     TiledResourceManager(ID3D12Device* device, IDXGIAdapter3* adapter,
@@ -67,6 +78,9 @@ public:
 
     TiledTextureInfo createTexture2D(std::uint64_t id, std::uint64_t width,
                                      std::uint32_t height, DXGI_FORMAT format);
+    TiledTextureInfo createTexture3D(std::uint64_t id, std::uint64_t width,
+                                     std::uint32_t height, std::uint32_t depth,
+                                     DXGI_FORMAT format);
     Microsoft::WRL::ComPtr<ID3D12Resource> texture(std::uint64_t id) const;
     TiledTextureInfo textureInfo(std::uint64_t id) const;
 
@@ -171,6 +185,7 @@ private:
     TextureEntry& requireTextureLocked(std::uint64_t id);
     const TextureEntry& requireTextureLocked(std::uint64_t id) const;
     void ensureHealthyLocked() const;
+    void ensureTexture2DLocked(const TextureEntry& entry) const;
     std::uint64_t nextTouchLocked();
 
     Microsoft::WRL::ComPtr<ID3D12Device> device_;
