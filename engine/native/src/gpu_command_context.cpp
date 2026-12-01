@@ -4,8 +4,25 @@
 #include "nullvi/tiled_resource_manager.hpp"
 
 #include <stdexcept>
+#include <limits>
 
 namespace nullvi {
+
+GpuCommandContext::~GpuCommandContext() {
+    // ResourceStateTracker releases its retained COM references after this
+    // destructor body. Drain the queue first so those resources cannot be
+    // destroyed while submitted command lists are still using them.
+    try {
+        const auto latestSubmitted = queue_.lastSubmittedValue();
+        if (latestSubmitted != 0) {
+            queue_.wait(
+                latestSubmitted,
+                std::numeric_limits<std::uint32_t>::max());
+        }
+    } catch (...) {
+        // Device removal is terminal. The destructor must not throw.
+    }
+}
 
 void GpuCommandContext::initialize(ID3D12Device* device,
                                    D3D12_COMMAND_LIST_TYPE type) {
