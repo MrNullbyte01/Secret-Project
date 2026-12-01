@@ -254,6 +254,21 @@ std::uint64_t runNvc1UploadRingSmoke(
             "NVC1 upload-ring smoke failed to close its command list.");
     }
 
+    // Hold the queue behind a CPU gate so the upload reservations remain
+    // genuinely in flight while we test fence retirement and collection.
+    Microsoft::WRL::ComPtr<ID3D12Fence> queueGate;
+    hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                             IID_PPV_ARGS(&queueGate));
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "NVC1 upload-ring smoke failed to create its queue gate fence.");
+    }
+    hr = context.queue().queue()->Wait(queueGate.Get(), 1);
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "NVC1 upload-ring smoke failed to gate its DIRECT queue.");
+    }
+
     // A fence submitted before these copies must not be accepted as their
     // retirement point, even though it belongs to the same queue timeline.
     const auto staleFenceValue = context.queue().signal();
@@ -276,6 +291,18 @@ std::uint64_t runNvc1UploadRingSmoke(
     }
 
     uploadRing.retireBatch(slices, fenceValue);
+    if (uploadRing.collectCompleted() != 0 ||
+        uploadRing.stats().activeReservations != SliceCount ||
+        uploadRing.stats().retiredReservations != SliceCount) {
+        throw std::runtime_error(
+            "NVC1 upload-ring slices were reclaimed before their gated queue fence completed.");
+    }
+
+    hr = queueGate->Signal(1);
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "NVC1 upload-ring smoke failed to release its DIRECT queue gate.");
+    }
     context.wait(fenceValue);
 
     void* readbackMemory = nullptr;
