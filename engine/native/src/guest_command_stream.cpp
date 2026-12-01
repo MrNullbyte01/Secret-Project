@@ -39,60 +39,59 @@ std::vector<GuestCommand> parseGuestCommandStream(
     const auto commandCount = read32(bytes, 8);
     const auto payloadBytes = read32(bytes, 12);
 
-    if (version != GuestCommandStreamVersion) {
+    if (version != GuestCommandStreamVersion)
         throw std::invalid_argument("Unsupported NVC1 stream version");
-    }
-    if (headerBytes != GuestCommandStreamHeaderBytes) {
+    if (headerBytes != GuestCommandStreamHeaderBytes)
         throw std::invalid_argument("Invalid NVC1 header size");
-    }
-    if (commandCount > GuestCommandStreamMaxCommands) {
+    if (commandCount > GuestCommandStreamMaxCommands)
         throw std::invalid_argument("NVC1 command count exceeds the safety limit");
-    }
     if (commandCount > std::numeric_limits<std::uint32_t>::max() /
                            GuestCommandPacketBytes ||
-        payloadBytes != commandCount * GuestCommandPacketBytes) {
+        payloadBytes != commandCount * GuestCommandPacketBytes)
         throw std::invalid_argument("NVC1 payload size does not match command count");
-    }
     if (bytes.size() != GuestCommandStreamHeaderBytes +
-                            static_cast<std::size_t>(payloadBytes)) {
+                            static_cast<std::size_t>(payloadBytes))
         throw std::invalid_argument("NVC1 stream has truncated or trailing data");
-    }
 
     std::vector<GuestCommand> commands;
     commands.reserve(commandCount);
     for (std::uint32_t i = 0; i < commandCount; ++i) {
         const std::size_t offset = GuestCommandStreamHeaderBytes +
-                                   static_cast<std::size_t>(i) *
-                                       GuestCommandPacketBytes;
+            static_cast<std::size_t>(i) * GuestCommandPacketBytes;
         const auto opcode = read16(bytes, offset);
         const auto flags = read16(bytes, offset + 2);
-        const auto resourceId = read32(bytes, offset + 4);
+        const auto objectId = read32(bytes, offset + 4);
         const auto arg0 = read32(bytes, offset + 8);
         const auto arg1 = read32(bytes, offset + 12);
+        const auto arg2 = read32(bytes, offset + 16);
+        const auto reserved = read32(bytes, offset + 20);
 
-        if (flags != 0) {
-            throw std::invalid_argument("NVC1 packet uses unsupported flags");
-        }
+        if (flags != 0 || reserved != 0)
+            throw std::invalid_argument("NVC1 packet uses unsupported flags or reserved bits");
 
         switch (static_cast<GuestCommandOpcode>(opcode)) {
         case GuestCommandOpcode::Nop:
-            if (resourceId != 0 || arg0 != 0 || arg1 != 0) {
+            if (objectId || arg0 || arg1 || arg2)
                 throw std::invalid_argument("NVC1 NOP packet has nonzero operands");
-            }
-            commands.push_back({GuestCommandOpcode::Nop, 0, 0, 0});
+            commands.push_back({GuestCommandOpcode::Nop, 0, 0, 0, 0});
             break;
         case GuestCommandOpcode::BarrierAll:
-            if (resourceId == 0 || arg0 == arg1) {
+            if (objectId == 0 || arg0 == arg1 || arg2 != 0)
                 throw std::invalid_argument("NVC1 barrier packet has invalid operands");
-            }
             commands.push_back({GuestCommandOpcode::BarrierAll,
-                                resourceId, arg0, arg1});
+                                objectId, arg0, arg1, 0});
+            break;
+        case GuestCommandOpcode::Dispatch:
+            if (objectId == 0 || arg0 == 0 || arg1 == 0 || arg2 == 0 ||
+                arg0 > 65535 || arg1 > 65535 || arg2 > 65535)
+                throw std::invalid_argument("NVC1 dispatch packet has invalid pipeline or group counts");
+            commands.push_back({GuestCommandOpcode::Dispatch,
+                                objectId, arg0, arg1, arg2});
             break;
         default:
             throw std::invalid_argument("NVC1 packet uses an unknown opcode");
         }
     }
-
     return commands;
 }
 
