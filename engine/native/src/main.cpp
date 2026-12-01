@@ -94,6 +94,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--guest-descriptor-smoke";
         const bool deferredReleaseMode =
             argc >= 2 && std::string(argv[1]) == "--deferred-release-smoke";
+        const bool descriptorDeferredMode =
+            argc >= 2 && std::string(argv[1]) == "--descriptor-deferred-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -222,6 +224,41 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
+        } else if (descriptorDeferredMode) {
+            nullvi::DescriptorHeapArena heap(
+                gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, true);
+            auto allocation = heap.allocate();
+            const auto originalIndex = allocation.handle().index;
+            const auto originalGeneration = allocation.handle().generation;
+            Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+            HRESULT hr = gpu.device()->CreateFence(
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateFence failed in descriptor deferred-release smoke test.");
+            }
+
+            allocation.retireAfter(fence.Get(), 9);
+            if (heap.pendingReleaseCount() != 1 || heap.liveCount() != 1 ||
+                heap.freeCount() != heap.capacity() - 1 ||
+                heap.collectCompleted() != 0) {
+                throw std::runtime_error("Descriptor slot was reused before its fence completed.");
+            }
+
+            hr = fence->Signal(9);
+            if (FAILED(hr)) {
+                throw std::runtime_error("ID3D12Fence::Signal failed in descriptor deferred-release smoke test.");
+            }
+            if (heap.collectCompleted() != 1 || heap.pendingReleaseCount() != 0 ||
+                heap.liveCount() != 0 || heap.freeCount() != heap.capacity()) {
+                throw std::runtime_error("Completed descriptor release was not reclaimed correctly.");
+            }
+
+            auto reused = heap.allocate();
+            if (reused.handle().index != originalIndex ||
+                reused.handle().generation == originalGeneration) {
+                throw std::runtime_error("Reclaimed descriptor slot did not advance its generation.");
+            }
+            std::cout << "Fence-deferred descriptor slot reclamation and generation safety: OK\\n";
         } else if (deferredReleaseMode) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             auto allocation = arena.allocateBuffer(
