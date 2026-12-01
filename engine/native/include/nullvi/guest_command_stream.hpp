@@ -10,7 +10,7 @@ namespace nullvi {
 // NULL-VI-owned command stream ABI. This is NOT an Xbox command-buffer format.
 inline constexpr std::size_t GuestCommandStreamHeaderBytes = 16;
 inline constexpr std::size_t GuestCommandPacketBytes = 24;
-inline constexpr std::uint16_t GuestCommandStreamVersion = 1;
+inline constexpr std::uint16_t GuestCommandStreamVersion = 2;
 inline constexpr std::uint32_t GuestCommandStreamMaxCommands = 4096;
 
 enum class GuestCommandOpcode : std::uint16_t {
