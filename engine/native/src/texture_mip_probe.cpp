@@ -1,0 +1,371 @@
+#include "nullvi/texture_mip_probe.hpp"
+
+#include "nullvi/descriptor_heap.hpp"
+#include "nullvi/guest_command_processor.hpp"
+#include "nullvi/guest_command_stream.hpp"
+#include "nullvi/guest_descriptor.hpp"
+#include "nullvi/pipeline.hpp"
+#include "nullvi/resource_state_tracker.hpp"
+#include "nullvi/shader_compiler.hpp"
+
+#include <windows.h>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <wrl/client.h>
+
+namespace nullvi {
+namespace {
+
+constexpr UINT BaseWidth = 64;
+constexpr UINT BaseHeight = 64;
+constexpr UINT MipCount = 4;
+constexpr UINT ThreadGroupSize = 8;
+constexpr std::uint32_t TextureResourceId = 0x4e5603f0u;
+constexpr std::uint32_t FirstPipelineId = 0x4e560300u;
+
+struct EventGuard {
+    HANDLE value{};
+    ~EventGuard() {
+        if (value) CloseHandle(value);
+    }
+};
+
+struct Nvc1Packet {
+    GuestCommandOpcode opcode{};
+    std::uint32_t objectId{};
+    std::uint32_t arg0{};
+    std::uint32_t arg1{};
+    std::uint32_t arg2{};
+    std::uint32_t arg3{};
+};
+
+D3D12_HEAP_PROPERTIES heapProperties(D3D12_HEAP_TYPE type) {
+    D3D12_HEAP_PROPERTIES result{};
+    result.Type = type;
+    result.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+    result.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+    result.CreationNodeMask = 1;
+    result.VisibleNodeMask = 1;
+    return result;
+}
+
+[[noreturn]] void fail(const char* operation, HRESULT hr) {
+    throw std::runtime_error(
+        std::string(operation) + " failed (HRESULT " +
+        std::to_string(static_cast<unsigned long>(hr)) + ")");
+}
+
+void write16(std::vector<std::byte>& bytes, std::size_t offset,
+             std::uint16_t value) {
+    bytes[offset] = static_cast<std::byte>(value & 0xffu);
+    bytes[offset + 1] = static_cast<std::byte>((value >> 8) & 0xffu);
+}
+
+void write32(std::vector<std::byte>& bytes, std::size_t offset,
+             std::uint32_t value) {
+    for (unsigned i = 0; i < 4; ++i) {
+        bytes[offset + i] =
+            static_cast<std::byte>((value >> (i * 8)) & 0xffu);
+    }
+}
+
+std::array<std::byte, GuestDescriptorBytes> makeMipUavWire(
+    std::uint32_t resourceId, std::uint32_t mip) {
+    std::array<std::byte, GuestDescriptorBytes> bytes{};
+    write32(*reinterpret_cast<std::vector<std::byte>*>(nullptr), 0, 0); // unreachable
+    return bytes;
+}
+
+std::vector<std::byte> makeStream(const std::vector<Nvc1Packet>& packets) {
+    const auto payloadBytes = packets.size() * GuestCommandPacketBytes;
+    std::vector<std::byte> bytes(GuestCommandStreamHeaderBytes + payloadBytes);
+    bytes[0] = std::byte{'N'};
+    bytes[1] = std::byte{'V'};
+    bytes[2] = std::byte{'C'};
+    bytes[3] = std::byte{'1'};
+    write16(bytes, 4, GuestCommandStreamVersion);
+    write16(bytes, 6, static_cast<std::uint16_t>(GuestCommandStreamHeaderBytes));
+    write32(bytes, 8, static_cast<std::uint32_t>(packets.size()));
+    write32(bytes, 12, static_cast<std::uint32_t>(payloadBytes));
+    for (std::size_t i = 0; i < packets.size(); ++i) {
+        const auto offset = GuestCommandStreamHeaderBytes +
+            i * GuestCommandPacketBytes;
+        write16(bytes, offset, static_cast<std::uint16_t>(packets[i].opcode));
+        write16(bytes, offset + 2, 0);
+        write32(bytes, offset + 4, packets[i].objectId);
+        write32(bytes, offset + 8, packets[i].arg0);
+        write32(bytes, offset + 12, packets[i].arg1);
+        write32(bytes, offset + 16, packets[i].arg2);
+        write32(bytes, offset + 20, packets[i].arg3);
+    }
+    return bytes;
+}
+
+void waitForFence(ID3D12Device* device, ID3D12Fence* fence,
+                  UINT64 value, DWORD timeoutMs) {
+    if (fence->GetCompletedValue() == UINT64_MAX) {
+        fail("D3D12 device removed before mip readback",
+             device->GetDeviceRemovedReason());
+    }
+    if (fence->GetCompletedValue() >= value) return;
+
+    EventGuard event{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+    if (!event.value)
+        throw std::runtime_error("CreateEventW failed for mip smoke fence.");
+    HRESULT hr = fence->SetEventOnCompletion(value, event.value);
+    if (FAILED(hr)) fail("SetEventOnCompletion(mip smoke)", hr);
+    const DWORD wait = WaitForSingleObject(event.value, timeoutMs);
+    if (wait == WAIT_TIMEOUT) {
+        const HRESULT removed = device->GetDeviceRemovedReason();
+        if (FAILED(removed)) fail("D3D12 device removed during mip smoke", removed);
+        throw std::runtime_error("Timed out waiting for Texture2D mip smoke fence.");
+    }
+    if (wait != WAIT_OBJECT_0)
+        throw std::runtime_error("WaitForSingleObject failed for Texture2D mip smoke.");
+    const auto completed = fence->GetCompletedValue();
+    if (completed == UINT64_MAX)
+        fail("D3D12 device removed after mip smoke", device->GetDeviceRemovedReason());
+    if (completed < value)
+        throw std::runtime_error("Texture2D mip smoke fence did not reach its target value.");
+}
+
+} // namespace
+
+std::uint64_t runTextureMipSubresourceSmoke(
+    ID3D12Device* device, const std::filesystem::path& shaderSource) {
+    if (!device)
+        throw std::invalid_argument("Texture mip smoke requires a D3D12 device.");
+
+    D3D12_RESOURCE_DESC textureDesc{};
+    textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    textureDesc.Width = BaseWidth;
+    textureDesc.Height = BaseHeight;
+    textureDesc.DepthOrArraySize = 1;
+    textureDesc.MipLevels = MipCount;
+    textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    textureDesc.SampleDesc.Count = 1;
+    textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+    const auto defaultHeap = heapProperties(D3D12_HEAP_TYPE_DEFAULT);
+    Microsoft::WRL::ComPtr<ID3D12Resource> texture;
+    HRESULT hr = device->CreateCommittedResource(
+        &defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&texture));
+    if (FAILED(hr)) fail("CreateCommittedResource(4-mip texture)", hr);
+
+    std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, MipCount> footprints{};
+    std::array<UINT, MipCount> rowCounts{};
+    std::array<UINT64, MipCount> rowSizes{};
+    UINT64 totalBytes = 0;
+    device->GetCopyableFootprints(
+        &textureDesc, 0, MipCount, 0, footprints.data(),
+        rowCounts.data(), rowSizes.data(), &totalBytes);
+    if (totalBytes == 0 || totalBytes > std::numeric_limits<UINT64>::max() / 1u)
+        throw std::runtime_error("D3D12 returned an invalid mip readback footprint size.");
+
+    D3D12_RESOURCE_DESC readbackDesc{};
+    readbackDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    readbackDesc.Width = totalBytes;
+    readbackDesc.Height = 1;
+    readbackDesc.DepthOrArraySize = 1;
+    readbackDesc.MipLevels = 1;
+    readbackDesc.SampleDesc.Count = 1;
+    readbackDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    const auto readbackHeap = heapProperties(D3D12_HEAP_TYPE_READBACK);
+    Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+    hr = device->CreateCommittedResource(
+        &readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback));
+    if (FAILED(hr)) fail("CreateCommittedResource(mip readback)", hr);
+
+    ShaderCompiler compiler("shader-cache");
+    const auto mipShader = shaderSource.parent_path() / "texture_mip_fill.hlsl";
+    const auto pipeline = createUavComputePipeline(
+        device, compiler, mipShader, L"cs_main", L"cs_6_0", 1);
+
+    DescriptorHeapArena shaderHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MipCount, true);
+    DescriptorHeapArena clearHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MipCount, false);
+    GuestDescriptorTable guestDescriptors;
+    guestDescriptors.registerTexture2D(TextureResourceId, texture.Get());
+
+    std::array<std::array<std::byte, GuestDescriptorBytes>, MipCount> wires{};
+    auto putWire32 = [](auto& bytes, std::size_t offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i)
+            bytes[offset + i] =
+                static_cast<std::byte>((value >> (i * 8)) & 0xffu);
+    };
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        auto& wire = wires[mip];
+        putWire32(wire, 0, GuestDescriptorMagic);
+        wire[4] = std::byte{1};
+        wire[5] = std::byte{0};
+        wire[6] = static_cast<std::byte>(
+            static_cast<std::uint8_t>(GuestDescriptorKind::UavTexture2D));
+        wire[7] = std::byte{2};
+        putWire32(wire, 8, static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM));
+        putWire32(wire, 12, TextureResourceId);
+        putWire32(wire, 16, mip);
+        putWire32(wire, 20, 1);
+        putWire32(wire, 24, 0);
+        putWire32(wire, 28, 0);
+    }
+
+    auto shaderViews = guestDescriptors.createTexture2DUavTable(wires, shaderHeap);
+    auto clearViews = clearHeap.allocateContiguous(MipCount);
+    if (shaderViews.size() != MipCount || clearViews.size() != MipCount)
+        throw std::runtime_error("Could not allocate one UAV view for each texture mip.");
+
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
+        view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipSlice = mip;
+        clearHeap.writeUnorderedAccessView(clearViews[mip], texture.Get(), &view);
+    }
+
+    GuestCommandProcessor processor;
+    processor.registerResource(TextureResourceId, texture.Get());
+    ResourceStateTracker states;
+    states.registerResource(texture.Get(), D3D12_RESOURCE_STATE_COMMON);
+    states.registerResource(readback.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        const std::array<GuestComputeResourceAccess, 1> accesses{{
+            {TextureResourceId, GuestComputeAccessKind::UnorderedWrite},
+        }};
+        const std::array<GuestComputeDescriptorBinding, 1> bindings{{
+            {TextureResourceId, GuestComputeAccessKind::UnorderedWrite,
+             0, 0, GuestComputeDescriptorDimension::Texture2D,
+             static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false,
+             mip, 1, 0},
+        }};
+        processor.registerComputePipeline(
+            FirstPipelineId + mip, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), shaderHeap.heap(),
+            shaderViews[mip].handle().gpu, accesses, bindings,
+            pipeline.reflectedBindings);
+    }
+
+    D3D12_COMMAND_QUEUE_DESC queueDesc{};
+    queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
+    hr = device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue));
+    if (FAILED(hr)) fail("CreateCommandQueue(mip smoke)", hr);
+
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
+    hr = device->CreateCommandAllocator(
+        D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+    if (FAILED(hr)) fail("CreateCommandAllocator(mip smoke)", hr);
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commands;
+    hr = device->CreateCommandList(
+        0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(),
+        nullptr, IID_PPV_ARGS(&commands));
+    if (FAILED(hr)) fail("CreateCommandList(mip smoke)", hr);
+
+    std::vector<Nvc1Packet> transitionToUav;
+    transitionToUav.reserve(MipCount);
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        transitionToUav.push_back({
+            GuestCommandOpcode::BarrierSubresource, TextureResourceId,
+            mip, D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0});
+    }
+    processor.record(makeStream(transitionToUav), commands.Get(), states);
+
+    ID3D12DescriptorHeap* boundHeaps[] = {shaderHeap.heap()};
+    commands->SetDescriptorHeaps(1, boundHeaps);
+    const float clearValue[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        commands->ClearUnorderedAccessViewFloat(
+            shaderViews[mip].handle().gpu, clearViews[mip].handle().cpu,
+            texture.Get(), clearValue, 0, nullptr);
+    }
+
+    std::vector<Nvc1Packet> dispatchAndCopyTransitions;
+    dispatchAndCopyTransitions.reserve(MipCount * 2);
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        const UINT width = std::max(1u, BaseWidth >> mip);
+        const UINT height = std::max(1u, BaseHeight >> mip);
+        dispatchAndCopyTransitions.push_back({
+            GuestCommandOpcode::Dispatch, FirstPipelineId + mip,
+            (width + ThreadGroupSize - 1) / ThreadGroupSize,
+            (height + ThreadGroupSize - 1) / ThreadGroupSize, 1, 0});
+        dispatchAndCopyTransitions.push_back({
+            GuestCommandOpcode::BarrierSubresource, TextureResourceId,
+            mip, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_COPY_SOURCE, 0});
+    }
+    processor.record(makeStream(dispatchAndCopyTransitions), commands.Get(), states);
+
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        D3D12_TEXTURE_COPY_LOCATION destination{};
+        destination.pResource = readback.Get();
+        destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        destination.PlacedFootprint = footprints[mip];
+
+        D3D12_TEXTURE_COPY_LOCATION source{};
+        source.pResource = texture.Get();
+        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        source.SubresourceIndex = mip;
+        commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    }
+
+    hr = commands->Close();
+    if (FAILED(hr)) fail("Close(mip smoke command list)", hr);
+    Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+    hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+    if (FAILED(hr)) fail("CreateFence(mip smoke)", hr);
+    ID3D12CommandList* submitted[] = {commands.Get()};
+    queue->ExecuteCommandLists(1, submitted);
+    constexpr UINT64 FenceValue = 1;
+    hr = queue->Signal(fence.Get(), FenceValue);
+    if (FAILED(hr)) fail("Signal(mip smoke)", hr);
+    waitForFence(device, fence.Get(), FenceValue, 30000);
+
+    D3D12_RANGE readRange{0, static_cast<SIZE_T>(totalBytes)};
+    void* mapped = nullptr;
+    hr = readback->Map(0, &readRange, &mapped);
+    if (FAILED(hr)) fail("Map(mip smoke readback)", hr);
+    const auto* data = static_cast<const std::uint8_t*>(mapped);
+    std::uint64_t verifiedPixels = 0;
+    for (UINT mip = 0; mip < MipCount; ++mip) {
+        const UINT width = std::max(1u, BaseWidth >> mip);
+        const UINT height = std::max(1u, BaseHeight >> mip);
+        for (UINT y = 0; y < height; ++y) {
+            const auto* row = data + footprints[mip].Offset +
+                static_cast<SIZE_T>(y) * footprints[mip].Footprint.RowPitch;
+            for (UINT x = 0; x < width; ++x) {
+                const auto* pixel = row + static_cast<SIZE_T>(x) * 4;
+                const int expectedR = 64 + static_cast<int>(x % 4) * 32;
+                const int expectedG = 96 + static_cast<int>(y % 4) * 32;
+                const bool matches =
+                    std::abs(static_cast<int>(pixel[0]) - expectedR) <= 1 &&
+                    std::abs(static_cast<int>(pixel[1]) - expectedG) <= 1 &&
+                    std::abs(static_cast<int>(pixel[2]) - 192) <= 1 &&
+                    pixel[3] == 255;
+                if (!matches) {
+                    const D3D12_RANGE noWrites{0, 0};
+                    readback->Unmap(0, &noWrites);
+                    throw std::runtime_error(
+                        "Texture mip readback mismatch at mip " +
+                        std::to_string(mip) + ", pixel (" +
+                        std::to_string(x) + ", " + std::to_string(y) + ").");
+                }
+                ++verifiedPixels;
+            }
+        }
+    }
+    const D3D12_RANGE noWrites{0, 0};
+    readback->Unmap(0, &noWrites);
+    return verifiedPixels;
+}
+
+} // namespace nullvi
