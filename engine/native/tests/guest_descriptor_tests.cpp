@@ -35,7 +35,7 @@ Wire validTexture2DDescriptor(
     return b;
 }
 Wire validTexture3DDescriptor(
-    nullvi::GuestDescriptorKind kind = nullvi::GuestDescriptorKind::SrvTexture2D) {
+    nullvi::GuestDescriptorKind kind = nullvi::GuestDescriptorKind::SrvTexture3D) {
     Wire b{};
     put32(b, 0, nullvi::GuestDescriptorMagic);
     put16(b, 4, 1);
@@ -175,14 +175,14 @@ int main() {
 
     // A Texture3D UAV encodes the selected W-slice interval at the chosen mip.
     auto goodTexture3DUav = validTexture3DDescriptor(
-        nullvi::GuestDescriptorKind::UavTexture2D);
+        nullvi::GuestDescriptorKind::UavTexture3D);
     put32(goodTexture3DUav, 16, 2);
     put32(goodTexture3DUav, 20, 1);
     put32(goodTexture3DUav, 24, 1);
     put32(goodTexture3DUav, 28, 3);
     const auto decodedTexture3DUav =
         nullvi::decodeGuestTexture3DDescriptor(goodTexture3DUav);
-    require(decodedTexture3DUav.kind == nullvi::GuestDescriptorKind::UavTexture2D &&
+    require(decodedTexture3DUav.kind == nullvi::GuestDescriptorKind::UavTexture3D &&
             decodedTexture3DUav.mostDetailedMip == 2 &&
             decodedTexture3DUav.mipLevels == 1 &&
             decodedTexture3DUav.firstWSlice == 1 &&
