@@ -6,7 +6,7 @@
 #define CHECK(expression) do { \
     if (!(expression)) { \
         std::cerr << "Check failed: " << #expression \
-                  << " at line " << __LINE__ << "\\n"; \
+                  << " at line " << __LINE__ << "\n"; \
         return EXIT_FAILURE; \
     } \
 } while (false)
