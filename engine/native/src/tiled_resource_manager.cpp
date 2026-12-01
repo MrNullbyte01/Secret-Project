@@ -275,6 +275,10 @@ TiledTextureInfo TiledResourceManager::createTexture3D(
         throw std::runtime_error(
             "Tiled texture manager rejected a duplicate texture ID.");
     }
+    if (tiledResourceTier_ < D3D12_TILED_RESOURCES_TIER_3) {
+        throw std::runtime_error(
+            "D3D12 volume tiled resources require Tiled Resources Tier 3 or newer.");
+    }
 
     D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{};
     formatSupport.Format = format;
