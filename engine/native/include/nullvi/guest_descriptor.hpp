@@ -8,6 +8,7 @@
 #include <mutex>
 #include <span>
 #include <wrl/client.h>
+#include <vector>
 
 namespace nullvi {
 
