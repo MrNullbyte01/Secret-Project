@@ -232,14 +232,20 @@ std::uint64_t runTextureMipSubresourceSmoke(
     states.registerResource(readback.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
 
     for (UINT mip = 0; mip < MipCount; ++mip) {
+        const auto decoded = decodeGuestTexture2DDescriptor(wires[mip]);
+        if (decoded.kind != GuestDescriptorKind::UavTexture2D ||
+            decoded.resourceId != TextureResourceId) {
+            throw std::runtime_error(
+                "Decoded NVD1 mip descriptor identity does not match the smoke resource.");
+        }
         const std::array<GuestComputeResourceAccess, 1> accesses{{
-            {TextureResourceId, GuestComputeAccessKind::UnorderedWrite},
+            {decoded.resourceId, GuestComputeAccessKind::UnorderedWrite},
         }};
         const std::array<GuestComputeDescriptorBinding, 1> bindings{{
-            {TextureResourceId, GuestComputeAccessKind::UnorderedWrite,
+            {decoded.resourceId, GuestComputeAccessKind::UnorderedWrite,
              0, 0, GuestComputeDescriptorDimension::Texture2D,
-             static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false,
-             mip, 1, 0},
+             static_cast<std::uint32_t>(decoded.format), false,
+             decoded.mostDetailedMip, decoded.mipLevels, decoded.planeSlice},
         }};
         processor.registerComputePipeline(
             FirstPipelineId + mip, pipeline.state.Get(),
