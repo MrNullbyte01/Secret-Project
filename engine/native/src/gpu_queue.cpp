@@ -95,27 +95,38 @@ void GpuQueue::wait(std::uint64_t fenceValue, std::uint32_t timeoutMs) {
     }
 
     std::lock_guard lock(waitMutex_);
-    const std::uint64_t completed = fence_->GetCompletedValue();
-    if (completed == UINT64_MAX) {
-        fail("D3D12 device removed while waiting", device_->GetDeviceRemovedReason());
-    }
-    if (completed >= fenceValue) return;
+    const ULONGLONG startTick = GetTickCount64();
+    for (;;) {
+        const std::uint64_t completed = fence_->GetCompletedValue();
+        if (completed == UINT64_MAX) {
+            fail("D3D12 device removed while waiting", device_->GetDeviceRemovedReason());
+        }
+        if (completed >= fenceValue) return;
 
-    HRESULT hr = fence_->SetEventOnCompletion(
-        fenceValue, static_cast<HANDLE>(event_));
-    if (FAILED(hr)) fail("ID3D12Fence::SetEventOnCompletion", hr);
+        HRESULT hr = fence_->SetEventOnCompletion(
+            fenceValue, static_cast<HANDLE>(event_));
+        if (FAILED(hr)) fail("ID3D12Fence::SetEventOnCompletion", hr);
 
-    const DWORD result = WaitForSingleObject(static_cast<HANDLE>(event_), timeoutMs);
-    if (result == WAIT_TIMEOUT) {
-        throw std::runtime_error("Timed out waiting for D3D12 queue fence");
-    }
-    if (result != WAIT_OBJECT_0) {
-        const DWORD error = GetLastError();
-        throw std::runtime_error("WaitForSingleObject failed for D3D12 fence (Win32 error " +
-            std::to_string(error) + ")");
-    }
-    if (fence_->GetCompletedValue() == UINT64_MAX) {
-        fail("D3D12 device removed after fence wait", device_->GetDeviceRemovedReason());
+        DWORD remaining = INFINITE;
+        if (timeoutMs != INFINITE) {
+            const ULONGLONG elapsed = GetTickCount64() - startTick;
+            if (elapsed >= timeoutMs) {
+                throw std::runtime_error("Timed out waiting for D3D12 queue fence");
+            }
+            remaining = static_cast<DWORD>(timeoutMs - elapsed);
+        }
+
+        const DWORD result = WaitForSingleObject(static_cast<HANDLE>(event_), remaining);
+        if (result == WAIT_TIMEOUT) {
+            throw std::runtime_error("Timed out waiting for D3D12 queue fence");
+        }
+        if (result != WAIT_OBJECT_0) {
+            const DWORD error = GetLastError();
+            throw std::runtime_error("WaitForSingleObject failed for D3D12 fence (Win32 error " +
+                std::to_string(error) + ")");
+        }
+        // Re-check the actual fence value. An auto-reset event may have been
+        // signaled by an earlier timed-out wait for a different value.
     }
 }
 
