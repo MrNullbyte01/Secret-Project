@@ -129,10 +129,33 @@ int main() {
               sharedFenceRing.isWritable(shared2.token),
               "Failed batch retirement mutated one or more reservation states.");
 
+        const std::uint64_t duplicateBatchTokens[] = {
+            shared0.token, shared0.token
+        };
+        expectThrows(
+            [&] { sharedFenceRing.retireBatch(duplicateBatchTokens, 9); },
+            "A batch with duplicate tokens was accepted.");
+        check(sharedFenceRing.isWritable(shared0.token) &&
+              sharedFenceRing.isWritable(shared1.token) &&
+              sharedFenceRing.isWritable(shared2.token),
+              "Duplicate-token rejection mutated an upload reservation.");
+
+        expectThrows(
+            [&] { sharedFenceRing.retireBatch(
+                std::span<const std::uint64_t>{}, 9); },
+            "An empty upload-ring batch was accepted.");
+        expectThrows(
+            [&] { sharedFenceRing.retireBatch(
+                std::span<const std::uint64_t>(duplicateBatchTokens, 1), 0); },
+            "A zero fence was accepted for upload-ring batch retirement.");
+
         const std::uint64_t validBatchTokens[] = {
             shared0.token, shared1.token, shared2.token
         };
         sharedFenceRing.retireBatch(validBatchTokens, 9);
+        expectThrows(
+            [&] { sharedFenceRing.retireBatch(validBatchTokens, 10); },
+            "An already retired batch was accepted a second time.");
         check(sharedFenceRing.collectCompleted(8) == 0,
               "A batch of slices was reclaimed before its shared queue fence.");
         check(sharedFenceRing.stats().activeReservations == 3,
