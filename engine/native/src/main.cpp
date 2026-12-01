@@ -4,6 +4,7 @@
 #include "nullvi/guest_descriptor.hpp"
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/gpu_va_space.hpp"
+#include "nullvi/guest_command_processor.hpp"
 #include "nullvi/pipeline.hpp"
 #include "nullvi/placed_heap.hpp"
 #include "nullvi/render_probe.hpp"
@@ -112,6 +113,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--heap-smoke";
         const bool vaMode =
             argc >= 2 && std::string(argv[1]) == "--va-smoke";
+        const bool nvc1VaMode =
+            argc >= 2 && std::string(argv[1]) == "--nvc1-va-smoke";
         const bool vaDeferredMode =
             argc >= 2 && std::string(argv[1]) == "--va-deferred-release-smoke";
         const bool residencyMode =
@@ -268,6 +271,49 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
+        } else if (nvc1VaMode) {
+            nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
+            auto backingBuffer = arena.allocateBuffer(
+                2ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+            nullvi::GuestCommandProcessor processor;
+            constexpr std::uint32_t ResourceId = 7001;
+            constexpr std::uint64_t GuestBase = 0x200000000ull;
+            constexpr std::uint64_t ResourceOffset = 512;
+            constexpr std::uint64_t MappingBytes = 256ull * 1024ull;
+            processor.registerResource(ResourceId, backingBuffer.get());
+            processor.mapGuestBufferAddress(
+                ResourceId, GuestBase, ResourceOffset, MappingBytes);
+
+            const auto translated = processor.resolveGuestAddress(GuestBase + 64, 128);
+            const auto expected = backingBuffer.get()->GetGPUVirtualAddress()
+                + ResourceOffset + 64;
+            if (translated.hostAddress != expected ||
+                translated.resourceOffset != ResourceOffset + 64 ||
+                translated.bytesRemaining != MappingBytes - 64 ||
+                processor.guestAddressMappingCount() != 1) {
+                throw std::runtime_error("NVC1 guest resource registry returned an invalid GPU VA translation.");
+            }
+
+            if (processor.unregisterResource(ResourceId)) {
+                throw std::runtime_error("NVC1 processor unregistered a resource with a live guest VA mapping.");
+            }
+
+            bool boundaryRejected = false;
+            try {
+                (void)processor.resolveGuestAddress(GuestBase + MappingBytes - 4, 8);
+            } catch (const std::exception&) {
+                boundaryRejected = true;
+            }
+            if (!boundaryRejected) {
+                throw std::runtime_error("NVC1 guest GPU VA resolver accepted an out-of-range access.");
+            }
+
+            if (!processor.unmapGuestBufferAddress(GuestBase) ||
+                processor.guestAddressMappingCount() != 0 ||
+                !processor.unregisterResource(ResourceId)) {
+                throw std::runtime_error("NVC1 guest GPU VA unmap/resource unregister lifecycle failed.");
+            }
+            std::cout << "NVC1 resource ID -> guest GPU VA -> host D3D12 buffer translation and lifetime checks: OK\\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
