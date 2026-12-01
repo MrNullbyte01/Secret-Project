@@ -162,3 +162,6 @@ GuestCommandProcessor decode edilmiş NVC1 guest resource ID-lərini host ID3D12
 ### NVC1 compute Dispatch
 
 NVC1 packet ölçüsü 24 bayta qaldırılıb və `Dispatch` opcode-u əlavə edilib. Packet pipeline ID və X/Y/Z thread-group ölçülərini daşıyır; parser sıfır ID/ölçüləri və hər ox üzrə 65535-dən böyük dispatch ölçülərini rədd edir. `GuestCommandProcessor` compute pipeline ID-ni D3D12 PSO, root signature, shader-visible CBV/SRV/UAV descriptor heap və GPU descriptor-table handle ilə əlaqələndirir. Dispatch əmri `SetDescriptorHeaps`, `SetComputeRootSignature`, `SetPipelineState`, `SetComputeRootDescriptorTable(0)` və `Dispatch` çağırışlarına çevrilir. Bu qeydiyyat yolu root parameter 0-ın descriptor table olmasını tələb edir. Descriptor məzmununun və resursların GPU istifadəsi müddətində saxlanması, state barrier-ləri və queue submit çağırışları hələ caller-in məsuliyyətindədir. Bu, daxili NVC1 formatıdır, Xbox GPU packet decoding deyil.
+
+
+Structured-buffer UAV smoke testi descriptor-i xəritələnmiş qonaq GPU virtual ünvanı üzərindən həll edir, bütün element diapazonunun mapping daxilində qalmasını yoxlayır və sərhədi aşan müraciəti descriptor ayırmadan rədd edir. Tərcümə olunmuş view host D3D12 buffer-ə yönəlir; NVD1 NULL-VI daxili host ABI-sidir, Xbox descriptor formatı deyil.
