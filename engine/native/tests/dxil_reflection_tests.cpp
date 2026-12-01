@@ -50,6 +50,18 @@ int main() {
         require(second.size() == 1 && second[0].shaderRegister == 4,
                 "failed to parse DXC table without ID column");
 
+        const std::string arrayDimension = R"(;
+; Resource bindings:
+; Name Type Format Dim ID HLSL Bind Count
+; ---- ---- ------ --- -- --------- -----
+; ArrayOutput UAV f32 2darray U0 u0 1
+;
+)";
+        const auto arrayBinding = nullvi::parseDxcResourceBindings(arrayDimension);
+        require(arrayBinding.size() == 1 &&
+                arrayBinding[0].dimension == "2darray",
+                "failed to preserve DXC Texture2DArray reflection dimension");
+
         const std::string withSpace = R"(;
 ; Resource bindings:
 ; Name Type Format Dim ID HLSL Bind Count
