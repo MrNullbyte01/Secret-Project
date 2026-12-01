@@ -57,6 +57,12 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
     if (submitted == 0) {
         throw std::runtime_error("Queue smoke returned an invalid fence value");
     }
+    const std::uint64_t signaled = context.queue().signal();
+    if (signaled != submitted + 1 ||
+        !context.queue().isSubmitted(signaled)) {
+        throw std::runtime_error(
+            "Queue-owned signal did not advance the shared monotonic fence timeline");
+    }
     context.retireDescriptor(std::move(descriptor), submitted);
     if (descriptors.pendingReleaseCount() != 1 || descriptors.liveCount() != 1) {
         throw std::runtime_error(
@@ -64,8 +70,8 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
     }
 
     // A fast GPU may complete before the first query; this is valid.
-    context.wait(submitted);
-    if (context.completedValue() < submitted) {
+    context.wait(signaled);
+    if (context.completedValue() < signaled) {
         throw std::runtime_error("D3D12 queue fence did not reach its submitted value");
     }
     if (descriptors.collectCompleted() != 1 ||
