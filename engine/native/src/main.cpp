@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
                 : std::filesystem::path("engine/native/shaders/buffer_uav_fill.hlsl");
             const auto verifiedElements = nullvi::runBufferUavComputeSmoke(
                 gpu.device(), shader);
-            std::cout << "NVC1 Dispatch -> structured-buffer UAV compute -> readback: "
+            std::cout << "NVC1 two-pass SRV -> UAV compute -> readback: "
                       << verifiedElements << " verified uint32 elements\n";
         } else if (resourceMode) {
             nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
