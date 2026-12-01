@@ -185,3 +185,7 @@ Pipeline qeydiyyatı əlavə olaraq GPU descriptor-table başlanğıc handle-ın
 
 
 Compute descriptor metadata-sı artıq hər slotun shader register və register space dəyərlərini saxlayır. Qeydiyyat mövcud root-table ABI qaydasını yoxlayır: yalnız register space 0, əvvəl t0-dan başlayan ardıcıl SRV slotları, sonra u0-dan başlayan ardıcıl UAV slotları. Mənfi smoke testi ilk SRV-ni t1-ə bağlayır və rədd edilməsini yoxlayır. Bu yoxlama host tərəfindən elan edilmiş table layout-unu pipeline-in root-table konvensiyası ilə müqayisə edir; hələ DXIL reflection deyil və kompilyasiya olunmuş shader bytecode-un həmin binding-lərdən həqiqətən istifadə etdiyini sübut etmir.
+
+### DXC shader reflection
+
+`ShaderCompiler` artıq DXC-dən həm DXIL faylını (`-Fo`), həm də compiler assembly listing faylını (`-Fc`) çıxarmağı tələb edir. Listing daxilindəki `Resource Bindings` cədvəli resource adı/tipi/formatı/dimension-u, register sinfi (`b`, `t`, `u`, `s`), register index-i, register space və binding sayına parse edilir. Reflection nəticəsi DXIL ilə birlikdə cache-lənir; əvvəlki yalnız-bytecode cache girişləri ilə qarışmaması üçün cache versiyası artırılıb. Parser testləri DXC daxili ID sütunu olan və olmayan cədvəlləri, dörd register sinfini, register space-i və səhv sətirləri yoxlayır. Bu, host shader üçün DXC HLSL/DXIL reflection listing-dir; Xbox shader container-lərini decode etmir, GTA VI shader semantikasını təsdiqləmir və Xbox shader-lərini translate etmir.
