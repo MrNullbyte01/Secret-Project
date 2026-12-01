@@ -95,6 +95,13 @@ void TiledResourceManager::ensureHealthyLocked() const {
     }
 }
 
+std::uint64_t TiledResourceManager::nextTouchLocked() {
+    if (touchClock_ == std::numeric_limits<std::uint64_t>::max()) {
+        throw std::overflow_error("Tiled-resource LRU clock overflowed.");
+    }
+    return ++touchClock_;
+}
+
 TiledResourceManager::TextureEntry&
 TiledResourceManager::requireTextureLocked(std::uint64_t id) {
     const auto it = textures_.find(id);
@@ -248,8 +255,9 @@ TileMappingResult TiledResourceManager::mapTile(
     }
 
     const std::uint32_t physicalTile = freeTiles_.back();
+    const auto lastTouch = nextTouchLocked();
     const auto inserted = entry.mappings.emplace(
-        key, TileBinding{tileX, tileY, physicalTile});
+        key, TileBinding{tileX, tileY, physicalTile, 0, lastTouch, 0});
     if (!inserted.second) {
         throw std::runtime_error("Failed to reserve tiled texture coordinate.");
     }
@@ -333,7 +341,8 @@ TileBatchMappingResult TiledResourceManager::mapTileRect(
             const auto x = startX + (i % width);
             const auto y = startY + (i / width);
             const auto result = entry.mappings.emplace(
-                keys[i], TileBinding{x, y, physicalTiles[i]});
+                keys[i], TileBinding{x, y, physicalTiles[i],
+                                     0, nextTouchLocked(), 0});
             if (!result.second) {
                 throw std::runtime_error("Failed to reserve a logical tile in the batch mapping.");
             }
@@ -707,6 +716,137 @@ std::uint64_t TiledResourceManager::unmapTileRect(
             PendingTileRelease{physicalTiles[i], fenceValue, resource});
     }
     return fenceValue;
+}
+
+void TiledResourceManager::markTileUsed(
+    std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY,
+    std::uint64_t fenceValue) {
+    if (fenceValue == 0) {
+        throw std::invalid_argument("Tile usage tracking requires a non-zero queue fence value.");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    if (fenceValue > nextFenceValue_) {
+        throw std::invalid_argument("Tile usage fence value has not been signaled by this manager's DIRECT queue.");
+    }
+    auto& entry = requireTextureLocked(textureId);
+    const auto it = entry.mappings.find(tileKey(tileX, tileY));
+    if (it == entry.mappings.end()) {
+        throw std::out_of_range("Cannot mark an unmapped logical tile as used.");
+    }
+    if (fenceValue < it->second.lastUseFenceValue) {
+        throw std::invalid_argument("Tile usage fence value cannot move backwards.");
+    }
+    const auto touch = nextTouchLocked();
+    it->second.lastUseFenceValue = fenceValue;
+    it->second.lastTouch = touch;
+}
+
+void TiledResourceManager::setTilePriority(
+    std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY,
+    std::uint32_t priority) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    const auto it = entry.mappings.find(tileKey(tileX, tileY));
+    if (it == entry.mappings.end()) {
+        throw std::out_of_range("Cannot set priority for an unmapped logical tile.");
+    }
+    const auto touch = nextTouchLocked();
+    it->second.priority = priority;
+    it->second.lastTouch = touch;
+}
+
+TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
+    std::uint64_t textureId, std::uint32_t maxTiles,
+    std::uint32_t maximumPriority) {
+    if (maxTiles == 0) {
+        throw std::invalid_argument("LRU tile eviction requires a non-zero tile count.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+
+    const UINT64 completed = mappingFence_->GetCompletedValue();
+    if (completed == std::numeric_limits<UINT64>::max()) {
+        return {};
+    }
+
+    struct Candidate {
+        std::uint64_t key{};
+        std::uint32_t priority{};
+        std::uint64_t lastTouch{};
+        std::uint32_t physicalTile{};
+        std::uint32_t x{};
+        std::uint32_t y{};
+    };
+    std::vector<Candidate> candidates;
+    candidates.reserve(entry.mappings.size());
+    for (const auto& [key, binding] : entry.mappings) {
+        const bool fenceComplete =
+            binding.lastUseFenceValue == 0 ||
+            binding.lastUseFenceValue <= completed;
+        if (binding.priority <= maximumPriority && fenceComplete) {
+            candidates.push_back(Candidate{
+                key, binding.priority, binding.lastTouch,
+                binding.physicalTile, binding.x, binding.y});
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+        [](const Candidate& a, const Candidate& b) {
+            if (a.priority != b.priority) return a.priority < b.priority;
+            if (a.lastTouch != b.lastTouch) return a.lastTouch < b.lastTouch;
+            return a.physicalTile < b.physicalTile;
+        });
+
+    const auto evictionCount = static_cast<UINT>(
+        std::min<std::size_t>(maxTiles, candidates.size()));
+    if (evictionCount == 0) {
+        return {};
+    }
+
+    pendingTileReleases_.reserve(
+        pendingTileReleases_.size() + evictionCount);
+    std::vector<D3D12_TILED_RESOURCE_COORDINATE> coordinates;
+    std::vector<D3D12_TILE_REGION_SIZE> regions;
+    coordinates.reserve(evictionCount);
+    regions.reserve(evictionCount);
+    for (UINT i = 0; i < evictionCount; ++i) {
+        D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+        coordinate.X = candidates[i].x;
+        coordinate.Y = candidates[i].y;
+        coordinate.Z = 0;
+        coordinate.Subresource = 0;
+        coordinates.push_back(coordinate);
+
+        D3D12_TILE_REGION_SIZE region{};
+        region.NumTiles = 1;
+        region.UseBox = TRUE;
+        region.Width = 1;
+        region.Height = 1;
+        region.Depth = 1;
+        regions.push_back(region);
+    }
+
+    const D3D12_TILE_RANGE_FLAGS rangeFlag = D3D12_TILE_RANGE_FLAG_NULL;
+    const UINT ignoredHeapOffset = 0;
+    const UINT rangeTileCount = evictionCount;
+    queue_->UpdateTileMappings(
+        entry.resource.Get(), evictionCount,
+        coordinates.data(), regions.data(), nullptr,
+        1, &rangeFlag, &ignoredHeapOffset, &rangeTileCount,
+        D3D12_TILE_MAPPING_FLAG_NONE);
+
+    const auto resource = entry.resource;
+    const auto fenceValue = signalQueueLocked();
+    for (UINT i = 0; i < evictionCount; ++i) {
+        entry.mappings.erase(candidates[i].key);
+        pendingTileReleases_.push_back(PendingTileRelease{
+            candidates[i].physicalTile, fenceValue, resource});
+    }
+
+    return TileEvictionResult{evictionCount, fenceValue};
 }
 
 std::uint64_t TiledResourceManager::destroyTexture(std::uint64_t textureId) {
