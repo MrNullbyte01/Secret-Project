@@ -308,6 +308,28 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error(
             "NVC1 registration accepted a Texture2D descriptor for a reflected buffer resource.");
     }
+    // Make reflection and descriptor metadata agree on Texture2D while the
+    // registered host object remains a buffer. This isolates the host-object
+    // dimension check from the shader/table reflection check above.
+    auto textureMetadataForBuffer = firstPassDescriptors;
+    for (auto& descriptor : textureMetadataForBuffer)
+        descriptor.dimension = GuestComputeDescriptorDimension::Texture2D;
+    auto textureReflectionForBuffer = pipeline.reflectedBindings;
+    for (auto& reflected : textureReflectionForBuffer)
+        reflected.dimension = "texture2d";
+    bool rejectedHostResourceDimensionMismatch = false;
+    try {
+        processor.registerComputePipeline(0x4e56020du, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
+            firstPassAccesses, textureMetadataForBuffer, textureReflectionForBuffer);
+    } catch (const std::invalid_argument&) {
+        rejectedHostResourceDimensionMismatch = true;
+    }
+    if (!rejectedHostResourceDimensionMismatch ||
+        processor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "NVC1 registration accepted Texture2D metadata for a registered D3D12 buffer.");
+    }
     auto wrongTypedBufferFormat = firstPassDescriptors;
     wrongTypedBufferFormat[0].typedBufferFormat = true;
     wrongTypedBufferFormat[0].wireFormat =
