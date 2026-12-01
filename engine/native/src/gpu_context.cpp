@@ -1,8 +1,11 @@
 #include "nullvi/gpu_context.hpp"
 #include <windows.h>
+#include <d3d12sdklayers.h>
 #include <stdexcept>
 #include <vector>
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 
 namespace nullvi {
 namespace {
@@ -10,6 +13,16 @@ namespace {
     throw std::runtime_error(std::string(what) + " failed (HRESULT " +
         std::to_string(static_cast<unsigned long>(hr)) + ")");
 }
+bool environmentFlag(const char* name) noexcept {
+    const char* value = std::getenv(name);
+    if (!value) return false;
+    return std::strcmp(value, "1") == 0 ||
+           std::strcmp(value, "true") == 0 ||
+           std::strcmp(value, "TRUE") == 0 ||
+           std::strcmp(value, "yes") == 0 ||
+           std::strcmp(value, "YES") == 0;
+}
+
 }
 
 std::string utf8(const std::wstring& value) {
@@ -24,8 +37,40 @@ std::string utf8(const std::wstring& value) {
 }
 
 void GpuContext::initialize() {
+    const bool requestGpuValidation =
+        environmentFlag("NULLVI_GPU_VALIDATION");
+    const bool requestDebugLayer =
+        environmentFlag("NULLVI_D3D12_DEBUG") || requestGpuValidation;
+
+    UINT factoryFlags = 0;
+    if (requestDebugLayer) {
+        Microsoft::WRL::ComPtr<ID3D12Debug> debugController;
+        HRESULT debugHr = D3D12GetDebugInterface(
+            IID_PPV_ARGS(&debugController));
+        if (FAILED(debugHr) || !debugController) {
+            throw std::runtime_error(
+                "D3D12 debug layer was requested but is unavailable. "
+                "Install the Windows Graphics Tools optional feature "
+                "or unset NULLVI_D3D12_DEBUG/NULLVI_GPU_VALIDATION.");
+        }
+        debugController->EnableDebugLayer();
+        factoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
+
+        if (requestGpuValidation) {
+            Microsoft::WRL::ComPtr<ID3D12Debug1> debugController1;
+            debugHr = debugController.As(&debugController1);
+            if (FAILED(debugHr) || !debugController1) {
+                throw std::runtime_error(
+                    "GPU-based validation was requested but ID3D12Debug1 "
+                    "is unavailable on this D3D12 runtime.");
+            }
+            debugController1->SetEnableGPUBasedValidation(TRUE);
+            debugController1->SetEnableSynchronizedCommandQueueValidation(TRUE);
+        }
+    }
+
     Microsoft::WRL::ComPtr<IDXGIFactory6> factory;
-    HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
+    HRESULT hr = CreateDXGIFactory2(factoryFlags, IID_PPV_ARGS(&factory));
     if (FAILED(hr)) fail("CreateDXGIFactory2", hr);
 
     Microsoft::WRL::ComPtr<IDXGIAdapter1> selected;
@@ -103,5 +148,17 @@ void GpuContext::initialize() {
     memory_.sharedBudgetBytes = shared.Budget;
     memory_.sharedUsageBytes = shared.CurrentUsage;
     plan_ = makeMemoryPlan(memory_);
+
+    debugLayerEnabled_ = requestDebugLayer;
+    gpuValidationEnabled_ = requestGpuValidation;
+    if (debugLayerEnabled_) {
+        Microsoft::WRL::ComPtr<ID3D12InfoQueue> infoQueue;
+        if (SUCCEEDED(device_.As(&infoQueue)) && infoQueue) {
+            (void)infoQueue->SetBreakOnSeverity(
+                D3D12_MESSAGE_SEVERITY_CORRUPTION, TRUE);
+            (void)infoQueue->SetBreakOnSeverity(
+                D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
+        }
+    }
 }
 }
