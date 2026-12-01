@@ -75,8 +75,9 @@ public:
                                  ID3D12RootSignature* rootSignature,
                                  ID3D12DescriptorHeap* descriptorHeap,
                                  D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable,
-                                 std::span<const GuestComputeResourceAccess> resourceAccesses = {},
-                                 std::span<const GuestComputeDescriptorBinding> descriptorBindings,\n                                 std::span<const ShaderResourceBinding> reflectedBindings);
+                                 std::span<const GuestComputeResourceAccess> resourceAccesses,
+                                 std::span<const GuestComputeDescriptorBinding> descriptorBindings,
+                                 std::span<const ShaderResourceBinding> reflectedBindings);
     bool unregisterComputePipeline(std::uint32_t pipelineId) noexcept;
 
     // Preflights all packet IDs and barrier before-states before recording.
