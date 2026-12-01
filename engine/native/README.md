@@ -20,6 +20,7 @@ This is the independently authored Windows graphics/host subsystem of NULL-VI. I
 - DXC command-line HLSL-to-DXIL compilation and SHA-256 content-addressed shader cache using Windows CNG.
 - Diagnostic D3D12 root-signature and graphics Pipeline State Object creation.
 - A per-subresource D3D12 resource-state tracker that retains registered resources, emits transition barriers only when states differ, handles mixed subresource states, and emits resource-specific or global UAV barriers.
+- A batch Texture2D view translator that validates mixed SRV/UAV guest descriptors before allocation, then writes them into one contiguous shader-visible descriptor range while retaining each backing resource.
 - Actual off-screen triangle draw, command-queue submission, fence synchronization and CPU readback validation.
 - Unit tests for memory policy and exhausted-budget behavior.
 
