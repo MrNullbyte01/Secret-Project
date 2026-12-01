@@ -67,18 +67,24 @@ void GpuCommandContext::markTileUse(
 
 void GpuCommandContext::retireDescriptor(
     DescriptorAllocation&& allocation, std::uint64_t submissionFenceValue) {
-    if (!queue_.isSubmitted(submissionFenceValue)) {
+    // Serialize the fence check with submit() so no later command list can
+    // race in and reuse the descriptor after its release has been scheduled.
+    auto submissionLock = queue_.lockSubmissionTimeline();
+    if (submissionFenceValue == 0 ||
+        submissionFenceValue != queue_.lastSubmittedValueLocked()) {
         throw std::invalid_argument(
-            "Descriptor retirement requires a fence value submitted by this command context");
+            "Descriptor retirement requires the latest submitted fence of this command context");
     }
     allocation.retireAfter(queue_.fence(), submissionFenceValue);
 }
 
 void GpuCommandContext::retirePlacedAllocation(
     PlacedAllocation&& allocation, std::uint64_t submissionFenceValue) {
-    if (!queue_.isSubmitted(submissionFenceValue)) {
+    auto submissionLock = queue_.lockSubmissionTimeline();
+    if (submissionFenceValue == 0 ||
+        submissionFenceValue != queue_.lastSubmittedValueLocked()) {
         throw std::invalid_argument(
-            "Placed allocation retirement requires a fence value submitted by this command context");
+            "Placed allocation retirement requires the latest submitted fence of this command context");
     }
     allocation.retireAfter(queue_.fence(), submissionFenceValue);
 }
@@ -86,9 +92,11 @@ void GpuCommandContext::retirePlacedAllocation(
 void GpuCommandContext::unmapGpuVaAndRetire(
     GpuVirtualAddressSpace& addressSpace, std::uint64_t guestBase,
     PlacedAllocation& allocation, std::uint64_t submissionFenceValue) {
-    if (!queue_.isSubmitted(submissionFenceValue)) {
+    auto submissionLock = queue_.lockSubmissionTimeline();
+    if (submissionFenceValue == 0 ||
+        submissionFenceValue != queue_.lastSubmittedValueLocked()) {
         throw std::invalid_argument(
-            "GPU VA retirement requires a fence value submitted by this command context");
+            "GPU VA retirement requires the latest submitted fence of this command context");
     }
     addressSpace.unmapAndRetire(
         guestBase, allocation, queue_.fence(), submissionFenceValue);
