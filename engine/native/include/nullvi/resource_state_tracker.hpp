@@ -31,14 +31,13 @@ public:
     D3D12_RESOURCE_STATES state(ID3D12Resource* resource,
                                 UINT subresource = 0) const;
     std::size_t trackedResourceCount() const noexcept;
+    static UINT subresourceCount(ID3D12Resource* resource);
 
 private:
     struct Entry {
         Microsoft::WRL::ComPtr<ID3D12Resource> resource;
         std::vector<D3D12_RESOURCE_STATES> subresourceStates;
     };
-
-    static UINT subresourceCount(ID3D12Resource* resource);
 
     mutable std::mutex mutex_;
     std::unordered_map<ID3D12Resource*, Entry> resources_;
