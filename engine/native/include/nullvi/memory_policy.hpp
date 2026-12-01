@@ -21,8 +21,8 @@ struct MemoryPlan {
 // budget. It never treats shared system RAM as dedicated VRAM.
 MemoryPlan makeMemoryPlan(const GpuMemorySnapshot& snapshot) noexcept;
 
-// Returns true only when an allocation fits both the dynamic per-class budget
-// and the hard process ceiling after accounting for already-live allocations.
+// Returns true when the new request fits the currently available dynamic
+// headroom and live+request remains under the aggregate hard process ceiling.
 // Subtraction-based comparisons avoid unsigned overflow.
 bool fitsAllocationBudget(std::uint64_t liveBytes,
                           std::uint64_t requestBytes,
