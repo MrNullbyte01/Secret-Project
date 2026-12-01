@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
 
       - name: Configure native D3D12 host
         run: cmake -S engine/native -B engine/native/build -A x64
@@ -24,7 +24,7 @@ jobs:
       - name: Build native D3D12 host
         run: cmake --build engine/native/build --config Release --parallel
 
-      - name: Test native VRAM policy
+      - name: Run native allocator and VRAM tests
         run: ctest --test-dir engine/native/build -C Release --output-on-failure
 
       - uses: dtolnay/rust-toolchain@stable
@@ -42,14 +42,6 @@ jobs:
       - name: Build NULL-VI supervisor
         run: cargo build --release --manifest-path engine/nullvi/Cargo.toml
 
-      - name: Build pinned Xbox compatibility runtime and shader translator
-        working-directory: engine/vendor/vice-tay
-        run: cargo build --locked --release -p vice-tay
-
-      - name: Test upstream shader translation and PE inspection
-        working-directory: engine/vendor/vice-tay
-        run: cargo test --locked -p vice-tay-core -p vice-tay-shader
-
       - name: Assemble Windows x64 engine bundle
         shell: pwsh
         run: |
@@ -57,7 +49,6 @@ jobs:
           New-Item -ItemType Directory -Force artifacts/engine/native/shaders | Out-Null
           Copy-Item engine/native/build/Release/nullvi-host.exe artifacts/
           Copy-Item engine/nullvi/target/release/nullvi.exe artifacts/
-          Copy-Item engine/vendor/vice-tay/target/release/vice-tay.exe artifacts/
           Copy-Item engine/native/shaders/*.hlsl artifacts/engine/native/shaders/
 
       - uses: actions/upload-artifact@v4
