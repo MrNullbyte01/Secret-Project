@@ -924,6 +924,21 @@ int main(int argc, char** argv) {
                     "Texture3D box mapping corrupted tile-pool accounting.");
             }
 
+            bool duplicateBoxRejected = false;
+            try {
+                (void)tiled.mapTileBox3D(
+                    TextureId, 0, 0, 0, boxWidth, boxHeight, boxDepth);
+            } catch (const std::exception&) {
+                duplicateBoxRejected = true;
+            }
+            const auto afterDuplicateBoxStats = tiled.stats();
+            if (!duplicateBoxRejected ||
+                afterDuplicateBoxStats.mappedTiles != boxTileCount ||
+                afterDuplicateBoxStats.freeTiles != TileCapacity - boxTileCount) {
+                throw std::runtime_error(
+                    "Overlapping Texture3D box mapping changed allocator state.");
+            }
+
             bool boxOverlapRejected = false;
             try {
                 (void)tiled.mapTile3D(TextureId, 0, 0, 0);
