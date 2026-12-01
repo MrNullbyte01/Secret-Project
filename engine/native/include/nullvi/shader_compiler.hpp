@@ -1,11 +1,14 @@
 #pragma once
+#include "nullvi/dxil_reflection.hpp"
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace nullvi {
 struct ShaderCompileResult {
     std::filesystem::path bytecode;
     bool cacheHit{};
+    std::vector<ShaderResourceBinding> resources;
 };
 
 // Uses Microsoft's DXC command-line compiler (DXIL). No shader translation is
