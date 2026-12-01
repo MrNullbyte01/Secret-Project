@@ -171,3 +171,6 @@ NVC1 packet size is now 24 bytes and the ABI adds a `Dispatch` opcode. The packe
 
 
 The structured-buffer UAV smoke resolves its descriptor through a mapped guest GPU virtual address, validates the full element range against that mapping, and rejects an overrun before allocating a descriptor. The translated view targets the mapped host D3D12 buffer; NVD1 remains a NULL-VI-owned host ABI, not an Xbox descriptor format.
+
+
+Buffer descriptor tables: `GuestDescriptorTable::createBufferViewTable()` translates 1–64 NVD1 buffer SRV/UAV descriptors into one contiguous shader-visible CBV/SRV/UAV range. It validates every resource ID, buffer dimension, element range, stride/format and UAV resource flag before reserving any descriptor slots. This is an internal host-side descriptor-table utility; it does not parse Xbox descriptor memory.
