@@ -1,4 +1,5 @@
 #include "nullvi/render_probe.hpp"
+#include "nullvi/gpu_command_context.hpp"
 #include "nullvi/pipeline.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include <windows.h>
@@ -17,13 +18,6 @@ constexpr UINT kHeight = 128;
     throw std::runtime_error(std::string(what) + " failed (HRESULT " +
         std::to_string(static_cast<unsigned long>(hr)) + ")");
 }
-
-struct EventGuard {
-    HANDLE value{};
-    ~EventGuard() {
-        if (value) CloseHandle(value);
-    }
-};
 
 D3D12_HEAP_PROPERTIES heapProperties(D3D12_HEAP_TYPE type) {
     D3D12_HEAP_PROPERTIES properties{};
@@ -121,15 +115,10 @@ std::uint64_t renderDiagnosticTriangle(
         fail("CreateCommittedResource(readback)", hr);
     }
 
-    D3D12_COMMAND_QUEUE_DESC queueDesc{};
-    queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    queueDesc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
-    queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-    Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
-    hr = device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue));
-    if (FAILED(hr)) {
-        fail("CreateCommandQueue", hr);
-    }
+    GpuCommandContext context;
+    context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
+    context.states().registerResource(target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+    context.states().registerResource(readback.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
 
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
     hr = device->CreateCommandAllocator(
@@ -167,13 +156,8 @@ std::uint64_t renderDiagnosticTriangle(
     commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     commands->DrawInstanced(3, 1, 0, 0);
 
-    D3D12_RESOURCE_BARRIER barrier{};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.pResource = target.Get();
-    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    commands->ResourceBarrier(1, &barrier);
+    context.states().transitionAll(
+        commands.Get(), target.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
 
     D3D12_TEXTURE_COPY_LOCATION destination{};
     destination.pResource = readback.Get();
@@ -190,53 +174,11 @@ std::uint64_t renderDiagnosticTriangle(
         fail("Close command list", hr);
     }
 
-    Microsoft::WRL::ComPtr<ID3D12Fence> fence;
-    hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
-    if (FAILED(hr)) {
-        fail("CreateFence", hr);
-    }
-
     ID3D12CommandList* submitted[] = {commands.Get()};
-    queue->ExecuteCommandLists(1, submitted);
-    constexpr UINT64 fenceValue = 1;
-    hr = queue->Signal(fence.Get(), fenceValue);
-    if (FAILED(hr)) {
-        fail("ID3D12CommandQueue::Signal", hr);
-    }
-
-    EventGuard event{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
-    if (!event.value) {
-        throw std::runtime_error("CreateEventW failed while waiting for GPU");
-    }
-    const UINT64 completedBeforeWait = fence->GetCompletedValue();
-    if (completedBeforeWait == UINT64_MAX) {
-        fail("D3D12 device removed before fence completion",
-             device->GetDeviceRemovedReason());
-    }
-    if (completedBeforeWait < fenceValue) {
-        hr = fence->SetEventOnCompletion(fenceValue, event.value);
-        if (FAILED(hr)) {
-            fail("ID3D12Fence::SetEventOnCompletion", hr);
-        }
-        // Never leave a diagnostic run blocked forever if the driver hangs.
-        constexpr DWORD kGpuWaitTimeoutMs = 30000;
-        const DWORD wait = WaitForSingleObject(event.value, kGpuWaitTimeoutMs);
-        if (wait == WAIT_TIMEOUT) {
-            const HRESULT removed = device->GetDeviceRemovedReason();
-            if (FAILED(removed)) {
-                fail("D3D12 device removed while waiting for GPU", removed);
-            }
-            throw std::runtime_error(
-                "Timed out after 30 seconds waiting for the D3D12 render fence");
-        }
-        if (wait != WAIT_OBJECT_0) {
-            throw std::runtime_error(
-                "WaitForSingleObject failed while waiting for D3D12 GPU fence");
-        }
-    }
-    if (fence->GetCompletedValue() < fenceValue) {
-        fail("D3D12 fence did not complete",
-             device->GetDeviceRemovedReason());
+    const std::uint64_t fenceValue = context.submit(submitted, 1);
+    context.wait(fenceValue, 30000);
+    if (context.completedValue() < fenceValue) {
+        throw std::runtime_error("D3D12 queue fence did not reach its submitted value");
     }
 
     D3D12_RANGE readRange{0, static_cast<SIZE_T>(totalBytes)};
