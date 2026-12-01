@@ -1,0 +1,114 @@
+#include "nullvi/gpu_queue.hpp"
+
+#include <windows.h>
+#include <stdexcept>
+#include <string>
+
+namespace nullvi {
+namespace {
+[[noreturn]] void fail(const char* operation, HRESULT hr) {
+    throw std::runtime_error(std::string(operation) + " failed (HRESULT " +
+        std::to_string(static_cast<unsigned long>(hr)) + ")");
+}
+}
+
+GpuQueue::~GpuQueue() {
+    if (event_) {
+        CloseHandle(static_cast<HANDLE>(event_));
+        event_ = nullptr;
+    }
+}
+
+void GpuQueue::initialize(ID3D12Device* device, D3D12_COMMAND_LIST_TYPE type) {
+    if (!device) throw std::invalid_argument("D3D12 device pointer is null");
+    if (queue_ || fence_ || event_) {
+        throw std::logic_error("GpuQueue is already initialized");
+    }
+
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    desc.Type = type;
+    desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+    desc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
+    desc.NodeMask = 0;
+
+    HRESULT hr = device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue_));
+    if (FAILED(hr)) fail("CreateCommandQueue", hr);
+    hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_));
+    if (FAILED(hr)) fail("CreateFence", hr);
+
+    HANDLE eventHandle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!eventHandle) {
+        throw std::runtime_error("CreateEventW failed for D3D12 fence wait");
+    }
+    event_ = eventHandle;
+    device_ = device;
+}
+
+std::uint64_t GpuQueue::submit(ID3D12CommandList* const* commandLists,
+                               std::uint32_t count) {
+    if (!queue_ || !fence_) throw std::logic_error("GpuQueue is not initialized");
+    if (!commandLists || count == 0) {
+        throw std::invalid_argument("GpuQueue submit requires at least one command list");
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (!commandLists[i]) {
+            throw std::invalid_argument("GpuQueue submit received a null command list");
+        }
+    }
+
+    std::lock_guard lock(submitMutex_);
+    const std::uint64_t value = nextFenceValue_;
+    if (value == UINT64_MAX) {
+        throw std::overflow_error("D3D12 queue fence timeline exhausted");
+    }
+    queue_->ExecuteCommandLists(count, commandLists);
+    const HRESULT hr = queue_->Signal(fence_.Get(), value);
+    if (FAILED(hr)) fail("ID3D12CommandQueue::Signal", hr);
+    ++nextFenceValue_;
+    return value;
+}
+
+void GpuQueue::wait(std::uint64_t fenceValue) {
+    if (!queue_ || !fence_ || !event_) {
+        throw std::logic_error("GpuQueue is not initialized");
+    }
+    if (fenceValue == 0) return;
+
+    std::lock_guard lock(waitMutex_);
+    const std::uint64_t completed = fence_->GetCompletedValue();
+    if (completed == UINT64_MAX) {
+        fail("D3D12 device removed while waiting", device_->GetDeviceRemovedReason());
+    }
+    if (completed >= fenceValue) return;
+
+    HRESULT hr = fence_->SetEventOnCompletion(
+        fenceValue, static_cast<HANDLE>(event_));
+    if (FAILED(hr)) fail("ID3D12Fence::SetEventOnCompletion", hr);
+
+    const DWORD result = WaitForSingleObject(static_cast<HANDLE>(event_), INFINITE);
+    if (result != WAIT_OBJECT_0) {
+        throw std::runtime_error("WaitForSingleObject failed for D3D12 fence");
+    }
+    if (fence_->GetCompletedValue() == UINT64_MAX) {
+        fail("D3D12 device removed after fence wait", device_->GetDeviceRemovedReason());
+    }
+}
+
+std::uint64_t GpuQueue::completedValue() const {
+    if (!fence_) throw std::logic_error("GpuQueue is not initialized");
+    const std::uint64_t value = fence_->GetCompletedValue();
+    if (value == UINT64_MAX) {
+        fail("D3D12 device removed while querying fence", device_->GetDeviceRemovedReason());
+    }
+    return value;
+}
+
+bool GpuQueue::isComplete(std::uint64_t fenceValue) const {
+    return fenceValue == 0 || completedValue() >= fenceValue;
+}
+
+HRESULT GpuQueue::deviceRemovedReason() const noexcept {
+    return device_ ? device_->GetDeviceRemovedReason() : E_POINTER;
+}
+
+} // namespace nullvi
