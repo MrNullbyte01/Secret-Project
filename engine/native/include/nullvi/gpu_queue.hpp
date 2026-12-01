@@ -22,7 +22,7 @@ public:
                     D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT);
     std::uint64_t submit(ID3D12CommandList* const* commandLists,
                          std::uint32_t count);
-    void wait(std::uint64_t fenceValue);
+    void wait(std::uint64_t fenceValue, std::uint32_t timeoutMs = 30000);
     std::uint64_t completedValue() const;
     bool isComplete(std::uint64_t fenceValue) const;
     bool isSubmitted(std::uint64_t fenceValue) const;
