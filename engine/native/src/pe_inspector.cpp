@@ -382,8 +382,7 @@ std::string to_json(const ImageInfo& im) {
         out << (i==0 ? "\n" : ",\n")
             << "    {\"ordinal\": " << e.ordinal
             << ", \"rva\": \"" << hex(e.rva) << "\", \"name\": \"" << escape(e.name)
-            << "\", \"forwarder\": \"" << escape(e.forwarder) << "\"}"
-            << "\\", \\"forwarder\\": \\"" << escape(e.forwarder) << "\\"}";
+            << "\", \"forwarder\": \"" << escape(e.forwarder) << "\"}";
     }
     if (!im.exports.empty()) out << "\n  ";
     out << "],\n  \"sections\": [";
