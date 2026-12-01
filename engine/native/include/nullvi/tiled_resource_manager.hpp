@@ -28,6 +28,11 @@ struct TileMappingResult {
     std::uint64_t mappingFenceValue{};
 };
 
+struct TileBatchMappingResult {
+    std::vector<std::uint32_t> physicalTiles;
+    std::uint64_t mappingFenceValue{};
+};
+
 struct TiledResourceStats {
     std::uint32_t tiledResourceTier{};
     std::uint32_t tileCapacity{};
@@ -63,6 +68,15 @@ public:
     std::uint64_t unmapTile(std::uint64_t textureId,
                             std::uint32_t tileX, std::uint32_t tileY);
 
+    // Map/unmap a rectangular tile region with one UpdateTileMappings call.
+    // Physical slots may be non-contiguous; the result lists them in row-major order.
+    TileBatchMappingResult mapTileRect(std::uint64_t textureId,
+                                       std::uint32_t startX, std::uint32_t startY,
+                                       std::uint32_t width, std::uint32_t height);
+    std::uint64_t unmapTileRect(std::uint64_t textureId,
+                                std::uint32_t startX, std::uint32_t startY,
+                                std::uint32_t width, std::uint32_t height);
+
     // The command list must use COPY_DEST for upload and COPY_SOURCE for readback
     // on the tiled resource. The buffer must have the matching copy state.
     // BufferStartOffsetInBytes must be 64 KiB aligned and cover one full tile.
@@ -74,6 +88,18 @@ public:
                           std::uint64_t textureId, std::uint32_t tileX,
                           std::uint32_t tileY, ID3D12Resource* buffer,
                           std::uint64_t bufferOffsetBytes);
+    void copyTileRectFromBuffer(ID3D12GraphicsCommandList* commandList,
+                                std::uint64_t textureId,
+                                std::uint32_t startX, std::uint32_t startY,
+                                std::uint32_t width, std::uint32_t height,
+                                ID3D12Resource* buffer,
+                                std::uint64_t bufferOffsetBytes);
+    void copyTileRectToBuffer(ID3D12GraphicsCommandList* commandList,
+                              std::uint64_t textureId,
+                              std::uint32_t startX, std::uint32_t startY,
+                              std::uint32_t width, std::uint32_t height,
+                              ID3D12Resource* buffer,
+                              std::uint64_t bufferOffsetBytes);
 
     // Signal after command lists submitted to this same queue; the resulting
     // value can be passed to waitForFence() or mark the pageable heap as used.
