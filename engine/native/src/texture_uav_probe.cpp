@@ -349,7 +349,7 @@ std::uint64_t runTextureUavComputeSmoke(
         multiMipProbe.Get(), D3D12_RESOURCE_STATE_COMMON);
     if (stateTracker.trackedResourceCount() != 4) {
         throw std::runtime_error(
-            "ResourceStateTracker did not retain all three probe textures.");
+            "ResourceStateTracker did not retain all four probe resources.");
     }
 
     bool invalidUavBarrierRejected = false;
