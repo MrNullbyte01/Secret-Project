@@ -250,6 +250,11 @@ int main(int argc, char** argv) {
                 gpu.device(), gpu.adapter(), queue.Get(), TileCapacity);
             const auto info = tiled.createTexture2D(
                 1001, 512, 512, DXGI_FORMAT_R8G8B8A8_UNORM);
+            nullvi::ResidencyManager tileResidency(
+                gpu.device(), gpu.adapter(), 75);
+            const auto tileHeapBytes = tiled.stats().heapBytes;
+            tileResidency.registerPageable(
+                9001, tiled.pageableHeap(), tileHeapBytes, 10, true);
             if (info.totalTiles == 0 || info.tilesWide < 3 ||
                 info.tilesHigh == 0 || info.tileWidthTexels == 0 ||
                 info.tileHeightTexels == 0) {
@@ -258,6 +263,7 @@ int main(int argc, char** argv) {
 
             const auto first = tiled.mapTile(1001, 0, 0);
             const auto second = tiled.mapTile(1001, 1, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(), second.mappingFenceValue);
             if (first.physicalTile == second.physicalTile) {
                 throw std::runtime_error("Tile allocator returned the same physical tile twice.");
             }
@@ -272,6 +278,7 @@ int main(int argc, char** argv) {
             }
 
             const auto unmapFence = tiled.unmapTile(1001, 0, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(), unmapFence);
             auto beforeCollect = tiled.stats();
             if (beforeCollect.freeTiles != TileCapacity - 2 ||
                 beforeCollect.pendingTileReleases != 1 ||
@@ -286,11 +293,13 @@ int main(int argc, char** argv) {
             }
 
             const auto reused = tiled.mapTile(1001, 2, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(), reused.mappingFenceValue);
             if (reused.physicalTile != first.physicalTile) {
                 throw std::runtime_error("Completed tiled-resource tile slot was not reused.");
             }
 
             const auto destroyFence = tiled.destroyTexture(1001);
+            tileResidency.markUsed(9001, tiled.mappingFence(), destroyFence);
             auto beforeDestroyCollect = tiled.stats();
             if (beforeDestroyCollect.liveTextures != 0 ||
                 beforeDestroyCollect.mappedTiles != 0 ||
@@ -312,6 +321,11 @@ int main(int argc, char** argv) {
                 finalStats.poisoned) {
                 throw std::runtime_error("Tiled resource pool did not return to its initial state.");
             }
+            if (!tileResidency.evict(9001) || tileResidency.isResident(9001) ||
+                !tileResidency.makeResident(9001) || !tileResidency.isResident(9001)) {
+                throw std::runtime_error("Tiled-resource heap could not be evicted and made resident again.");
+            }
+            tileResidency.unregisterPageable(9001);
             std::cout << "D3D12 reserved 2D texture, 64 KiB tile mapping, deferred unmap and tile-slot reuse: OK\n";
         } else if (residencyMode) {
             constexpr std::uint64_t MiBBytes = 1024ull * 1024ull;
