@@ -359,6 +359,8 @@ int main(int argc, char** argv) {
             constexpr std::uint32_t CopyBytes = 4096;
             constexpr std::uint32_t SourceId = 8101;
             constexpr std::uint32_t DestinationId = 8102;
+            constexpr std::uint64_t SourceGuestVa = 0x0000001200000000ull;
+            constexpr std::uint64_t DestinationGuestVa = 0x0000003400000000ull;
 
             auto createBuffer = [&](D3D12_HEAP_TYPE heapType,
                                     D3D12_RESOURCE_STATES initialState) {
@@ -416,6 +418,8 @@ int main(int argc, char** argv) {
             nullvi::GuestCommandProcessor processor;
             processor.registerResource(SourceId, source.Get());
             processor.registerResource(DestinationId, destination.Get());
+            processor.mapGuestBufferAddress(SourceId, SourceGuestVa, 0, CopyBytes);
+            processor.mapGuestBufferAddress(DestinationId, DestinationGuestVa, 0, CopyBytes);
 
             std::vector<std::byte> stream(
                 nullvi::GuestCommandStreamHeaderBytes + nullvi::GuestCommandPacketBytes);
@@ -436,11 +440,11 @@ int main(int argc, char** argv) {
             write32(8, 1);
             write32(12, static_cast<std::uint32_t>(nullvi::GuestCommandPacketBytes));
             const auto packet = nullvi::GuestCommandStreamHeaderBytes;
-            write16(packet, static_cast<std::uint16_t>(nullvi::GuestCommandOpcode::CopyBuffer));
-            write32(packet + 4, SourceId);
-            write32(packet + 8, DestinationId);
-            write32(packet + 12, 0);
-            write32(packet + 16, 0);
+            write16(packet, static_cast<std::uint16_t>(nullvi::GuestCommandOpcode::CopyBufferVa));
+            write32(packet + 4, static_cast<std::uint32_t>(SourceGuestVa));
+            write32(packet + 8, static_cast<std::uint32_t>(SourceGuestVa >> 32));
+            write32(packet + 12, static_cast<std::uint32_t>(DestinationGuestVa));
+            write32(packet + 16, static_cast<std::uint32_t>(DestinationGuestVa >> 32));
             write32(packet + 20, CopyBytes);
 
             Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
@@ -476,7 +480,7 @@ int main(int argc, char** argv) {
             if (!matches)
                 throw std::runtime_error("NVC1 CopyBuffer GPU readback did not match the uploaded source bytes.");
 
-            std::cout << "NVC1 CopyBuffer command -> D3D12 CopyBufferRegion -> GPU readback: "
+            std::cout << "NVC1 64-bit guest VA copy -> D3D12 CopyBufferRegion -> GPU readback: "
                       << CopyBytes << " bytes verified\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
