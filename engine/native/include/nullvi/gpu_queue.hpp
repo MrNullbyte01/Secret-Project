@@ -34,6 +34,7 @@ public:
     ID3D12CommandQueue* queue() const noexcept { return queue_.Get(); }
     ID3D12Fence* fence() const noexcept { return fence_.Get(); }
     HRESULT deviceRemovedReason() const noexcept;
+    D3D12_COMMAND_LIST_TYPE type() const noexcept { return type_; }
 
 private:
     friend class UploadRing;
@@ -45,6 +46,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Fence> fence_;
     void* event_{};
     std::uint64_t nextFenceValue_{1};
+    D3D12_COMMAND_LIST_TYPE type_{D3D12_COMMAND_LIST_TYPE_DIRECT};
     mutable std::mutex submitMutex_;
     mutable std::mutex waitMutex_;
 };
