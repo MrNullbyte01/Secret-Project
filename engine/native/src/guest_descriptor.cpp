@@ -244,8 +244,8 @@ GuestTexture3DDescriptor decodeGuestTexture3DDescriptor(
         throw std::invalid_argument("Guest Texture3D descriptor version is unsupported.");
 
     const auto kindValue = std::to_integer<std::uint8_t>(bytes[6]);
-    if (kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::SrvTexture2D) &&
-        kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::UavTexture2D))
+    if (kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::SrvTexture3D) &&
+        kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::UavTexture3D))
         throw std::invalid_argument("Guest Texture3D descriptor kind must be an SRV or UAV.");
     if (std::to_integer<std::uint8_t>(bytes[7]) !=
         static_cast<std::uint8_t>(GuestTextureViewDimension::Texture3D))
@@ -257,7 +257,7 @@ GuestTexture3DDescriptor decodeGuestTexture3DDescriptor(
     result.resourceId = readU32(bytes, 12);
     result.mostDetailedMip = readU32(bytes, 16);
     result.mipLevels = readU32(bytes, 20);
-    if (result.kind == GuestDescriptorKind::SrvTexture2D) {
+    if (result.kind == GuestDescriptorKind::SrvTexture3D) {
         if (readU32(bytes, 24) != 0 || readU32(bytes, 28) != 0)
             throw std::invalid_argument("Guest Texture3D SRV reserved W-slice fields must be zero.");
         result.firstWSlice = 0;
@@ -1011,7 +1011,7 @@ DescriptorAllocation GuestDescriptorTable::createTexture3DSrv(
     std::span<const std::byte> wireDescriptor,
     DescriptorHeapArena& destinationHeap) const {
     const auto guest = decodeGuestTexture3DDescriptor(wireDescriptor);
-    if (guest.kind != GuestDescriptorKind::SrvTexture2D)
+    if (guest.kind != GuestDescriptorKind::SrvTexture3D)
         throw std::invalid_argument("Texture3D SRV creation received a non-SRV descriptor.");
 
     ResourceEntry entry{};
@@ -1054,7 +1054,7 @@ DescriptorAllocation GuestDescriptorTable::createTexture3DUav(
     std::span<const std::byte> wireDescriptor,
     DescriptorHeapArena& destinationHeap) const {
     const auto guest = decodeGuestTexture3DDescriptor(wireDescriptor);
-    if (guest.kind != GuestDescriptorKind::UavTexture2D)
+    if (guest.kind != GuestDescriptorKind::UavTexture3D)
         throw std::invalid_argument("Texture3D UAV creation received a non-UAV descriptor.");
 
     ResourceEntry entry{};
