@@ -115,6 +115,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--va-smoke";
         const bool nvc1VaMode =
             argc >= 2 && std::string(argv[1]) == "--nvc1-va-smoke";
+        const bool nvc1CopyMode =
+            argc >= 2 && std::string(argv[1]) == "--nvc1-copy-smoke";
         const bool vaDeferredMode =
             argc >= 2 && std::string(argv[1]) == "--va-deferred-release-smoke";
         const bool residencyMode =
@@ -353,6 +355,129 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("NVC1 guest VA placed allocation was not reclaimed after its queue fence.");
             }
             std::cout << "NVC1 resource ID -> guest GPU VA translation, lifetime guard and fence-deferred release: OK\n";
+        } else if (nvc1CopyMode) {
+            constexpr std::uint32_t CopyBytes = 4096;
+            constexpr std::uint32_t SourceId = 8101;
+            constexpr std::uint32_t DestinationId = 8102;
+
+            auto createBuffer = [&](D3D12_HEAP_TYPE heapType,
+                                    D3D12_RESOURCE_STATES initialState) {
+                D3D12_HEAP_PROPERTIES heap{};
+                heap.Type = heapType;
+                heap.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+                heap.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+                heap.CreationNodeMask = 1;
+                heap.VisibleNodeMask = 1;
+                D3D12_RESOURCE_DESC desc{};
+                desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                desc.Width = CopyBytes;
+                desc.Height = 1;
+                desc.DepthOrArraySize = 1;
+                desc.MipLevels = 1;
+                desc.SampleDesc.Count = 1;
+                desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+                const HRESULT createHr = gpu.device()->CreateCommittedResource(
+                    &heap, D3D12_HEAP_FLAG_NONE, &desc, initialState, nullptr,
+                    IID_PPV_ARGS(&resource));
+                if (FAILED(createHr))
+                    throw std::runtime_error("NVC1 CopyBuffer smoke resource allocation failed.");
+                return resource;
+            };
+
+            auto upload = createBuffer(D3D12_HEAP_TYPE_UPLOAD,
+                                       D3D12_RESOURCE_STATE_GENERIC_READ);
+            auto source = createBuffer(D3D12_HEAP_TYPE_DEFAULT,
+                                       D3D12_RESOURCE_STATE_COPY_DEST);
+            auto destination = createBuffer(D3D12_HEAP_TYPE_DEFAULT,
+                                            D3D12_RESOURCE_STATE_COPY_DEST);
+            auto readback = createBuffer(D3D12_HEAP_TYPE_READBACK,
+                                         D3D12_RESOURCE_STATE_COPY_DEST);
+
+            std::array<std::byte, CopyBytes> expected{};
+            for (std::uint32_t i = 0; i < CopyBytes; ++i)
+                expected[i] = static_cast<std::byte>((i * 37u + 11u) & 0xffu);
+            void* uploadData = nullptr;
+            D3D12_RANGE noRead{0, 0};
+            HRESULT hr = upload->Map(0, &noRead, &uploadData);
+            if (FAILED(hr) || !uploadData)
+                throw std::runtime_error("NVC1 CopyBuffer smoke upload map failed.");
+            std::memcpy(uploadData, expected.data(), expected.size());
+            D3D12_RANGE uploadWritten{0, CopyBytes};
+            upload->Unmap(0, &uploadWritten);
+
+            nullvi::GpuCommandContext context;
+            context.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+            nullvi::ResourceStateTracker& states = context.states();
+            states.registerResource(source.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+            states.registerResource(destination.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+            states.registerResource(readback.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+
+            nullvi::GuestCommandProcessor processor;
+            processor.registerResource(SourceId, source.Get());
+            processor.registerResource(DestinationId, destination.Get());
+
+            std::vector<std::byte> stream(
+                nullvi::GuestCommandStreamHeaderBytes + nullvi::GuestCommandPacketBytes);
+            auto write16 = [&](std::size_t offset, std::uint16_t value) {
+                stream[offset] = static_cast<std::byte>(value & 0xffu);
+                stream[offset + 1] = static_cast<std::byte>((value >> 8) & 0xffu);
+            };
+            auto write32 = [&](std::size_t offset, std::uint32_t value) {
+                for (unsigned i = 0; i < 4; ++i)
+                    stream[offset + i] = static_cast<std::byte>((value >> (i * 8)) & 0xffu);
+            };
+            stream[0] = std::byte{'N'};
+            stream[1] = std::byte{'V'};
+            stream[2] = std::byte{'C'};
+            stream[3] = std::byte{'1'};
+            write16(4, nullvi::GuestCommandStreamVersion);
+            write16(6, static_cast<std::uint16_t>(nullvi::GuestCommandStreamHeaderBytes));
+            write32(8, 1);
+            write32(12, static_cast<std::uint32_t>(nullvi::GuestCommandPacketBytes));
+            const auto packet = nullvi::GuestCommandStreamHeaderBytes;
+            write16(packet, static_cast<std::uint16_t>(nullvi::GuestCommandOpcode::CopyBuffer));
+            write32(packet + 4, SourceId);
+            write32(packet + 8, DestinationId);
+            write32(packet + 12, 0);
+            write32(packet + 16, 0);
+            write32(packet + 20, CopyBytes);
+
+            Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
+            hr = gpu.device()->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+            if (FAILED(hr)) throw std::runtime_error("NVC1 CopyBuffer smoke allocator creation failed.");
+            Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commandList;
+            hr = gpu.device()->CreateCommandList(
+                0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                IID_PPV_ARGS(&commandList));
+            if (FAILED(hr)) throw std::runtime_error("NVC1 CopyBuffer smoke command-list creation failed.");
+
+            commandList->CopyBufferRegion(source.Get(), 0, upload.Get(), 0, CopyBytes);
+            states.transitionAll(commandList.Get(), source.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            processor.record(stream, commandList.Get(), states);
+            states.transitionAll(commandList.Get(), destination.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            commandList->CopyBufferRegion(readback.Get(), 0, destination.Get(), 0, CopyBytes);
+            hr = commandList->Close();
+            if (FAILED(hr)) throw std::runtime_error("NVC1 CopyBuffer smoke command-list close failed.");
+
+            ID3D12CommandList* lists[] = {commandList.Get()};
+            const auto fence = context.submit(lists, 1);
+            context.wait(fence);
+
+            void* readbackData = nullptr;
+            D3D12_RANGE readRange{0, CopyBytes};
+            hr = readback->Map(0, &readRange, &readbackData);
+            if (FAILED(hr) || !readbackData)
+                throw std::runtime_error("NVC1 CopyBuffer smoke readback map failed.");
+            const bool matches = std::memcmp(readbackData, expected.data(), expected.size()) == 0;
+            D3D12_RANGE noWrite{0, 0};
+            readback->Unmap(0, &noWrite);
+            if (!matches)
+                throw std::runtime_error("NVC1 CopyBuffer GPU readback did not match the uploaded source bytes.");
+
+            std::cout << "NVC1 CopyBuffer command -> D3D12 CopyBufferRegion -> GPU readback: "
+                      << CopyBytes << " bytes verified\\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
