@@ -142,7 +142,9 @@ void GuestCommandProcessor::record(
     struct Operation {
         GuestCommandOpcode opcode{};
         Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+        Microsoft::WRL::ComPtr<ID3D12Resource> source;
         D3D12_RESOURCE_STATES after{};
+        UINT64 sourceOffset{}, destinationOffset{}, byteCount{};
         GuestComputePipelineBinding compute;
         UINT x{}, y{}, z{};
     };
@@ -181,6 +183,47 @@ void GuestCommandProcessor::record(
             operations.push_back(std::move(op));
             continue;
         }
+        if (command.opcode == GuestCommandOpcode::CopyBuffer) {
+            const auto sourceIt = resources_.find(command.objectId);
+            const auto destinationIt = resources_.find(command.arg0);
+            if (sourceIt == resources_.end() || destinationIt == resources_.end())
+                throw std::invalid_argument("NVC1 buffer copy references an unregistered resource ID.");
+            auto* source = sourceIt->second.Get();
+            auto* destination = destinationIt->second.Get();
+            const auto sourceDesc = source->GetDesc();
+            const auto destinationDesc = destination->GetDesc();
+            if (sourceDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+                destinationDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
+                throw std::invalid_argument("NVC1 CopyBuffer requires two D3D12 buffer resources.");
+            const auto sourceOffset = static_cast<std::uint64_t>(command.arg1);
+            const auto destinationOffset = static_cast<std::uint64_t>(command.arg2);
+            const auto byteCount = static_cast<std::uint64_t>(command.arg3);
+            if (sourceOffset > sourceDesc.Width ||
+                byteCount > sourceDesc.Width - sourceOffset ||
+                destinationOffset > destinationDesc.Width ||
+                byteCount > destinationDesc.Width - destinationOffset)
+                throw std::out_of_range("NVC1 buffer copy exceeds a registered buffer's bounds.");
+
+            const auto sourceStateIt = simulatedStates.find(source);
+            const auto sourceState = sourceStateIt == simulatedStates.end()
+                ? states.state(source) : sourceStateIt->second;
+            const auto destinationStateIt = simulatedStates.find(destination);
+            const auto destinationState = destinationStateIt == simulatedStates.end()
+                ? states.state(destination) : destinationStateIt->second;
+            if (sourceState != D3D12_RESOURCE_STATE_COPY_SOURCE ||
+                destinationState != D3D12_RESOURCE_STATE_COPY_DEST)
+                throw std::invalid_argument("NVC1 CopyBuffer requires COPY_SOURCE and COPY_DEST states.");
+
+            Operation op{};
+            op.opcode = GuestCommandOpcode::CopyBuffer;
+            op.source = sourceIt->second;
+            op.resource = destinationIt->second;
+            op.sourceOffset = sourceOffset;
+            op.destinationOffset = destinationOffset;
+            op.byteCount = byteCount;
+            operations.push_back(std::move(op));
+            continue;
+        }
         if (command.opcode == GuestCommandOpcode::Dispatch) {
             const auto it = pipelines_.find(command.objectId);
             if (it == pipelines_.end())
@@ -203,6 +246,11 @@ void GuestCommandProcessor::record(
             break;
         case GuestCommandOpcode::BarrierAll:
             states.transitionAll(commandList, op.resource.Get(), op.after);
+            break;
+        case GuestCommandOpcode::CopyBuffer:
+            commandList->CopyBufferRegion(op.resource.Get(), op.destinationOffset,
+                                          op.source.Get(), op.sourceOffset,
+                                          op.byteCount);
             break;
         case GuestCommandOpcode::Dispatch: {
             ID3D12DescriptorHeap* heaps[] = {op.compute.descriptorHeap.Get()};
