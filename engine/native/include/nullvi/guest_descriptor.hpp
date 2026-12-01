@@ -39,13 +39,21 @@ struct GuestBufferDescriptor {
 
 GuestBufferDescriptor decodeGuestBufferDescriptor(std::span<const std::byte> bytes);
 
+enum class GuestTextureViewDimension : std::uint8_t {
+    Texture2D = 2,
+    Texture2DArray = 3,
+};
+
 struct GuestTexture2DDescriptor {
     GuestDescriptorKind kind{};
     std::uint32_t resourceId{};
     DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
+    GuestTextureViewDimension dimension{GuestTextureViewDimension::Texture2D};
     std::uint32_t mostDetailedMip{};
     std::uint32_t mipLevels{};
     std::uint32_t planeSlice{};
+    std::uint32_t firstArraySlice{};
+    std::uint32_t arraySize{1};
 };
 
 GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
