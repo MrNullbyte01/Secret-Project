@@ -36,7 +36,7 @@ template<typename Fn> void expectReject(Fn&& fn,const char* label) {
 }
 int main() {
     using namespace nullvi;
-    auto valid=makeStream(4);
+    auto valid=makeStream(5);
     put16(valid,packet(0),static_cast<std::uint16_t>(GuestCommandOpcode::Nop));
     put16(valid,packet(1),static_cast<std::uint16_t>(GuestCommandOpcode::BarrierAll));
     put32(valid,packet(1)+4,17); put32(valid,packet(1)+8,0);
@@ -48,15 +48,24 @@ int main() {
     put32(valid,packet(3)+4,51); put32(valid,packet(3)+8,52);
     put32(valid,packet(3)+12,64); put32(valid,packet(3)+16,128);
     put32(valid,packet(3)+20,256);
+    // CopyBufferVa: source VA 0x00000012_34560000, destination VA 0x00000034_56780000.
+    put16(valid,packet(4),static_cast<std::uint16_t>(GuestCommandOpcode::CopyBufferVa));
+    put32(valid,packet(4)+4,0x34560000u); put32(valid,packet(4)+8,0x00000012u);
+    put32(valid,packet(4)+12,0x56780000u); put32(valid,packet(4)+16,0x00000034u);
+    put32(valid,packet(4)+20,512);
     const auto parsed=parseGuestCommandStream(valid);
-    if(parsed.size()!=4 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
+    if(parsed.size()!=5 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
        parsed[1].objectId!=17 || parsed[1].arg1!=4 ||
        parsed[2].opcode!=GuestCommandOpcode::Dispatch ||
        parsed[2].objectId!=42 || parsed[2].arg0!=8 ||
        parsed[2].arg1!=4 || parsed[2].arg2!=2 ||
        parsed[3].opcode!=GuestCommandOpcode::CopyBuffer ||
        parsed[3].objectId!=51 || parsed[3].arg0!=52 ||
-       parsed[3].arg1!=64 || parsed[3].arg2!=128 || parsed[3].arg3!=256)
+       parsed[3].arg1!=64 || parsed[3].arg2!=128 || parsed[3].arg3!=256 ||
+       parsed[4].opcode!=GuestCommandOpcode::CopyBufferVa ||
+       parsed[4].objectId!=0x34560000u || parsed[4].arg0!=0x00000012u ||
+       parsed[4].arg1!=0x56780000u || parsed[4].arg2!=0x00000034u ||
+       parsed[4].arg3!=512)
         throw std::runtime_error("Valid NVC1 stream decoded incorrectly");
 
     auto bad=valid; bad[0]=std::byte{'X'};
@@ -81,6 +90,13 @@ int main() {
     expectReject([&]{(void)parseGuestCommandStream(bad);},"dispatch group limit");
     bad=valid; put32(bad,packet(2)+20,1);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"reserved field");
+    bad=valid; put32(bad,packet(4)+4,0); put32(bad,packet(4)+8,0);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"zero VA-copy source");
+    bad=valid; put32(bad,packet(4)+20,0);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"zero VA-copy size");
+    bad=valid; put32(bad,packet(4)+4,0xfffffff0u);
+    put32(bad,packet(4)+8,0xffffffffu);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"VA-copy source overflow");
     bad=valid; bad.pop_back();
     expectReject([&]{(void)parseGuestCommandStream(bad);},"truncated packet");
     bad=valid; bad.push_back(std::byte{0});
