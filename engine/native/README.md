@@ -188,3 +188,6 @@ Compute pipeline bindings now also carry the ordered resource identity of each d
 
 
 Pipeline registration additionally validates the GPU descriptor-table start handle against the actual shader-visible heap: it must be descriptor-aligned, start inside the heap, and leave enough slots for all declared descriptor bindings. The smoke test supplies a handle exactly at the heap end and verifies that registration rejects it without adding a pipeline. This bounds check validates the host-provided table range; it does not inspect opaque native descriptor contents.
+
+
+The compute descriptor metadata now records each slot's shader register and register space. Registration enforces the current root-table ABI: register space 0, consecutive SRV slots beginning at t0 before any UAV slots, and consecutive UAV slots beginning at u0. A negative smoke case maps the first SRV to t1 and confirms rejection. This validates the declared host table layout against the pipeline's expected root-table convention; it is not yet DXIL reflection and does not prove that compiled shader bytecode actually references those bindings.
