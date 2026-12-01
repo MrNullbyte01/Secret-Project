@@ -66,27 +66,36 @@ std::vector<GuestCommand> parseGuestCommandStream(
         const auto arg2 = read32(bytes, offset + 16);
         const auto reserved = read32(bytes, offset + 20);
 
-        if (flags != 0 || reserved != 0)
-            throw std::invalid_argument("NVC1 packet uses unsupported flags or reserved bits");
+        if (flags != 0)
+            throw std::invalid_argument("NVC1 packet uses unsupported flags");
 
         switch (static_cast<GuestCommandOpcode>(opcode)) {
         case GuestCommandOpcode::Nop:
-            if (objectId || arg0 || arg1 || arg2)
+            if (objectId || arg0 || arg1 || arg2 || reserved)
                 throw std::invalid_argument("NVC1 NOP packet has nonzero operands");
             commands.push_back({GuestCommandOpcode::Nop, 0, 0, 0, 0});
             break;
         case GuestCommandOpcode::BarrierAll:
-            if (objectId == 0 || arg0 == arg1 || arg2 != 0)
+            if (objectId == 0 || arg0 == arg1 || arg2 != 0 || reserved != 0)
                 throw std::invalid_argument("NVC1 barrier packet has invalid operands");
             commands.push_back({GuestCommandOpcode::BarrierAll,
                                 objectId, arg0, arg1, 0});
             break;
         case GuestCommandOpcode::Dispatch:
             if (objectId == 0 || arg0 == 0 || arg1 == 0 || arg2 == 0 ||
-                arg0 > 65535 || arg1 > 65535 || arg2 > 65535)
+                arg0 > 65535 || arg1 > 65535 || arg2 > 65535 || reserved != 0)
                 throw std::invalid_argument("NVC1 dispatch packet has invalid pipeline or group counts");
             commands.push_back({GuestCommandOpcode::Dispatch,
-                                objectId, arg0, arg1, arg2});
+                                objectId, arg0, arg1, arg2, 0});
+            break;
+        case GuestCommandOpcode::CopyBuffer:
+            if (objectId == 0 || arg0 == 0 || objectId == arg0 || reserved == 0)
+                throw std::invalid_argument("NVC1 buffer-copy packet has invalid resource IDs or byte count");
+            if (arg1 > std::numeric_limits<std::uint32_t>::max() - reserved ||
+                arg2 > std::numeric_limits<std::uint32_t>::max() - reserved)
+                throw std::invalid_argument("NVC1 buffer-copy range overflows 32-bit packet offsets");
+            commands.push_back({GuestCommandOpcode::CopyBuffer,
+                                objectId, arg0, arg1, arg2, reserved});
             break;
         default:
             throw std::invalid_argument("NVC1 packet uses an unknown opcode");
