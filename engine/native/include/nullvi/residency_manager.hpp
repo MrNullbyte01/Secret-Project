@@ -14,6 +14,7 @@ namespace nullvi {
 struct ResidencyStats {
     std::size_t pageableCount{};
     std::size_t residentCount{};
+    std::size_t trackedQueueFenceCount{};
     std::uint64_t trackedBytes{};
     std::uint64_t residentBytes{};
     std::uint64_t localBudgetBytes{};
