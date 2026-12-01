@@ -20,6 +20,7 @@ Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay d
 - Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası və SHA-256 shader cache.
 - D3D12 root signature və Graphics Pipeline State Object yaradılması.
 - Hər subresource üçün D3D12 resource-state tracker: qeydiyyatlı resursları COM istinadı ilə saxlayır, yalnız state fərqli olduqda transition barrier yaradır, qarışıq subresource state-lərini ayrıca idarə edir və resource-specific/global UAV barrier dəstəkləyir.
+State tracker barrier qeydiyyatı zamanı CPU tərəfindəki state-i yeniləyir; eyni resursa toxunan command list-lər eyni ardıcıllıqla submit edilməlidir. Tracker ayrı command queue-ları avtomatik sinxronlaşdırmır. Queue-lar arasında istifadə üçün caller açıq `Signal`/`Wait` fence handoff etməlidir; eyni resurs üçün paralel command-list qeydiyyatı avtomatik sinxronizasiya sayılmır.
 - Qarışıq Texture2D view batch translator: SRV/UAV guest descriptor-larını slot ayırmazdan əvvəl yoxlayır, sonra hamısını bir bitişik shader-visible descriptor intervalına yazır və hər backing resource üçün COM istinadı saxlayır.
 - Həqiqi off-screen triangle draw: command queue, fence və GPU readback yoxlaması.
 - Yaddaş siyasəti üçün C++ unit testləri.
