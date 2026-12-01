@@ -238,40 +238,55 @@ ImageInfo inspect_file(const std::filesystem::path&path) {
     return inspect(data);
 }
 
-std::string to_json(const ImageInfo&im) {
-    std::ostringstream o;
-    o<<"{\\n  \\"format\\": \\""<<(im.pe32Plus?"PE32+":"PE32")<<"\\",\\n"
-     <<"  \\"architecture\\": \\""<<architecture_name(im.machine)<<"\\",\\n"
-     <<"  \\"machine\\": \\""<<hex(im.machine)<<"\\",\\n"
-     <<"  \\"subsystem\\": {\\"name\\": \\""<<subsystem_name(im.subsystem)<<"\\", \\"value\\": "<<im.subsystem<<"},\\n"
-     <<"  \\"is_executable\\": "<<(im.isExecutable?"true":"false")<<",\\n"
-     <<"  \\"is_dll\\": "<<(im.isDll?"true":"false")<<",\\n"
-     <<"  \\"image_base\\": \\""<<hex(im.imageBase)<<"\\",\\n"
-     <<"  \\"entry_point_rva\\": \\""<<hex(im.entryPointRva)<<"\\",\\n"
-     <<"  \\"image_size\\": "<<im.imageSize<<",\\n  \\"sections\\": [";
-    for(std::size_t i=0;i<im.sections.size();++i) {
-        const auto&s=im.sections[i]; o<<(i?",\\n":"\\n")
-         <<"    {\\"name\\": \\""<<escape(s.name)<<"\\", \\"virtual_address\\": \\""<<hex(s.virtualAddress)
-         <<"\\", \\"virtual_size\\": "<<s.virtualSize<<", \\"raw_offset\\": \\""<<hex(s.rawOffset)
-         <<"\\", \\"raw_size\\": "<<s.rawSize<<", \\"read\\": "<<(s.readable()?"true":"false")
-         <<", \\"write\\": "<<(s.writable()?"true":"false")<<", \\"execute\\": "<<(s.executable()?"true":"false")<<"}";
+std::string to_json(const ImageInfo& im) {
+    std::ostringstream out;
+    out << "{\n"
+        << "  \"format\": \"" << (im.pe32Plus ? "PE32+" : "PE32") << "\",\n"
+        << "  \"architecture\": \"" << architecture_name(im.machine) << "\",\n"
+        << "  \"machine\": \"" << hex(im.machine) << "\",\n"
+        << "  \"subsystem\": {\"name\": \"" << subsystem_name(im.subsystem)
+        << "\", \"value\": " << im.subsystem << "},\n"
+        << "  \"is_executable\": " << (im.isExecutable ? "true" : "false") << ",\n"
+        << "  \"is_dll\": " << (im.isDll ? "true" : "false") << ",\n"
+        << "  \"image_base\": \"" << hex(im.imageBase) << "\",\n"
+        << "  \"entry_point_rva\": \"" << hex(im.entryPointRva) << "\",\n"
+        << "  \"image_size\": " << im.imageSize << ",\n"
+        << "  \"sections\": [";
+    for (std::size_t i = 0; i < im.sections.size(); ++i) {
+        const auto& section = im.sections[i];
+        out << (i == 0 ? "\n" : ",\n")
+            << "    {\"name\": \"" << escape(section.name)
+            << "\", \"virtual_address\": \"" << hex(section.virtualAddress)
+            << "\", \"virtual_size\": " << section.virtualSize
+            << ", \"raw_offset\": \"" << hex(section.rawOffset)
+            << "\", \"raw_size\": " << section.rawSize
+            << ", \"read\": " << (section.readable() ? "true" : "false")
+            << ", \"write\": " << (section.writable() ? "true" : "false")
+            << ", \"execute\": " << (section.executable() ? "true" : "false") << "}";
     }
-    if(!im.sections.empty()) o<<"\\n  ";
-    o<<"],\\n  \\"imports\\": [";
-    for(std::size_t i=0;i<im.imports.size();++i) {
-        const auto&l=im.imports[i]; o<<(i?",\\n":"\\n")
-         <<"    {\\"library\\": \\""<<escape(l.name)<<"\\", \\"symbols_resolved\\": "<<(l.symbolsResolved?"true":"false")<<", \\"symbols\\": [";
-        for(std::size_t j=0;j<l.symbols.size();++j) {
-            const auto&s=l.symbols[j]; o<<(j?", ":"");
-            if(s.byOrdinal) o<<"{\\"ordinal\\": "<<s.ordinal<<"}";
-            else o<<"{\\"name\\": \\""<<escape(s.name)<<"\\"}";
+    if (!im.sections.empty()) out << "\n  ";
+    out << "],\n  \"imports\": [";
+    for (std::size_t i = 0; i < im.imports.size(); ++i) {
+        const auto& library = im.imports[i];
+        out << (i == 0 ? "\n" : ",\n")
+            << "    {\"library\": \"" << escape(library.name)
+            << "\", \"symbols_resolved\": " << (library.symbolsResolved ? "true" : "false")
+            << ", \"symbols\": [";
+        for (std::size_t j = 0; j < library.symbols.size(); ++j) {
+            const auto& symbol = library.symbols[j];
+            out << (j == 0 ? "" : ", ");
+            if (symbol.byOrdinal) out << "{\"ordinal\": " << symbol.ordinal << "}";
+            else out << "{\"name\": \"" << escape(symbol.name) << "\"}";
         }
-        o<<"]}";
+        out << "]}";
     }
-    if(!im.imports.empty()) o<<"\\n  ";
-    o<<"],\\n  \\"warnings\\": [";
-    for(std::size_t i=0;i<im.warnings.size();++i) o<<(i?",\\n":"\\n")<<"    \\""<<escape(im.warnings[i])<<"\\"";
-    if(!im.warnings.empty()) o<<"\\n  ";
-    o<<"]\\n}\\n"; return o.str();
+    if (!im.imports.empty()) out << "\n  ";
+    out << "],\n  \"warnings\": [";
+    for (std::size_t i = 0; i < im.warnings.size(); ++i) {
+        out << (i == 0 ? "\n" : ",\n") << "    \"" << escape(im.warnings[i]) << "\"";
+    }
+    if (!im.warnings.empty()) out << "\n  ";
+    out << "]\n}\n";
+    return out.str();
 }
 } // namespace nullvi::pe
