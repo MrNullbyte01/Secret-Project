@@ -445,13 +445,33 @@ std::uint64_t runTextureUavComputeSmoke(
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     stateTracker.uavBarrier(commands.Get(), target1.Get());
 
-    ID3D12DescriptorHeap* mixedHeaps[] = {mixedViewHeap.heap()};
-    commands->SetDescriptorHeaps(1, mixedHeaps);
-    commands->SetComputeRootSignature(readWritePipeline.rootSignature.Get());
-    commands->SetPipelineState(readWritePipeline.state.Get());
-    commands->SetComputeRootDescriptorTable(
-        0, mixedViewAllocations[0].handle().gpu);
-    commands->Dispatch(TextureWidth / 8, TextureHeight / 8, 1);
+    // Exercise the mixed Texture2D SRV/UAV table through NVC1 registration.
+    // This validates the actual DXGI format against DXC's reflected float texture
+    // type before the command processor records the dispatch.
+    constexpr std::uint32_t Nvc1TextureCopyPipelineId = 0x4e560102u;
+    GuestCommandProcessor textureProcessor;
+    textureProcessor.registerResource(TextureResourceId0, target.Get());
+    textureProcessor.registerResource(TextureResourceId1, target1.Get());
+    const std::array<GuestComputeResourceAccess, 2> textureAccesses{{
+        {TextureResourceId0, GuestComputeAccessKind::ShaderRead},
+        {TextureResourceId1, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    const std::array<GuestComputeDescriptorBinding, 2> textureBindings{{
+        {TextureResourceId0, GuestComputeAccessKind::ShaderRead, 0, 0,
+            GuestComputeDescriptorDimension::Texture2D,
+            static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false},
+        {TextureResourceId1, GuestComputeAccessKind::UnorderedWrite, 0, 0,
+            GuestComputeDescriptorDimension::Texture2D,
+            static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false},
+    }};
+    textureProcessor.registerComputePipeline(
+        Nvc1TextureCopyPipelineId, readWritePipeline.state.Get(),
+        readWritePipeline.rootSignature.Get(), mixedViewHeap.heap(),
+        mixedViewAllocations[0].handle().gpu, textureAccesses,
+        textureBindings, readWritePipeline.reflectedBindings);
+    const auto textureDispatchStream = makeNvc1DispatchStream(
+        Nvc1TextureCopyPipelineId, TextureWidth / 8, TextureHeight / 8, 1);
+    textureProcessor.record(textureDispatchStream, commands.Get(), stateTracker);
 
     stateTracker.uavBarrier(commands.Get(), target1.Get());
     stateTracker.transitionAll(
