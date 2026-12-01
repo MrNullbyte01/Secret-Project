@@ -12,6 +12,8 @@
 
 namespace nullvi {
 
+class GpuVirtualAddressSpace;
+
 constexpr std::uint32_t GuestDescriptorMagic = 0x3144564Eu; // "NVD1" little-endian
 constexpr std::size_t GuestDescriptorBytes = 32;
 
@@ -57,6 +59,11 @@ public:
     DescriptorAllocation createBufferView(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
+    DescriptorAllocation createBufferViewFromGuestAddress(
+        std::span<const std::byte> wireDescriptor,
+        DescriptorHeapArena& destinationHeap,
+        GpuVirtualAddressSpace& addressSpace,
+        std::uint64_t guestAddress) const;
     DescriptorAllocation createTexture2DSrv(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
