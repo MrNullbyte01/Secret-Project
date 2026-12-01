@@ -86,6 +86,14 @@ void GpuQueue::wait(std::uint64_t fenceValue) {
     }
     if (fenceValue == 0) return;
 
+    {
+        std::lock_guard submitLock(submitMutex_);
+        if (fenceValue >= nextFenceValue_) {
+            throw std::invalid_argument(
+                "GpuQueue cannot wait for a fence value that has not been submitted");
+        }
+    }
+
     std::lock_guard lock(waitMutex_);
     const std::uint64_t completed = fence_->GetCompletedValue();
     if (completed == UINT64_MAX) {
