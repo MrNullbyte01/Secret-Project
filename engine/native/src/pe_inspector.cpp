@@ -268,13 +268,13 @@ std::string to_json(const ImageInfo& im) {
         << "  \"data_directories\": [";
     for (std::size_t i=0; i<im.directories.size(); ++i) {
         const auto& d=im.directories[i];
-        out << (i==0 ? "\\n" : ",\\n")
-            << "    {\\"name\\": \\"" << escape(d.name)
-            << "\\", \\"rva\\": \\"" << hex(d.rva)
-            << "\\", \\"size\\": " << d.size << "}";
+        out << (i==0 ? "\n" : ",\n")
+            << "    {\"name\": \"" << escape(d.name)
+            << "\", \"rva\": \"" << hex(d.rva)
+            << "\", \"size\": " << d.size << "}";
     }
-    if (!im.directories.empty()) out << "\\n  ";
-    out << "],\\n  \\"sections\\": [";
+    if (!im.directories.empty()) out << "\n  ";
+    out << "],\n  \"sections\": [";
     for (std::size_t i = 0; i < im.sections.size(); ++i) {
         const auto& section = im.sections[i];
         out << (i == 0 ? "\n" : ",\n")
