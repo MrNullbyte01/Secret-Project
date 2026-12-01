@@ -62,6 +62,19 @@ int main() {
                 arrayBinding[0].dimension == "2darray",
                 "failed to preserve DXC Texture2DArray reflection dimension");
 
+        const std::string texture3DDimension = R"(;
+; Resource bindings:
+; Name Type Format Dim ID HLSL Bind Count
+; ---- ---- ------ --- -- --------- -----
+; Volume texture f32 3d T0 t1 1
+;
+)";
+        const texture3DBinding =
+            nullvi::parseDxcResourceBindings(texture3DDimension);
+        require(texture3DBinding.size() == 1 &&
+                texture3DBinding[0].dimension == "3d",
+                "failed to preserve DXC Texture3D reflection dimension");
+
         const std::string withSpace = R"(;
 ; Resource bindings:
 ; Name Type Format Dim ID HLSL Bind Count
