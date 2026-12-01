@@ -59,7 +59,7 @@ void put32(std::vector<std::byte>& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i)
         b[o + i] = static_cast<std::byte>((v >> (i * 8)) & 0xffu);
 }
-std::array<std::byte, GuestDescriptorBytes> makeStructuredBufferWire(
+std::array<std::byte, GuestDescriptorBytes> makeBufferWire(
     GuestDescriptorKind kind, std::uint32_t resourceId,
     std::uint32_t firstElement = 0,
     GuestBufferFormat format = GuestBufferFormat::Structured) {
@@ -174,9 +174,9 @@ std::uint64_t runBufferUavComputeSmoke(
     DescriptorHeapArena vaHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
     GpuVirtualAddressSpace guestAddressSpace;
     guestAddressSpace.mapBuffer(GuestOutputABase, outputA.Get(), 0, BufferBytes);
-    const auto wireInput = makeStructuredBufferWire(
+    const auto wireInput = makeBufferWire(
         GuestDescriptorKind::SrvBuffer, InputId);
-    const auto wireA = makeStructuredBufferWire(
+    const auto wireA = makeBufferWire(
         GuestDescriptorKind::UavBuffer, OutputAId);
     const auto freeBeforeBoundaryCheck = vaHeap.freeCount();
     bool rejectedGuestVaOverrun = false;
@@ -193,7 +193,7 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error("Guest VA buffer view translation failed.");
 
     DescriptorHeapArena tableHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 6, true);
-    const auto deniedSrv = makeStructuredBufferWire(
+    const auto deniedSrv = makeBufferWire(
         GuestDescriptorKind::SrvBuffer, DeniedSrvId);
     const std::array<std::array<std::byte, GuestDescriptorBytes>, 1> deniedSrvTable{
         deniedSrv};
@@ -210,7 +210,7 @@ std::uint64_t runBufferUavComputeSmoke(
     }
 
     std::array<std::array<std::byte, GuestDescriptorBytes>, 3> invalidTable{
-        wireInput, wireA, makeStructuredBufferWire(
+        wireInput, wireA, makeBufferWire(
             GuestDescriptorKind::UavBuffer, OutputBId, ElementCount)};
     const auto freeBeforeTableValidation = tableHeap.freeCount();
     bool rejectedInvalidTable = false;
@@ -221,19 +221,19 @@ std::uint64_t runBufferUavComputeSmoke(
 
     const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> firstTableWire{
         wireInput, wireA};
-    const auto wireAAsSrv = makeStructuredBufferWire(
+    const auto wireAAsSrv = makeBufferWire(
         GuestDescriptorKind::SrvBuffer, OutputAId);
     const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> secondTableWire{
-        wireAAsSrv, makeStructuredBufferWire(GuestDescriptorKind::UavBuffer, OutputBId)};
+        wireAAsSrv, makeBufferWire(GuestDescriptorKind::UavBuffer, OutputBId)};
     auto firstTable = guestDescriptors.createBufferViewTable(firstTableWire, tableHeap);
     auto secondTable = guestDescriptors.createBufferViewTable(secondTableWire, tableHeap);
     const auto typedShader = shaderSource.parent_path() / "typed_buffer_uav.hlsl";
     const auto typedPipeline = createTextureViewComputePipeline(
         device, compiler, typedShader, 1, 1, L"cs_main", L"cs_6_0");
     const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> typedTableWire{{
-        makeStructuredBufferWire(GuestDescriptorKind::SrvBuffer, InputId, 0,
+        makeBufferWire(GuestDescriptorKind::SrvBuffer, InputId, 0,
             GuestBufferFormat::R32Uint),
-        makeStructuredBufferWire(GuestDescriptorKind::UavBuffer, OutputBId, 0,
+        makeBufferWire(GuestDescriptorKind::UavBuffer, OutputBId, 0,
             GuestBufferFormat::R32Uint),
     }};
     auto typedTable = guestDescriptors.createBufferViewTable(typedTableWire, tableHeap);
