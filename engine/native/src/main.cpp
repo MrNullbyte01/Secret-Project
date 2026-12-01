@@ -518,7 +518,7 @@ int main(int argc, char** argv) {
             // queue before tile (1,0)'s last-use fence to test safe LRU eviction.
             tiled.setTilePriority(1001, 0, 0, 0);
             tiled.setTilePriority(1001, 1, 0, 5);
-            tiled.markTileUsed(1001, 0, 0, copyFence);
+            tiledContext.markTileUse(tiled, 1001, 0, 0, copyFence);
 
             Microsoft::WRL::ComPtr<ID3D12Fence> residencyGate;
             hr = gpu.device()->CreateFence(
@@ -532,7 +532,7 @@ int main(int argc, char** argv) {
             }
             const auto blockedTileFence = tiled.signalQueueWork();
             tileResidency.markUsed(9001, tiled.mappingFence(), blockedTileFence);
-            tiled.markTileUsed(1001, 1, 0, blockedTileFence);
+            tiledContext.markTileUse(tiled, 1001, 1, 0, blockedTileFence);
 
             const auto fenceProtectedEviction =
                 tiled.evictLeastRecentlyUsed(1001, 2, 10);
