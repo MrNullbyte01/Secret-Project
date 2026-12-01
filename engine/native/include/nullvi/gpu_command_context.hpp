@@ -6,6 +6,7 @@
 namespace nullvi {
 
 class ResidencyManager;
+class DescriptorAllocation;
 
 // First unified host-side command context: one queue timeline and one
 // subresource-state tracker. Residency use marks are tied to this queue's fence.
@@ -21,6 +22,9 @@ public:
     void wait(std::uint64_t fenceValue, std::uint32_t timeoutMs = 30000);
     std::uint64_t completedValue() const;
     void markResidencyUse(ResidencyManager& residency, std::uint64_t pageableId,
+                          std::uint64_t submissionFenceValue);
+    // Defers descriptor slot/resource release on this context's own queue timeline.
+    void retireDescriptor(DescriptorAllocation&& allocation,
                           std::uint64_t submissionFenceValue);
 
     GpuQueue& queue() noexcept { return queue_; }
