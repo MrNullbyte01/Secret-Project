@@ -1,4 +1,4 @@
-#include "nullvi/texture_mip_probe.hpp"
+#include "nullvi/texture_3d_probe.hpp"
 
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/guest_command_processor.hpp"
