@@ -85,6 +85,34 @@ int main() {
         expectThrows([&] { ring.retire(aligned.token, 5); },
                      "A stale reservation token was accepted.");
 
+        // The capacity need not be divisible by every requested alignment.
+        // After wrapping, alignment must still apply to the physical buffer offset.
+        nullvi::UploadRingAllocator irregularCapacityRing(130);
+        const auto irregularFirst = irregularCapacityRing.allocate(96, 1);
+        const auto irregularSecond = irregularCapacityRing.allocate(32, 1);
+        check(irregularFirst.offsetBytes == 0 &&
+              irregularSecond.offsetBytes == 96,
+              "Irregular-capacity setup did not fill the first 128 bytes.");
+        irregularCapacityRing.retire(irregularFirst.token, 1);
+        irregularCapacityRing.retire(irregularSecond.token, 2);
+        check(irregularCapacityRing.collectCompleted(1) == 1,
+              "Irregular-capacity setup did not advance the FIFO tail.");
+        const auto irregularWrapped =
+            irregularCapacityRing.allocate(3, 64);
+        const auto irregularAligned =
+            irregularCapacityRing.allocate(8, 64);
+        check(irregularWrapped.offsetBytes == 0 &&
+              irregularAligned.offsetBytes == 64 &&
+              irregularAligned.offsetBytes % 64 == 0,
+              "Physical alignment was lost after wrapping a non-divisible ring capacity.");
+        irregularCapacityRing.retire(irregularWrapped.token, 3);
+        irregularCapacityRing.retire(irregularAligned.token, 4);
+        check(irregularCapacityRing.collectCompleted(2) == 1 &&
+              irregularCapacityRing.collectCompleted(3) == 1 &&
+              irregularCapacityRing.collectCompleted(4) == 1 &&
+              irregularCapacityRing.stats().occupiedBytes == 0,
+              "Irregular-capacity FIFO reclamation did not fully drain.");
+
         nullvi::UploadRingAllocator cancellationRing(64);
         const auto cancelled = cancellationRing.allocate(32, 1);
         cancellationRing.cancel(cancelled.token);
