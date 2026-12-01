@@ -282,6 +282,21 @@ void GuestCommandProcessor::registerComputePipeline(
             }
         }
         const auto& descriptor = binding.descriptorBindings[i];
+        const auto hostDesc = resourceIt->second->GetDesc();
+        const auto expectedHostDimension =
+            descriptor.dimension == GuestComputeDescriptorDimension::Buffer
+                ? D3D12_RESOURCE_DIMENSION_BUFFER
+                : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        if (hostDesc.Dimension != expectedHostDimension) {
+            throw std::invalid_argument(
+                "NVC1 descriptor dimension does not match the registered host resource.");
+        }
+        if (descriptor.dimension == GuestComputeDescriptorDimension::Texture2D &&
+            (hostDesc.DepthOrArraySize != 1 || hostDesc.SampleDesc.Count != 1 ||
+             hostDesc.MipLevels == 0 || hostDesc.Format == DXGI_FORMAT_UNKNOWN)) {
+            throw std::invalid_argument(
+                "NVC1 Texture2D bindings require a single-slice, non-MSAA typed host texture.");
+        }
         if (descriptor.resourceId != access.resourceId ||
             descriptor.kind != access.kind) {
             throw std::invalid_argument(
