@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace nullvi {
 
@@ -34,6 +35,8 @@ public:
         std::uint64_t alignmentBytes =
             D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
     void retire(const UploadRingSlice& slice, std::uint64_t fenceValue);
+    void retireBatch(std::span<const UploadRingSlice> slices,
+                     std::uint64_t fenceValue);
     void cancel(const UploadRingSlice& slice);
     std::size_t collectCompleted();
 
