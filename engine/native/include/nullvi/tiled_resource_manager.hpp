@@ -62,9 +62,10 @@ struct TiledResourceStats {
 };
 
 // D3D12 sparse/tiled texture baseline.
-// Mapping/copy operations currently support one-mip 2D textures. Texture3D
-// resources can be created and queried for adapter tile-layout metadata, but
-// their XYZ mapping/copy operations are deliberately not exposed yet.
+// Mapping/copy operations support one-mip 2D textures plus single-tile XYZ
+// operations for one-mip Texture3D resources. Rectangular batch operations
+// remain 2D-only; callers must order mapping updates and GPU use on the supplied
+// DIRECT queue, or synchronize externally.
 // All mapping updates and all GPU uses must be ordered on the supplied DIRECT
 // queue, or externally synchronized by the caller.
 class TiledResourceManager {
@@ -88,6 +89,12 @@ public:
                               std::uint32_t tileX, std::uint32_t tileY);
     std::uint64_t unmapTile(std::uint64_t textureId,
                             std::uint32_t tileX, std::uint32_t tileY);
+    TileMappingResult mapTile3D(std::uint64_t textureId,
+                                std::uint32_t tileX, std::uint32_t tileY,
+                                std::uint32_t tileZ);
+    std::uint64_t unmapTile3D(std::uint64_t textureId,
+                              std::uint32_t tileX, std::uint32_t tileY,
+                              std::uint32_t tileZ);
 
     // Map/unmap a rectangular tile region with one UpdateTileMappings call.
     // Physical slots may be non-contiguous; the result lists them in row-major order.
@@ -105,6 +112,12 @@ public:
     // Lower numeric priority is less important and is evicted first.
     void setTilePriority(std::uint64_t textureId, std::uint32_t tileX,
                          std::uint32_t tileY, std::uint32_t priority);
+    void markTile3DUsed(std::uint64_t textureId, std::uint32_t tileX,
+                        std::uint32_t tileY, std::uint32_t tileZ,
+                        std::uint64_t fenceValue);
+    void setTile3DPriority(std::uint64_t textureId, std::uint32_t tileX,
+                           std::uint32_t tileY, std::uint32_t tileZ,
+                           std::uint32_t priority);
     // Evict up to maxTiles eligible tiles in this texture, preferring lower
     // priority then least-recently-used. Only completed-fence tiles are eligible.
     TileEvictionResult evictLeastRecentlyUsed(std::uint64_t textureId,
@@ -127,6 +140,16 @@ public:
                           std::uint64_t textureId, std::uint32_t tileX,
                           std::uint32_t tileY, ID3D12Resource* buffer,
                           std::uint64_t bufferOffsetBytes);
+    void copyTile3DFromBuffer(ID3D12GraphicsCommandList* commandList,
+                              std::uint64_t textureId,
+                              std::uint32_t tileX, std::uint32_t tileY,
+                              std::uint32_t tileZ, ID3D12Resource* buffer,
+                              std::uint64_t bufferOffsetBytes);
+    void copyTile3DToBuffer(ID3D12GraphicsCommandList* commandList,
+                            std::uint64_t textureId,
+                            std::uint32_t tileX, std::uint32_t tileY,
+                            std::uint32_t tileZ, ID3D12Resource* buffer,
+                            std::uint64_t bufferOffsetBytes);
     void copyTileRectFromBuffer(ID3D12GraphicsCommandList* commandList,
                                 std::uint64_t textureId,
                                 std::uint32_t startX, std::uint32_t startY,
@@ -164,6 +187,7 @@ private:
         std::uint32_t priority{};
         std::uint64_t lastTouch{};
         std::uint64_t lastUseFenceValue{};
+        std::uint32_t z{};
     };
     struct TextureEntry {
         Microsoft::WRL::ComPtr<ID3D12Resource> resource;
@@ -181,11 +205,15 @@ private:
     };
 
     static std::uint64_t tileKey(std::uint32_t x, std::uint32_t y) noexcept;
+    static std::uint64_t tileKey3D(std::uint32_t x, std::uint32_t y,
+                                   std::uint32_t z, std::uint32_t tilesWide,
+                                   std::uint32_t tilesHigh) noexcept;
     std::uint64_t signalQueueLocked();
     TextureEntry& requireTextureLocked(std::uint64_t id);
     const TextureEntry& requireTextureLocked(std::uint64_t id) const;
     void ensureHealthyLocked() const;
     void ensureTexture2DLocked(const TextureEntry& entry) const;
+    void ensureTexture3DLocked(const TextureEntry& entry) const;
     std::uint64_t nextTouchLocked();
 
     Microsoft::WRL::ComPtr<ID3D12Device> device_;
