@@ -34,7 +34,13 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --va-smoke
 .\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
 .\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
+.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
 ~~~
+
+
+### Fence-deferred placed resource release
+
+`PlacedAllocation::retireAfter(fence, value)` retains both the D3D12 resource and its heap range until `GetCompletedValue()` reaches the supplied fence value. Call `PlacedHeapArena::collectCompleted()` periodically to reclaim completed ranges. The caller is responsible for signaling the fence after the final GPU use; immediate `reset()` remains an immediate release and is only safe when no queued GPU work references the resource. If `GetCompletedValue()` reports the device-removed sentinel, the range is deliberately not recycled.
 
 ## Compile, pipeline and render smoke tests
 
