@@ -142,6 +142,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--texture-array-subresource-smoke";
         const bool texture3DMode =
             argc >= 2 && std::string(argv[1]) == "--texture-3d-smoke";
+        const bool texture3DMipMode =
+            argc >= 2 && std::string(argv[1]) == "--texture-3d-mip-smoke";
         const bool bufferUavComputeMode =
             argc >= 2 && std::string(argv[1]) == "--buffer-uav-compute-smoke";
         if (queueSmokeMode) {
@@ -204,6 +206,14 @@ int main(int argc, char** argv) {
                 gpu.device(), shader);
             std::cout << "NVC1 Texture3D UAV fill + SRV-to-UAV copy + readback: "
                       << verifiedVoxels << " verified voxels across the full volume\n";
+        } else if (texture3DMipMode) {
+            const std::filesystem::path shader = argc >= 3
+                ? std::filesystem::path(argv[2])
+                : std::filesystem::path("engine/native/shaders/texture_3d_fill.hlsl");
+            const auto verifiedVoxels = nullvi::runTexture3DMipSmoke(
+                gpu.device(), shader);
+            std::cout << "NVC1 Texture3D five-mip fill + SRV-to-UAV copy + readback: "
+                      << verifiedVoxels << " verified voxels across five mip levels\n";
         } else if (bufferUavComputeMode) {
             const std::filesystem::path shader = argc >= 3
                 ? std::filesystem::path(argv[2])
