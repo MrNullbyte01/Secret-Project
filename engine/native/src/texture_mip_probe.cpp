@@ -481,7 +481,7 @@ std::uint64_t runTextureMipSubresourceSmoke(
     }
     const D3D12_RANGE noWrites{0, 0};
     readback->Unmap(0, &noWrites);
-    return verifiedPixels + copyVerifiedPixels;
+    return verifiedPixels;
 }
 
 std::uint64_t runTexture2DArraySubresourceSmoke(
@@ -1066,7 +1066,7 @@ std::uint64_t runTexture2DArraySubresourceSmoke(
     }
     const D3D12_RANGE noCopyWrites{0, 0};
     copyReadback->Unmap(0, &noCopyWrites);
-    return verifiedPixels;
+    return verifiedPixels + copyVerifiedPixels;
 }
 
 } // namespace nullvi
