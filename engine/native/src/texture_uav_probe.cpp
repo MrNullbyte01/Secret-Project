@@ -306,6 +306,17 @@ std::uint64_t runTextureUavComputeSmoke(
             "ResourceStateTracker did not retain all three probe textures.");
     }
 
+    bool invalidUavBarrierRejected = false;
+    try {
+        stateTracker.uavBarrier(commands.Get(), target.Get());
+    } catch (const std::invalid_argument&) {
+        invalidUavBarrierRejected = true;
+    }
+    if (!invalidUavBarrierRejected) {
+        throw std::runtime_error(
+            "Resource-specific UAV barrier must reject a resource outside UNORDERED_ACCESS state.");
+    }
+
     // Force divergent mip states, then transition the whole resource. The tracker
     // must emit one barrier per subresource with the correct individual before-state.
     stateTracker.transitionSubresource(
