@@ -27,7 +27,8 @@ int main() {
         CHECK(p.usableBytes <= absoluteSafetyCeiling - s.localUsageBytes);
         CHECK(p.uploadBytes <= 256 * MiB);
         CHECK(p.transientBytes <= 384 * MiB);
-        CHECK(p.safetyBytes > 0);
+        CHECK(p.safetyBytes ==
+              (s.localBudgetBytes - s.localUsageBytes) - p.usableBytes);
     }
     {
         nullvi::GpuMemorySnapshot s{
@@ -38,6 +39,7 @@ int main() {
         CHECK(p.usableBytes == 0);
         CHECK(p.uploadBytes == 0);
         CHECK(p.transientBytes == 0);
+        CHECK(p.safetyBytes == 0);
     }
     {
         nullvi::GpuMemorySnapshot s{};
