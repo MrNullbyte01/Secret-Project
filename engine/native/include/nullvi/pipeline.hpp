@@ -21,6 +21,12 @@ struct TextureViewComputePipeline {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
 };
 
+// Creates a fullscreen graphics PSO that samples Texture2D SRV t0.
+DiagnosticPipeline createTextureSampleGraphicsPipeline(
+    ID3D12Device* device,
+    const ShaderCompiler& compiler,
+    const std::filesystem::path& source);
+
 // Creates a compute PSO with one root descriptor table spanning UAV registers u0..uN-1.
 UavComputePipeline createUavComputePipeline(
     ID3D12Device* device,
