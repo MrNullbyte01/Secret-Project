@@ -240,10 +240,23 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error("Two-pass descriptor ranges are not physically contiguous.");
 
     GuestCommandProcessor processor;
+    processor.registerResource(InputId, input.Get());
+    processor.registerResource(OutputAId, outputA.Get());
+    processor.registerResource(OutputBId, outputB.Get());
+    const std::array<GuestComputeResourceAccess, 2> firstPassAccesses{{
+        {InputId, GuestComputeAccessKind::ShaderRead},
+        {OutputAId, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    const std::array<GuestComputeResourceAccess, 2> secondPassAccesses{{
+        {OutputAId, GuestComputeAccessKind::ShaderRead},
+        {OutputBId, GuestComputeAccessKind::UnorderedWrite},
+    }};
     processor.registerComputePipeline(ComputePipelineId, pipeline.state.Get(),
-        pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu);
+        pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
+        firstPassAccesses);
     processor.registerComputePipeline(SecondComputePipelineId, secondPipeline.state.Get(),
-        secondPipeline.rootSignature.Get(), tableHeap.heap(), secondTable[0].handle().gpu);
+        secondPipeline.rootSignature.Get(), tableHeap.heap(), secondTable[0].handle().gpu,
+        secondPassAccesses);
     GpuCommandContext context;
     context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
     context.states().registerResource(input.Get(), D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -261,9 +274,19 @@ std::uint64_t runBufferUavComputeSmoke(
         allocator.Get(), nullptr, IID_PPV_ARGS(&commands));
     if (FAILED(hr)) throw std::runtime_error("Multi-UAV command-list creation failed.");
 
+    const auto firstStream = makeDispatchStream(ComputePipelineId);
+    bool rejectedWrongInitialUavState = false;
+    try {
+        processor.record(firstStream, commands.Get(), context.states());
+    } catch (const std::invalid_argument&) {
+        rejectedWrongInitialUavState = true;
+    }
+    if (!rejectedWrongInitialUavState) {
+        throw std::runtime_error(
+            "NVC1 dispatch did not reject an output buffer outside UNORDERED_ACCESS state.");
+    }
     context.states().transitionAll(commands.Get(), outputA.Get(),
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    const auto firstStream = makeDispatchStream(ComputePipelineId);
     processor.record(firstStream, commands.Get(), context.states());
     context.states().uavBarrier(commands.Get(), outputA.Get());
     context.states().transitionAll(commands.Get(), outputA.Get(),
