@@ -107,6 +107,10 @@ public:
     DescriptorAllocation createTexture3DUav(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
+    // Translates a mixed Texture3D SRV/UAV batch atomically into one contiguous table.
+    std::vector<DescriptorAllocation> createTexture3DViewTable(
+        std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
+        DescriptorHeapArena& destinationHeap) const;
     // Translates a batch into one physically contiguous shader-visible UAV range.
     std::vector<DescriptorAllocation> createTexture2DUavTable(
         std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
