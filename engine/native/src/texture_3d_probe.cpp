@@ -533,12 +533,13 @@ std::uint64_t runTexture3DMipSmoke(
 
     for (UINT mip = 0; mip < MipCount; ++mip) {
         const UINT depth = mipDim(VolumeDepth, mip);
-        const std::array wires{
+        const std::array<
+            std::array<std::byte, GuestDescriptorBytes>, 2> wires{{
             makeTexture3DWire(
                 GuestDescriptorKind::SrvTexture3D, SourceId, 0, 0, mip, 1),
             makeTexture3DWire(
                 GuestDescriptorKind::UavTexture3D, DestinationId, 0, depth, mip, 1),
-        };
+        }};
         copyViews.push_back(
             descriptors.createTexture3DViewTable(wires, copyHeap));
         if (copyViews.back().size() != 2 ||
