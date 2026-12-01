@@ -65,7 +65,14 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
         if (line.find("Resource ") != std::string::npos &&
             line.find("Bindings:") != std::string::npos) break;
 
-        std::istringstream row(line);
+        std::string rowText = line;
+        const auto first = rowText.find_first_not_of(" \t");
+        if (first == std::string::npos) continue;
+        rowText.erase(0, first);
+        if (rowText.rfind(";", 0) == 0) rowText.erase(0, 1);
+        else if (rowText.rfind("//", 0) == 0) rowText.erase(0, 2);
+
+        std::istringstream row(rowText);
         std::vector<std::string> fields;
         for (std::string field; row >> field;) fields.push_back(std::move(field));
         if (fields.empty()) {
