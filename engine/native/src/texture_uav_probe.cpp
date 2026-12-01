@@ -1,6 +1,8 @@
 #include "nullvi/texture_uav_probe.hpp"
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/guest_descriptor.hpp"
+#include "nullvi/guest_command_processor.hpp"
+#include "nullvi/guest_command_stream.hpp"
 #include "nullvi/pipeline.hpp"
 #include "nullvi/resource_state_tracker.hpp"
 #include "nullvi/shader_compiler.hpp"
@@ -11,6 +13,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <vector>
 #include <wrl/client.h>
 
 namespace nullvi {
@@ -53,6 +56,37 @@ void put32(std::array<std::byte, GuestDescriptorBytes>& bytes,
         bytes[offset + i] =
             static_cast<std::byte>((value >> (i * 8)) & 0xffu);
     }
+}
+
+
+std::vector<std::byte> makeNvc1DispatchStream(
+    std::uint32_t pipelineId, std::uint32_t groupsX,
+    std::uint32_t groupsY, std::uint32_t groupsZ) {
+    std::vector<std::byte> bytes(
+        GuestCommandStreamHeaderBytes + GuestCommandPacketBytes);
+    auto write16 = [&](std::size_t offset, std::uint16_t value) {
+        bytes[offset] = static_cast<std::byte>(value & 0xffu);
+        bytes[offset + 1] = static_cast<std::byte>((value >> 8) & 0xffu);
+    };
+    auto write32 = [&](std::size_t offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i)
+            bytes[offset + i] = static_cast<std::byte>((value >> (i * 8)) & 0xffu);
+    };
+    bytes[0] = std::byte{'N'};
+    bytes[1] = std::byte{'V'};
+    bytes[2] = std::byte{'C'};
+    bytes[3] = std::byte{'1'};
+    write16(4, GuestCommandStreamVersion);
+    write16(6, static_cast<std::uint16_t>(GuestCommandStreamHeaderBytes));
+    write32(8, 1);
+    write32(12, static_cast<std::uint32_t>(GuestCommandPacketBytes));
+    const auto packet = GuestCommandStreamHeaderBytes;
+    write16(packet, static_cast<std::uint16_t>(GuestCommandOpcode::Dispatch));
+    write32(packet + 4, pipelineId);
+    write32(packet + 8, groupsX);
+    write32(packet + 12, groupsY);
+    write32(packet + 16, groupsZ);
+    return bytes;
 }
 
 std::array<std::byte, GuestDescriptorBytes> makeTextureUavDescriptor(
@@ -323,11 +357,6 @@ std::uint64_t runTextureUavComputeSmoke(
         fail("CreateCommandList(Texture2D UAV)", hr);
     }
 
-    ID3D12DescriptorHeap* heaps[] = {descriptors.heap()};
-    commands->SetDescriptorHeaps(1, heaps);
-    commands->SetComputeRootSignature(pipeline.rootSignature.Get());
-    commands->SetPipelineState(pipeline.state.Get());
-    commands->SetComputeRootDescriptorTable(0, uavAllocations[0].handle().gpu);
 
     D3D12_RESOURCE_DESC multiMipDesc = textureDesc;
     multiMipDesc.MipLevels = 2;
@@ -396,8 +425,17 @@ std::uint64_t runTextureUavComputeSmoke(
             "ResourceStateTracker failed to update UAV resource states.");
     }
 
-    // First dispatch writes both textures through UAV descriptors.
-    commands->Dispatch(TextureWidth / 8, TextureHeight / 8, 1);
+    // First dispatch is issued through the internal NVC1 command processor.
+    // The registered binding retains the PSO, root signature and descriptor heap.
+    constexpr std::uint32_t Nvc1TextureFillPipelineId = 0x4e560101u;
+    GuestCommandProcessor guestProcessor;
+    guestProcessor.registerComputePipeline(
+        Nvc1TextureFillPipelineId, pipeline.state.Get(),
+        pipeline.rootSignature.Get(), descriptors.heap(),
+        uavAllocations[0].handle().gpu);
+    const auto dispatchStream = makeNvc1DispatchStream(
+        Nvc1TextureFillPipelineId, TextureWidth / 8, TextureHeight / 8, 1);
+    guestProcessor.record(dispatchStream, commands.Get(), stateTracker);
 
     // The second dispatch reads target as an SRV and rewrites target1 as a UAV.
     // The transition orders the first write before the SRV read; the UAV barrier
