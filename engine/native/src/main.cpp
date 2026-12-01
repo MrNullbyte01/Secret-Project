@@ -12,6 +12,7 @@
 #include <iostream>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <iomanip>
 #include <filesystem>
 #include <stdexcept>
@@ -264,6 +265,122 @@ int main(int argc, char** argv) {
             const auto first = tiled.mapTile(1001, 0, 0);
             const auto second = tiled.mapTile(1001, 1, 0);
             tileResidency.markUsed(9001, tiled.mappingFence(), second.mappingFenceValue);
+
+            constexpr UINT64 TileBytes = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
+            D3D12_RESOURCE_DESC tileBufferDesc{};
+            tileBufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            tileBufferDesc.Width = TileBytes;
+            tileBufferDesc.Height = 1;
+            tileBufferDesc.DepthOrArraySize = 1;
+            tileBufferDesc.MipLevels = 1;
+            tileBufferDesc.Format = DXGI_FORMAT_UNKNOWN;
+            tileBufferDesc.SampleDesc.Count = 1;
+            tileBufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+            D3D12_HEAP_PROPERTIES uploadProperties{};
+            uploadProperties.Type = D3D12_HEAP_TYPE_UPLOAD;
+            uploadProperties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+            uploadProperties.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+            uploadProperties.CreationNodeMask = 1;
+            uploadProperties.VisibleNodeMask = 1;
+            Microsoft::WRL::ComPtr<ID3D12Resource> uploadBuffer;
+            hr = gpu.device()->CreateCommittedResource(
+                &uploadProperties, D3D12_HEAP_FLAG_NONE, &tileBufferDesc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                IID_PPV_ARGS(&uploadBuffer));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateCommittedResource failed for tile upload buffer.");
+            }
+
+            D3D12_HEAP_PROPERTIES readbackProperties{};
+            readbackProperties.Type = D3D12_HEAP_TYPE_READBACK;
+            readbackProperties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+            readbackProperties.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+            readbackProperties.CreationNodeMask = 1;
+            readbackProperties.VisibleNodeMask = 1;
+            Microsoft::WRL::ComPtr<ID3D12Resource> readbackBuffer;
+            hr = gpu.device()->CreateCommittedResource(
+                &readbackProperties, D3D12_HEAP_FLAG_NONE, &tileBufferDesc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                IID_PPV_ARGS(&readbackBuffer));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateCommittedResource failed for tile readback buffer.");
+            }
+
+            void* uploadMemory = nullptr;
+            const D3D12_RANGE noUploadRead{0, 0};
+            hr = uploadBuffer->Map(0, &noUploadRead, &uploadMemory);
+            if (FAILED(hr) || !uploadMemory) {
+                throw std::runtime_error("Map failed for tile upload buffer.");
+            }
+            auto* uploadBytes = static_cast<std::uint8_t*>(uploadMemory);
+            for (UINT64 i = 0; i < TileBytes; ++i) {
+                uploadBytes[i] = static_cast<std::uint8_t>((i * 37u + 11u) & 0xffu);
+            }
+            const D3D12_RANGE uploadWritten{0, static_cast<SIZE_T>(TileBytes)};
+            uploadBuffer->Unmap(0, &uploadWritten);
+
+            Microsoft::WRL::ComPtr<ID3D12CommandAllocator> tileAllocator;
+            hr = gpu.device()->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&tileAllocator));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateCommandAllocator failed for tiled-resource copy test.");
+            }
+            Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> tileCommandList;
+            hr = gpu.device()->CreateCommandList(
+                0, D3D12_COMMAND_LIST_TYPE_DIRECT, tileAllocator.Get(), nullptr,
+                IID_PPV_ARGS(&tileCommandList));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateCommandList failed for tiled-resource copy test.");
+            }
+
+            auto tiledTexture = tiled.texture(1001);
+            D3D12_RESOURCE_BARRIER textureBarrier{};
+            textureBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            textureBarrier.Transition.pResource = tiledTexture.Get();
+            textureBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            textureBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+            textureBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            tileCommandList->ResourceBarrier(1, &textureBarrier);
+            tiled.copyTileFromBuffer(
+                tileCommandList.Get(), 1001, 0, 0, uploadBuffer.Get(), 0);
+
+            textureBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            textureBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            tileCommandList->ResourceBarrier(1, &textureBarrier);
+            tiled.copyTileToBuffer(
+                tileCommandList.Get(), 1001, 0, 0, readbackBuffer.Get(), 0);
+
+            hr = tileCommandList->Close();
+            if (FAILED(hr)) {
+                throw std::runtime_error("Close failed for tiled-resource copy command list.");
+            }
+            ID3D12CommandList* tileLists[] = {tileCommandList.Get()};
+            queue->ExecuteCommandLists(1, tileLists);
+            const auto copyFence = tiled.signalQueueWork();
+            tileResidency.markUsed(9001, tiled.mappingFence(), copyFence);
+            if (!tiled.waitForFence(copyFence, 30000)) {
+                throw std::runtime_error("Timed out waiting for CopyTiles upload/readback work.");
+            }
+
+            void* readbackMemory = nullptr;
+            const D3D12_RANGE readbackRange{0, static_cast<SIZE_T>(TileBytes)};
+            hr = readbackBuffer->Map(0, &readbackRange, &readbackMemory);
+            if (FAILED(hr) || !readbackMemory) {
+                throw std::runtime_error("Map failed for tile readback buffer.");
+            }
+            const auto* readbackBytes = static_cast<const std::uint8_t*>(readbackMemory);
+            for (UINT64 i = 0; i < TileBytes; ++i) {
+                const auto expected = static_cast<std::uint8_t>((i * 37u + 11u) & 0xffu);
+                if (readbackBytes[i] != expected) {
+                    const D3D12_RANGE noReadbackWrite{0, 0};
+                    readbackBuffer->Unmap(0, &noReadbackWrite);
+                    throw std::runtime_error("CopyTiles round-trip data mismatch.");
+                }
+            }
+            const D3D12_RANGE noReadbackWrite{0, 0};
+            readbackBuffer->Unmap(0, &noReadbackWrite);
+
             if (first.physicalTile == second.physicalTile) {
                 throw std::runtime_error("Tile allocator returned the same physical tile twice.");
             }
@@ -326,7 +443,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Tiled-resource heap could not be evicted and made resident again.");
             }
             tileResidency.unregisterPageable(9001);
-            std::cout << "D3D12 reserved 2D texture, 64 KiB tile mapping, deferred unmap and tile-slot reuse: OK\n";
+            std::cout << "D3D12 reserved 2D texture, 64 KiB tile mapping, CopyTiles round-trip, deferred unmap and tile-slot reuse: OK\n";
         } else if (residencyMode) {
             constexpr std::uint64_t MiBBytes = 1024ull * 1024ull;
             constexpr std::uint64_t HeapBytes = 8ull * MiBBytes;
