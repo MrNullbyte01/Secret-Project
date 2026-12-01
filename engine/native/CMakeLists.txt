@@ -10,6 +10,7 @@ add_library(nullvi_core
   src/gpu_queue.cpp
   src/upload_ring_allocator.cpp
   src/upload_ring.cpp
+  src/upload_ring_probe.cpp
   src/gpu_command_context.cpp
   src/guest_command_stream.cpp
   src/guest_command_processor.cpp
