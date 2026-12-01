@@ -271,7 +271,7 @@ std::uint64_t runBufferUavComputeSmoke(
     try {
         processor.registerComputePipeline(0x4e560207u, pipeline.state.Get(),
             pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
-            firstPassAccesses, mismatchedDescriptors);
+            firstPassAccesses, mismatchedDescriptors, pipeline.reflectedBindings);
     } catch (const std::invalid_argument&) {
         rejectedDescriptorResourceMismatch = true;
     }
@@ -286,7 +286,7 @@ std::uint64_t runBufferUavComputeSmoke(
     try {
         processor.registerComputePipeline(0x4e560209u, pipeline.state.Get(),
             pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
-            firstPassAccesses, invalidRegisterLayout);
+            firstPassAccesses, invalidRegisterLayout, pipeline.reflectedBindings);
     } catch (const std::invalid_argument&) {
         rejectedWrongShaderRegister = true;
     }
@@ -303,7 +303,7 @@ std::uint64_t runBufferUavComputeSmoke(
     try {
         processor.registerComputePipeline(0x4e560208u, pipeline.state.Get(),
             pipeline.rootSignature.Get(), tableHeap.heap(), outsideHeapTable,
-            firstPassAccesses, firstPassDescriptors);
+            firstPassAccesses, firstPassDescriptors, pipeline.reflectedBindings);
     } catch (const std::out_of_range&) {
         rejectedDescriptorTableOutsideHeap = true;
     }
@@ -317,7 +317,7 @@ std::uint64_t runBufferUavComputeSmoke(
         firstPassAccesses, firstPassDescriptors);
     processor.registerComputePipeline(SecondComputePipelineId, secondPipeline.state.Get(),
         secondPipeline.rootSignature.Get(), tableHeap.heap(), secondTable[0].handle().gpu,
-        secondPassAccesses, secondPassDescriptors);
+        secondPassAccesses, secondPassDescriptors, secondPipeline.reflectedBindings);
     GpuCommandContext context;
     context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
     context.states().registerResource(input.Get(), D3D12_RESOURCE_STATE_GENERIC_READ);
