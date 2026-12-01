@@ -79,6 +79,44 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
         throw std::runtime_error(
             "Descriptor slot was not reclaimed after its command context fence completed");
     }
+
+    // Verify the context destructor drains its last submission before the
+    // caller-owned command allocator/list and tracked resources are released.
+    Microsoft::WRL::ComPtr<ID3D12Fence> destructionFence;
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> destructionAllocator;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> destructionList;
+    std::uint64_t destructionFenceValue = 0;
+    {
+        GpuCommandContext drainingContext;
+        drainingContext.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
+        hr = device->CreateCommandAllocator(
+            D3D12_COMMAND_LIST_TYPE_DIRECT,
+            IID_PPV_ARGS(&destructionAllocator));
+        if (FAILED(hr)) {
+            throw std::runtime_error(
+                "CreateCommandAllocator failed in context-destruction smoke");
+        }
+        hr = device->CreateCommandList(
+            0, D3D12_COMMAND_LIST_TYPE_DIRECT, destructionAllocator.Get(),
+            nullptr, IID_PPV_ARGS(&destructionList));
+        if (FAILED(hr)) {
+            throw std::runtime_error(
+                "CreateCommandList failed in context-destruction smoke");
+        }
+        hr = destructionList->Close();
+        if (FAILED(hr)) {
+            throw std::runtime_error(
+                "Close command list failed in context-destruction smoke");
+        }
+        ID3D12CommandList* drainLists[] = {destructionList.Get()};
+        destructionFenceValue = drainingContext.submit(drainLists, 1);
+        destructionFence = drainingContext.queue().fence();
+    }
+    if (!destructionFence ||
+        destructionFence->GetCompletedValue() < destructionFenceValue) {
+        throw std::runtime_error(
+            "GpuCommandContext released tracked work before its last queue fence completed");
+    }
     return submitted;
 }
 
