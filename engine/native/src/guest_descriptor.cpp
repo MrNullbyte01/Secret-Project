@@ -1,5 +1,6 @@
 #include "nullvi/guest_descriptor.hpp"
 #include "nullvi/gpu_va_space.hpp"
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <utility>
