@@ -19,8 +19,14 @@ MemoryPlan makeMemoryPlan(const GpuMemorySnapshot& s) noexcept {
     const auto available = budget > s.localUsageBytes
         ? budget - s.localUsageBytes : 0ull;
     const auto budgetCeiling = mulDiv(budget, 75, 100);
+    const auto remainingBudgetCeiling =
+        budgetCeiling > s.localUsageBytes
+        ? budgetCeiling - s.localUsageBytes : 0ull;
     const auto availableCeiling = mulDiv(available, 85, 100);
-    const auto usable = std::min(budgetCeiling, availableCeiling);
+    // usableBytes is remaining headroom, not a per-allocation maximum:
+    // subtract current usage from the absolute 75% process safety ceiling.
+    const auto usable = std::min(
+        remainingBudgetCeiling, availableCeiling);
 
     // These are ceilings, not pre-allocations. The runtime must allocate
     // lazily and release resources when the DXGI budget changes.
