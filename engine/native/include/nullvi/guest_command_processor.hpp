@@ -32,6 +32,10 @@ public:
                                std::uint64_t resourceOffset,
                                std::uint64_t sizeBytes);
     bool unmapGuestBufferAddress(std::uint64_t guestBase) noexcept;
+    void unmapGuestBufferAddressAndRetire(std::uint64_t guestBase,
+                                          PlacedAllocation& allocation,
+                                          ID3D12Fence* fence,
+                                          std::uint64_t fenceValue);
     GpuVaTranslation resolveGuestAddress(std::uint64_t guestAddress,
                                          std::uint64_t accessBytes) const;
     std::size_t guestAddressMappingCount() const noexcept;
