@@ -97,6 +97,12 @@ std::uint64_t TiledResourceManager::tileKey(
     return (static_cast<std::uint64_t>(y) << 32) | x;
 }
 
+std::uint64_t TiledResourceManager::tileKey3D(
+    std::uint32_t x, std::uint32_t y, std::uint32_t z,
+    std::uint32_t tilesWide, std::uint32_t tilesHigh) noexcept {
+    return (static_cast<std::uint64_t>(z) * tilesHigh + y) * tilesWide + x;
+}
+
 void TiledResourceManager::ensureHealthyLocked() const {
     if (poisoned_) {
         throw std::runtime_error(
@@ -133,7 +139,15 @@ void TiledResourceManager::ensureTexture2DLocked(
     const TextureEntry& entry) const {
     if (entry.info.dimension != TiledTextureDimension::Texture2D) {
         throw std::invalid_argument(
-            "This tile coordinate API currently supports Texture2D resources only; Texture3D XYZ mapping is not implemented.");
+            "This API accepts Texture2D coordinates only; use the explicit XYZ methods for Texture3D.");
+    }
+}
+
+void TiledResourceManager::ensureTexture3DLocked(
+    const TextureEntry& entry) const {
+    if (entry.info.dimension != TiledTextureDimension::Texture3D) {
+        throw std::invalid_argument(
+            "This API accepts Texture3D XYZ coordinates only.");
     }
 }
 
@@ -523,6 +537,105 @@ TileBatchMappingResult TiledResourceManager::mapTileRect(
     return result;
 }
 
+TileMappingResult TiledResourceManager::mapTile3D(
+    std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY,
+    std::uint32_t tileZ) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (tileX >= entry.info.tilesWide || tileY >= entry.info.tilesHigh ||
+        tileZ >= entry.info.tilesDeep) {
+        throw std::out_of_range("Texture3D tile coordinate is outside the XYZ tile grid.");
+    }
+    const auto key = tileKey3D(tileX, tileY, tileZ,
+                               entry.info.tilesWide, entry.info.tilesHigh);
+    if (entry.mappings.find(key) != entry.mappings.end()) {
+        throw std::runtime_error("Texture3D tile coordinate is already mapped.");
+    }
+    if (freeTiles_.empty()) {
+        throw std::runtime_error("Tiled-resource physical tile heap is exhausted.");
+    }
+
+    const std::uint32_t physicalTile = freeTiles_.back();
+    const auto lastTouch = nextTouchLocked();
+    const auto inserted = entry.mappings.emplace(
+        key, TileBinding{tileX, tileY, physicalTile, 0, lastTouch, 0, tileZ});
+    if (!inserted.second) {
+        throw std::runtime_error("Failed to reserve Texture3D tile coordinate.");
+    }
+    freeTiles_.pop_back();
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = tileX;
+    coordinate.Y = tileY;
+    coordinate.Z = tileZ;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = 1;
+    region.UseBox = TRUE;
+    region.Width = 1;
+    region.Height = 1;
+    region.Depth = 1;
+
+    const D3D12_TILE_RANGE_FLAGS rangeFlag = D3D12_TILE_RANGE_FLAG_NONE;
+    const UINT heapOffset = physicalTile;
+    const UINT tileCount = 1;
+    queue_->UpdateTileMappings(
+        entry.resource.Get(), 1, &coordinate, &region, tileHeap_.Get(),
+        1, &rangeFlag, &heapOffset, &tileCount, D3D12_TILE_MAPPING_FLAG_NONE);
+    const auto fenceValue = signalQueueLocked();
+    return TileMappingResult{physicalTile, fenceValue};
+}
+
+std::uint64_t TiledResourceManager::unmapTile3D(
+    std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY,
+    std::uint32_t tileZ) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (tileX >= entry.info.tilesWide || tileY >= entry.info.tilesHigh ||
+        tileZ >= entry.info.tilesDeep) {
+        throw std::out_of_range("Texture3D tile coordinate is outside the XYZ tile grid.");
+    }
+    const auto key = tileKey3D(tileX, tileY, tileZ,
+                               entry.info.tilesWide, entry.info.tilesHigh);
+    const auto it = entry.mappings.find(key);
+    if (it == entry.mappings.end()) {
+        throw std::out_of_range("Texture3D tile coordinate is not mapped.");
+    }
+    pendingTileReleases_.reserve(pendingTileReleases_.size() + 1);
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = tileX;
+    coordinate.Y = tileY;
+    coordinate.Z = tileZ;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = 1;
+    region.UseBox = TRUE;
+    region.Width = 1;
+    region.Height = 1;
+    region.Depth = 1;
+
+    const D3D12_TILE_RANGE_FLAGS rangeFlag = D3D12_TILE_RANGE_FLAG_NULL;
+    const UINT ignoredHeapOffset = 0;
+    const UINT tileCount = 1;
+    queue_->UpdateTileMappings(
+        entry.resource.Get(), 1, &coordinate, &region, nullptr,
+        1, &rangeFlag, &ignoredHeapOffset, &tileCount,
+        D3D12_TILE_MAPPING_FLAG_NONE);
+
+    const auto physicalTile = it->second.physicalTile;
+    const auto resource = entry.resource;
+    const auto fenceValue = signalQueueLocked();
+    entry.mappings.erase(it);
+    pendingTileReleases_.push_back(
+        PendingTileRelease{physicalTile, fenceValue, resource});
+    return fenceValue;
+}
+
 std::uint64_t TiledResourceManager::unmapTile(
     std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -656,6 +769,106 @@ void TiledResourceManager::copyTileToBuffer(
 
     // The caller is responsible for COPY_SOURCE on the reserved texture and
     // COPY_DEST on the linear buffer, including any resource barriers.
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER);
+}
+
+void TiledResourceManager::copyTile3DFromBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t tileX, std::uint32_t tileY, std::uint32_t tileZ,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument("Texture3D CopyTiles upload requires a command list and buffer.");
+    }
+    if (bufferOffsetBytes % TileBytes != 0) {
+        throw std::invalid_argument("Texture3D CopyTiles buffer offset must be 64 KiB aligned.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (tileX >= entry.info.tilesWide || tileY >= entry.info.tilesHigh ||
+        tileZ >= entry.info.tilesDeep) {
+        throw std::out_of_range("Texture3D CopyTiles coordinate exceeds the volume tile grid.");
+    }
+    const auto key = tileKey3D(tileX, tileY, tileZ,
+                               entry.info.tilesWide, entry.info.tilesHigh);
+    if (entry.mappings.find(key) == entry.mappings.end()) {
+        throw std::out_of_range("Cannot upload to a Texture3D tile that is not mapped.");
+    }
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        TileBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range("Texture3D CopyTiles upload buffer does not contain a complete 64 KiB tile.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument("Texture3D CopyTiles source buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = tileX;
+    coordinate.Y = tileY;
+    coordinate.Z = tileZ;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = 1;
+    region.UseBox = TRUE;
+    region.Width = 1;
+    region.Height = 1;
+    region.Depth = 1;
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
+}
+
+void TiledResourceManager::copyTile3DToBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t tileX, std::uint32_t tileY, std::uint32_t tileZ,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument("Texture3D CopyTiles readback requires a command list and buffer.");
+    }
+    if (bufferOffsetBytes % TileBytes != 0) {
+        throw std::invalid_argument("Texture3D CopyTiles buffer offset must be 64 KiB aligned.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (tileX >= entry.info.tilesWide || tileY >= entry.info.tilesHigh ||
+        tileZ >= entry.info.tilesDeep) {
+        throw std::out_of_range("Texture3D CopyTiles coordinate exceeds the volume tile grid.");
+    }
+    const auto key = tileKey3D(tileX, tileY, tileZ,
+                               entry.info.tilesWide, entry.info.tilesHigh);
+    if (entry.mappings.find(key) == entry.mappings.end()) {
+        throw std::out_of_range("Cannot read back a Texture3D tile that is not mapped.");
+    }
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        TileBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range("Texture3D CopyTiles readback buffer does not contain a complete 64 KiB tile.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument("Texture3D CopyTiles destination buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = tileX;
+    coordinate.Y = tileY;
+    coordinate.Z = tileZ;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = 1;
+    region.UseBox = TRUE;
+    region.Width = 1;
+    region.Height = 1;
+    region.Depth = 1;
     commandList->CopyTiles(
         entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
         D3D12_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER);
@@ -864,6 +1077,57 @@ std::uint64_t TiledResourceManager::unmapTileRect(
     return fenceValue;
 }
 
+void TiledResourceManager::markTile3DUsed(
+    std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY,
+    std::uint32_t tileZ, std::uint64_t fenceValue) {
+    if (fenceValue == 0) {
+        throw std::invalid_argument("Texture3D tile usage tracking requires a non-zero queue fence value.");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    if (sharedQueue_ ? !sharedQueue_->isSubmitted(fenceValue)
+                     : fenceValue > nextFenceValue_) {
+        throw std::invalid_argument("Texture3D tile usage fence was not signaled by this manager's DIRECT queue.");
+    }
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (tileX >= entry.info.tilesWide || tileY >= entry.info.tilesHigh ||
+        tileZ >= entry.info.tilesDeep) {
+        throw std::out_of_range("Texture3D tile usage coordinate exceeds the volume tile grid.");
+    }
+    const auto key = tileKey3D(tileX, tileY, tileZ,
+                               entry.info.tilesWide, entry.info.tilesHigh);
+    const auto it = entry.mappings.find(key);
+    if (it == entry.mappings.end()) {
+        throw std::out_of_range("Cannot mark an unmapped Texture3D tile as used.");
+    }
+    if (fenceValue < it->second.lastUseFenceValue) {
+        throw std::invalid_argument("Texture3D tile usage fence value cannot move backwards.");
+    }
+    it->second.lastUseFenceValue = fenceValue;
+    it->second.lastTouch = nextTouchLocked();
+}
+
+void TiledResourceManager::setTile3DPriority(
+    std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY,
+    std::uint32_t tileZ, std::uint32_t priority) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (tileX >= entry.info.tilesWide || tileY >= entry.info.tilesHigh ||
+        tileZ >= entry.info.tilesDeep) {
+        throw std::out_of_range("Texture3D tile priority coordinate exceeds the volume tile grid.");
+    }
+    const auto key = tileKey3D(tileX, tileY, tileZ,
+                               entry.info.tilesWide, entry.info.tilesHigh);
+    const auto it = entry.mappings.find(key);
+    if (it == entry.mappings.end()) {
+        throw std::out_of_range("Cannot set priority for an unmapped Texture3D tile.");
+    }
+    it->second.priority = priority;
+}
+
 void TiledResourceManager::markTileUsed(
     std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY,
     std::uint64_t fenceValue) {
@@ -927,6 +1191,7 @@ TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
         std::uint32_t physicalTile{};
         std::uint32_t x{};
         std::uint32_t y{};
+        std::uint32_t z{};
     };
     std::vector<Candidate> candidates;
     candidates.reserve(entry.mappings.size());
@@ -937,7 +1202,7 @@ TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
         if (binding.priority <= maximumPriority && fenceComplete) {
             candidates.push_back(Candidate{
                 key, binding.priority, binding.lastTouch,
-                binding.physicalTile, binding.x, binding.y});
+                binding.physicalTile, binding.x, binding.y, binding.z});
         }
     }
     std::sort(candidates.begin(), candidates.end(),
@@ -963,7 +1228,7 @@ TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
         D3D12_TILED_RESOURCE_COORDINATE coordinate{};
         coordinate.X = candidates[i].x;
         coordinate.Y = candidates[i].y;
-        coordinate.Z = 0;
+        coordinate.Z = candidates[i].z;
         coordinate.Subresource = 0;
         coordinates.push_back(coordinate);
 
@@ -1018,6 +1283,7 @@ TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
         std::uint32_t physicalTile{};
         std::uint32_t x{};
         std::uint32_t y{};
+        std::uint32_t z{};
     };
     std::vector<Candidate> candidates;
     for (const auto& [textureId, texture] : textures_) {
@@ -1028,7 +1294,7 @@ TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
             if (binding.priority <= maximumPriority && fenceComplete) {
                 candidates.push_back(Candidate{
                     textureId, key, binding.priority, binding.lastTouch,
-                    binding.physicalTile, binding.x, binding.y});
+                    binding.physicalTile, binding.x, binding.y, binding.z});
             }
         }
     }
@@ -1068,7 +1334,7 @@ TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
         D3D12_TILED_RESOURCE_COORDINATE coordinate{};
         coordinate.X = candidate.x;
         coordinate.Y = candidate.y;
-        coordinate.Z = 0;
+        coordinate.Z = candidate.z;
         coordinate.Subresource = 0;
         batch.coordinates.push_back(coordinate);
 
@@ -1131,7 +1397,7 @@ std::uint64_t TiledResourceManager::destroyTexture(std::uint64_t textureId) {
         D3D12_TILED_RESOURCE_COORDINATE coordinate{};
         coordinate.X = binding.x;
         coordinate.Y = binding.y;
-        coordinate.Z = 0;
+        coordinate.Z = binding.z;
         coordinate.Subresource = 0;
 
         D3D12_TILE_REGION_SIZE region{};
