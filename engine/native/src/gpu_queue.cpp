@@ -164,6 +164,17 @@ std::uint64_t GpuQueue::lastSubmittedValue() const {
     return nextFenceValue_ - 1u;
 }
 
+std::unique_lock<std::mutex> GpuQueue::lockSubmissionTimeline() const {
+    if (!queue_ || !fence_) {
+        throw std::logic_error("GpuQueue is not initialized");
+    }
+    return std::unique_lock<std::mutex>(submitMutex_);
+}
+
+std::uint64_t GpuQueue::lastSubmittedValueLocked() const noexcept {
+    return nextFenceValue_ - 1u;
+}
+
 bool GpuQueue::isSubmitted(std::uint64_t fenceValue) const {
     if (!queue_ || !fence_) return false;
     if (fenceValue == 0) return false;
