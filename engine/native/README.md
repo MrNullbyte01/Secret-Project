@@ -185,3 +185,6 @@ The two-pass buffer smoke declares input SRV + intermediate UAV for pass one, th
 
 
 Compute pipeline bindings now also carry the ordered resource identity of each descriptor-table slot. The buffer smoke derives these identities by decoding the exact NVD1 wire descriptors used to create the native SRV/UAV descriptors. Registration checks that each slot's resource ID and read/write role match the pipeline's declared resource-access entry; mismatched table metadata is rejected before the pipeline is inserted. The probe includes a deliberate mismatch case and verifies that no pipeline registration is left behind. This is a host-side consistency check over the NVD1 source metadata: D3D12 descriptor contents are opaque and are not read back from the native heap, and shader register reflection is not yet connected to this metadata.
+
+
+Pipeline registration additionally validates the GPU descriptor-table start handle against the actual shader-visible heap: it must be descriptor-aligned, start inside the heap, and leave enough slots for all declared descriptor bindings. The smoke test supplies a handle exactly at the heap end and verifies that registration rejects it without adding a pipeline. This bounds check validates the host-provided table range; it does not inspect opaque native descriptor contents.
