@@ -635,6 +635,10 @@ int main(int argc, char** argv) {
                 testTileZ == 0 ? 1u : 2u;
             auto mappedStats = tiled.stats();
             if (mappedStats.mappedTiles != expectedMappedTiles ||
+                mappedStats.mappedTexture3DTiles != expectedMappedTiles ||
+                mappedStats.mappedTexture2DTiles != 0 ||
+                mappedStats.liveTexture3D != 1 ||
+                mappedStats.liveTexture2D != 0 ||
                 mappedStats.freeTiles != TileCapacity - expectedMappedTiles ||
                 mapped3D.physicalTile >= TileCapacity ||
                 (testTileZ != 0 &&
@@ -919,6 +923,8 @@ int main(int argc, char** argv) {
             }
             const auto boxStats = tiled.stats();
             if (boxStats.mappedTiles != boxTileCount ||
+                boxStats.mappedTexture3DTiles != boxTileCount ||
+                boxStats.mappedTexture2DTiles != 0 ||
                 boxStats.freeTiles != TileCapacity - boxTileCount) {
                 throw std::runtime_error(
                     "Texture3D box mapping corrupted tile-pool accounting.");
@@ -1096,6 +1102,8 @@ int main(int argc, char** argv) {
             (void)tiled.collectCompleted();
             const auto postBoxStats = tiled.stats();
             if (postBoxStats.mappedTiles != 0 ||
+                postBoxStats.mappedTexture3DTiles != 0 ||
+                postBoxStats.mappedTexture2DTiles != 0 ||
                 postBoxStats.freeTiles != TileCapacity ||
                 postBoxStats.pendingTileReleases != 0) {
                 throw std::runtime_error(
@@ -1121,7 +1129,11 @@ int main(int argc, char** argv) {
             (void)tiled.collectCompleted();
             const auto finalStats = tiled.stats();
             if (finalStats.liveTextures != 0 ||
+                finalStats.liveTexture2D != 0 ||
+                finalStats.liveTexture3D != 0 ||
                 finalStats.mappedTiles != 0 ||
+                finalStats.mappedTexture2DTiles != 0 ||
+                finalStats.mappedTexture3DTiles != 0 ||
                 finalStats.pendingTileReleases != 0 ||
                 finalStats.freeTiles != TileCapacity) {
                 throw std::runtime_error(
@@ -1231,7 +1243,11 @@ int main(int argc, char** argv) {
             const auto afterOverlapCheck = tiled.stats();
             if (!overlappingBatchRejected ||
                 afterOverlapCheck.freeTiles != TileCapacity - 2 ||
-                afterOverlapCheck.mappedTiles != 2) {
+                afterOverlapCheck.mappedTiles != 2 ||
+                afterOverlapCheck.liveTexture2D != 1 ||
+                afterOverlapCheck.liveTexture3D != 0 ||
+                afterOverlapCheck.mappedTexture2DTiles != 2 ||
+                afterOverlapCheck.mappedTexture3DTiles != 0) {
                 throw std::runtime_error("Overlapping batch tile mapping changed allocator state.");
             }
             bool oversizedMapHeightRejected = false;
