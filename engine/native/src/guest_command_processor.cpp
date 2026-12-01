@@ -297,7 +297,7 @@ void GuestCommandProcessor::record(
                     ? states.state(resource) : stateIt->second;
                 if (access.kind == GuestComputeAccessKind::ShaderRead) {
                     if ((static_cast<std::uint32_t>(currentState) &
-                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) == 0) {
+                         static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) == 0) {
                         throw std::invalid_argument(
                             "NVC1 compute SRV resource is not in a non-pixel shader-readable state.");
                     }
