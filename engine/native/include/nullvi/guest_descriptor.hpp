@@ -42,6 +42,7 @@ GuestBufferDescriptor decodeGuestBufferDescriptor(std::span<const std::byte> byt
 enum class GuestTextureViewDimension : std::uint8_t {
     Texture2D = 2,
     Texture2DArray = 3,
+    Texture3D = 4,
 };
 
 struct GuestTexture2DDescriptor {
@@ -59,10 +60,26 @@ struct GuestTexture2DDescriptor {
 GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
     std::span<const std::byte> bytes);
 
+// Texture3D reuses the NVD1 texture descriptor kind but has a dedicated
+// wire decoder: SRVs reserve bytes 24..31, while UAVs use them for W-slice range.
+struct GuestTexture3DDescriptor {
+    GuestDescriptorKind kind{};
+    std::uint32_t resourceId{};
+    DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
+    std::uint32_t mostDetailedMip{};
+    std::uint32_t mipLevels{};
+    std::uint32_t firstWSlice{};
+    std::uint32_t wSize{};
+};
+
+GuestTexture3DDescriptor decodeGuestTexture3DDescriptor(
+    std::span<const std::byte> bytes);
+
 class GuestDescriptorTable {
 public:
     void registerBuffer(std::uint32_t resourceId, ID3D12Resource* resource);
     void registerTexture2D(std::uint32_t resourceId, ID3D12Resource* resource);
+    void registerTexture3D(std::uint32_t resourceId, ID3D12Resource* resource);
     bool unregisterResource(std::uint32_t resourceId) noexcept;
     DescriptorAllocation createBufferView(
         std::span<const std::byte> wireDescriptor,
@@ -80,6 +97,12 @@ public:
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
     DescriptorAllocation createTexture2DUav(
+        std::span<const std::byte> wireDescriptor,
+        DescriptorHeapArena& destinationHeap) const;
+    DescriptorAllocation createTexture3DSrv(
+        std::span<const std::byte> wireDescriptor,
+        DescriptorHeapArena& destinationHeap) const;
+    DescriptorAllocation createTexture3DUav(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
     // Translates a batch into one physically contiguous shader-visible UAV range.
