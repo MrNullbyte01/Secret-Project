@@ -14,7 +14,12 @@ namespace nullvi {
 constexpr std::uint32_t GuestDescriptorMagic = 0x3144564Eu; // "NVD1" little-endian
 constexpr std::size_t GuestDescriptorBytes = 32;
 
-enum class GuestDescriptorKind : std::uint8_t { SrvBuffer = 1, UavBuffer = 2, SrvTexture2D = 3 };
+enum class GuestDescriptorKind : std::uint8_t {
+    SrvBuffer = 1,
+    UavBuffer = 2,
+    SrvTexture2D = 3,
+    UavTexture2D = 4
+};
 enum class GuestBufferFormat : std::uint32_t {
     Structured = 0, R32Float = 1, R32Uint = 2, R32Sint = 3,
     R16Float = 4, R16Uint = 5, R8Uint = 6
@@ -32,6 +37,7 @@ struct GuestBufferDescriptor {
 GuestBufferDescriptor decodeGuestBufferDescriptor(std::span<const std::byte> bytes);
 
 struct GuestTexture2DDescriptor {
+    GuestDescriptorKind kind{};
     std::uint32_t resourceId{};
     DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
     std::uint32_t mostDetailedMip{};
@@ -51,6 +57,9 @@ public:
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
     DescriptorAllocation createTexture2DSrv(
+        std::span<const std::byte> wireDescriptor,
+        DescriptorHeapArena& destinationHeap) const;
+    DescriptorAllocation createTexture2DUav(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
     std::size_t resourceCount() const noexcept;
