@@ -130,7 +130,7 @@ These are separate engineering milestones. The current compatibility path remain
 
 ### Unified GPU command context
 
-`GpuCommandContext` now groups the native queue timeline with the per-subresource `ResourceStateTracker`. Its residency-use helper records the command context's own queue fence in `ResidencyManager`, and rejects fence values that were not submitted by that context. The native host exposes `--queue-smoke` to submit an empty closed DIRECT command list and wait for its fence. This validates host queue submission and completion only; it does not execute Xbox guest command packets or implement guest queue semantics.
+`GpuCommandContext` now groups the native queue timeline with the per-subresource `ResourceStateTracker`. Its residency-use helper records the command context's own queue fence in `ResidencyManager`, and rejects fence values that were not submitted by that context. Its tile-use helper likewise validates the submission fence against the context's queue before forwarding the last-use mark to `TiledResourceManager`. The native host exposes `--queue-smoke` to submit an empty closed DIRECT command list and wait for its fence. This validates host queue submission and completion only; it does not execute Xbox guest command packets or implement guest queue semantics.
 
 
 ### Bounded queue fence waits
