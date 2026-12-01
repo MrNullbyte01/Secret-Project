@@ -1,4 +1,5 @@
 #include "nullvi/guest_command_stream.hpp"
+#include <d3d12.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -36,7 +37,7 @@ template<typename Fn> void expectReject(Fn&& fn,const char* label) {
 }
 int main() {
     using namespace nullvi;
-    auto valid=makeStream(5);
+    auto valid=makeStream(6);
     put16(valid,packet(0),static_cast<std::uint16_t>(GuestCommandOpcode::Nop));
     put16(valid,packet(1),static_cast<std::uint16_t>(GuestCommandOpcode::BarrierAll));
     put32(valid,packet(1)+4,17); put32(valid,packet(1)+8,0);
@@ -53,6 +54,11 @@ int main() {
     put32(valid,packet(4)+4,0x34560000u); put32(valid,packet(4)+8,0x00000012u);
     put32(valid,packet(4)+12,0x56780000u); put32(valid,packet(4)+16,0x00000034u);
     put32(valid,packet(4)+20,512);
+    // Transition mip/subresource 3 from COMMON to NON_PIXEL_SHADER_RESOURCE.
+    put16(valid,packet(5),static_cast<std::uint16_t>(GuestCommandOpcode::BarrierSubresource));
+    put32(valid,packet(5)+4,61); put32(valid,packet(5)+8,3);
+    put32(valid,packet(5)+12,0); put32(valid,packet(5)+16,
+        static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
     const auto parsed=parseGuestCommandStream(valid);
     if(parsed.size()!=5 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
        parsed[1].objectId!=17 || parsed[1].arg1!=4 ||
@@ -65,7 +71,11 @@ int main() {
        parsed[4].opcode!=GuestCommandOpcode::CopyBufferVa ||
        parsed[4].objectId!=0x34560000u || parsed[4].arg0!=0x00000012u ||
        parsed[4].arg1!=0x56780000u || parsed[4].arg2!=0x00000034u ||
-       parsed[4].arg3!=512)
+       parsed[4].arg3!=512 ||
+       parsed[5].opcode!=GuestCommandOpcode::BarrierSubresource ||
+       parsed[5].objectId!=61 || parsed[5].arg0!=3 ||
+       parsed[5].arg1!=0 ||
+       parsed[5].arg2!=static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
         throw std::runtime_error("Valid NVC1 stream decoded incorrectly");
 
     auto bad=valid; bad[0]=std::byte{'X'};
@@ -84,6 +94,12 @@ int main() {
     expectReject([&]{(void)parseGuestCommandStream(bad);},"zero barrier resource");
     bad=valid; put32(bad,packet(1)+12,0);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"no-op barrier");
+    bad=valid; put32(bad,packet(5)+4,0);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"zero subresource barrier resource");
+    bad=valid; put32(bad,packet(5)+16,0);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"no-op subresource barrier");
+    bad=valid; put32(bad,packet(5)+20,1);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"subresource barrier reserved field");
     bad=valid; put32(bad,packet(2)+8,0);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"zero dispatch x");
     bad=valid; put32(bad,packet(2)+16,65536);
