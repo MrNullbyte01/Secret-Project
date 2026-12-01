@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "GPL-3.0-or-later"
-description = "NULL-VI hardware-aware runtime, shader preparation and telemetry for the Vice-Tay Xbox Series compatibility engine"
+description = "NULL-VI native hardware-aware runtime supervisor, shader preparation and telemetry"
 
 [[bin]]
 name = "nullvi"
