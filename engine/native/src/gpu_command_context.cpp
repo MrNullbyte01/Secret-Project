@@ -15,8 +15,8 @@ std::uint64_t GpuCommandContext::submit(ID3D12CommandList* const* lists,
     return queue_.submit(lists, count);
 }
 
-void GpuCommandContext::wait(std::uint64_t fenceValue) {
-    queue_.wait(fenceValue);
+void GpuCommandContext::wait(std::uint64_t fenceValue, std::uint32_t timeoutMs) {
+    queue_.wait(fenceValue, timeoutMs);
 }
 
 std::uint64_t GpuCommandContext::completedValue() const {
