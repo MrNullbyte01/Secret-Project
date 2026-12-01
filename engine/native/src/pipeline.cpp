@@ -169,7 +169,7 @@ UavComputePipeline createUavComputePipeline(
             "CreateComputePipelineState failed (HRESULT " +
             std::to_string(static_cast<unsigned long>(hr)) + ")");
     }
-    return {root, state};
+    return {root, state, compiled.resources};
 }
 
 TextureViewComputePipeline createTextureViewComputePipeline(
@@ -257,7 +257,7 @@ TextureViewComputePipeline createTextureViewComputePipeline(
             "CreateComputePipelineState(mixed SRV/UAV) failed (HRESULT " +
             std::to_string(static_cast<unsigned long>(hr)) + ")");
     }
-    return {root, state};
+    return {root, state, compiled.resources};
 }
 
 
