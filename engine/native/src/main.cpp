@@ -647,12 +647,66 @@ int main(int argc, char** argv) {
                 finalStats.poisoned) {
                 throw std::runtime_error("Tiled resource pool did not return to its initial state.");
             }
+
+            // Global LRU pressure test: one low-priority tile from each of two
+            // textures is evicted in one global selection; a high-priority tile
+            // in the first texture must remain mapped.
+            tiled.createTexture2D(1003, 512, 512, DXGI_FORMAT_R8G8B8A8_UNORM);
+            tiled.createTexture2D(1004, 512, 512, DXGI_FORMAT_R8G8B8A8_UNORM);
+            const auto lowPriorityA = tiled.mapTile(1003, 0, 0);
+            const auto highPriorityA = tiled.mapTile(1003, 1, 0);
+            const auto lowPriorityB = tiled.mapTile(1004, 0, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(), lowPriorityB.mappingFenceValue);
+            tiled.setTilePriority(1003, 0, 0, 0);
+            tiled.setTilePriority(1003, 1, 0, 100);
+            tiled.setTilePriority(1004, 0, 0, 0);
+            tiled.markTileUsed(1003, 0, 0, lowPriorityA.mappingFenceValue);
+            tiled.markTileUsed(1003, 1, 0, highPriorityA.mappingFenceValue);
+            tiled.markTileUsed(1004, 0, 0, lowPriorityB.mappingFenceValue);
+            if (!tiled.waitForFence(lowPriorityB.mappingFenceValue, 30000)) {
+                throw std::runtime_error("Timed out waiting for cross-texture tile mappings.");
+            }
+
+            const auto globalEviction = tiled.evictLeastRecentlyUsed(2, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(), globalEviction.mappingFenceValue);
+            const auto afterGlobalEviction = tiled.stats();
+            if (globalEviction.tilesEvicted != 2 ||
+                afterGlobalEviction.mappedTiles != 1 ||
+                afterGlobalEviction.pendingTileReleases != 2 ||
+                afterGlobalEviction.freeTiles != TileCapacity - 3) {
+                throw std::runtime_error("Global tile LRU did not evict two low-priority tiles across separate textures.");
+            }
+            if (!tiled.waitForFence(globalEviction.mappingFenceValue, 30000) ||
+                tiled.collectCompleted() != 2) {
+                throw std::runtime_error("Global cross-texture tile eviction did not reclaim both slots after its fence.");
+            }
+
+            const auto destroyTextureAFence = tiled.destroyTexture(1003);
+            tileResidency.markUsed(9001, tiled.mappingFence(), destroyTextureAFence);
+            if (tiled.stats().pendingTileReleases != 1 ||
+                tiled.stats().mappedTiles != 0) {
+                throw std::runtime_error("Global priority filter failed to preserve the high-priority tile until texture destruction.");
+            }
+            const auto destroyTextureBFence = tiled.destroyTexture(1004);
+            tileResidency.markUsed(9001, tiled.mappingFence(), destroyTextureBFence);
+            if (!tiled.waitForFence(destroyTextureBFence, 30000) ||
+                tiled.collectCompleted() != 1) {
+                throw std::runtime_error("Cross-texture test cleanup did not reclaim the final high-priority tile.");
+            }
+            const auto afterGlobalCleanup = tiled.stats();
+            if (afterGlobalCleanup.freeTiles != TileCapacity ||
+                afterGlobalCleanup.pendingTileReleases != 0 ||
+                afterGlobalCleanup.liveTextures != 0 ||
+                afterGlobalCleanup.mappedTiles != 0) {
+                throw std::runtime_error("Global tile LRU test did not return the physical pool to its initial state.");
+            }
+
             if (!tileResidency.evict(9001) || tileResidency.isResident(9001) ||
                 !tileResidency.makeResident(9001) || !tileResidency.isResident(9001)) {
                 throw std::runtime_error("Tiled-resource heap could not be evicted and made resident again.");
             }
             tileResidency.unregisterPageable(9001);
-            std::cout << "D3D12 reserved 2D texture, batched 64 KiB mapping, CopyTiles round-trip, fence-safe priority/LRU eviction, deferred unmap and tile-slot reuse: OK\n";
+            std::cout << "D3D12 reserved 2D texture, batched 64 KiB mapping, CopyTiles round-trip, per-texture and global fence-safe priority/LRU eviction, deferred unmap and tile-slot reuse: OK\n";
         } else if (residencyMode) {
             constexpr std::uint64_t MiBBytes = 1024ull * 1024ull;
             constexpr std::uint64_t HeapBytes = 8ull * MiBBytes;
