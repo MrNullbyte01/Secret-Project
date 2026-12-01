@@ -251,6 +251,62 @@ int main(int argc, char** argv) {
                 gpu.device(), gpu.adapter(), queue.Get(), TileCapacity);
             const auto info = tiled.createTexture2D(
                 1001, 512, 512, DXGI_FORMAT_R8G8B8A8_UNORM);
+            {
+                nullvi::GuestDescriptorTable guestTextureDescriptors;
+                auto reservedTexture = tiled.texture(1001);
+                guestTextureDescriptors.registerTexture2D(1002, reservedTexture.Get());
+                nullvi::DescriptorHeapArena textureSrvHeap(
+                    gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, false);
+
+                std::array<std::byte, nullvi::GuestDescriptorBytes> textureSrvWire{};
+                put32(textureSrvWire, 0, nullvi::GuestDescriptorMagic);
+                put16(textureSrvWire, 4, 1);
+                textureSrvWire[6] = static_cast<std::byte>(
+                    static_cast<std::uint8_t>(nullvi::GuestDescriptorKind::SrvTexture2D));
+                textureSrvWire[7] = static_cast<std::byte>(2);
+                put32(textureSrvWire, 8, static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM));
+                put32(textureSrvWire, 12, 1002);
+                put32(textureSrvWire, 16, 0);
+                put32(textureSrvWire, 20, 1);
+                put32(textureSrvWire, 24, 0);
+
+                auto textureSrv = guestTextureDescriptors.createTexture2DSrv(
+                    textureSrvWire, textureSrvHeap);
+                if (!textureSrv || textureSrvHeap.liveCount() != 1) {
+                    throw std::runtime_error("Guest texture descriptor did not create a host D3D12 SRV.");
+                }
+
+                auto wrongFormat = textureSrvWire;
+                put32(wrongFormat, 8, static_cast<std::uint32_t>(DXGI_FORMAT_B8G8R8A8_UNORM));
+                bool formatMismatchRejected = false;
+                try {
+                    (void)guestTextureDescriptors.createTexture2DSrv(
+                        wrongFormat, textureSrvHeap);
+                } catch (const std::exception&) {
+                    formatMismatchRejected = true;
+                }
+                if (!formatMismatchRejected || textureSrvHeap.liveCount() != 1) {
+                    throw std::runtime_error("Guest texture descriptor accepted a mismatched resource format.");
+                }
+
+                auto badMipRange = textureSrvWire;
+                put32(badMipRange, 16, 1);
+                bool mipRangeRejected = false;
+                try {
+                    (void)guestTextureDescriptors.createTexture2DSrv(
+                        badMipRange, textureSrvHeap);
+                } catch (const std::exception&) {
+                    mipRangeRejected = true;
+                }
+                if (!mipRangeRejected || textureSrvHeap.liveCount() != 1) {
+                    throw std::runtime_error("Guest texture descriptor accepted an out-of-range mip selection.");
+                }
+
+                if (!guestTextureDescriptors.unregisterResource(1002) ||
+                    guestTextureDescriptors.resourceCount() != 0) {
+                    throw std::runtime_error("Guest tiled texture descriptor resource was not unregistered cleanly.");
+                }
+            }
             nullvi::ResidencyManager tileResidency(
                 gpu.device(), gpu.adapter(), 75);
             const auto tileHeapBytes = tiled.stats().heapBytes;
