@@ -29,6 +29,7 @@ struct GuestComputePipelineBinding {
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> descriptorHeap;
     D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable{};
     std::vector<GuestComputeResourceAccess> resourceAccesses;
+    std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> retainedResources;
 };
 
 // Maps NULL-VI NVC1 IDs to host objects. This is not an Xbox packet decoder.
