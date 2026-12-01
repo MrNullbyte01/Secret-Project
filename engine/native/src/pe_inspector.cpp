@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "nullvi/pe_inspector.hpp"
+#include <algorithm>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <string_view>
+
+namespace nullvi::pe {
+namespace {
+constexpr std::uint16_t kDosMagic=0x5A4D, kPe32=0x10B, kPe32Plus=0x20B;
+constexpr std::uint32_t kPeMagic=0x4550, kExec=0x20000000, kRead=0x40000000, kWrite=0x80000000;
+constexpr std::uint64_t kOrdinal64=0x8000000000000000ull;
+constexpr std::uint32_t kMaxSections=96;
+constexpr std::size_t kMaxLibraries=4096, kMaxSymbols=65536, kMaxString=4096;
+constexpr std::uint64_t kMaxFileSize=1024ull*1024ull*1024ull;
+
+void bounds(std::span<const std::uint8_t> b,std::uint64_t o,std::uint64_t n,std::string_view what) {
+    if(o>b.size() || n>b.size()-o) throw ParseError(std::string(what)+" is outside file bounds");
+}
+std::uint16_t u16(std::span<const std::uint8_t>b,std::uint64_t o,std::string_view w) {
+    bounds(b,o,2,w);
+    return static_cast<std::uint16_t>(static_cast<std::uint16_t>(b[o]) |
+        static_cast<std::uint16_t>(static_cast<std::uint16_t>(b[o+1])<<8));
+}
+std::uint32_t u32(std::span<const std::uint8_t>b,std::uint64_t o,std::string_view w) {
+    bounds(b,o,4,w);
+    return std::uint32_t(b[o])|(std::uint32_t(b[o+1])<<8)|(std::uint32_t(b[o+2])<<16)|(std::uint32_t(b[o+3])<<24);
+}
+std::uint64_t u64(std::span<const std::uint8_t>b,std::uint64_t o,std::string_view w) {
+    return std::uint64_t(u32(b,o,w))|(std::uint64_t(u32(b,o+4,w))<<32);
+}
+std::string fixed(std::span<const std::uint8_t>b,std::uint64_t o,std::size_t n) {
+    bounds(b,o,n,"fixed string");
+    std::string s;
+    for(std::size_t i=0;i<n && b[static_cast<std::size_t>(o)+i]!=0;++i)
+        s.push_back(static_cast<char>(b[static_cast<std::size_t>(o)+i]));
+    return s;
+}
+std::string hex(std::uint64_t v) {
+    std::ostringstream s; s<<"0x"<<std::hex<<std::uppercase<<v; return s.str();
+}
+std::string escape(std::string_view s) {
+    std::ostringstream o;
+    for(unsigned char c:s) {
+        switch(c) {
+        case '"': o<<"\\\""; break;
+        case '\\': o<<"\\\\"; break;
+        case '\n': o<<"\\n"; break;
+        case '\r': o<<"\\r"; break;
+        case '\t': o<<"\\t"; break;
+        default: if(c<0x20) o<<"?"; else o<<static_cast<char>(c);
+        }
+    }
+    return o.str();
+}
+struct Mapping { std::uint64_t offset{}, available{}; };
+Mapping map_rva(const ImageInfo& im,std::span<const std::uint8_t>b,std::uint32_t rva,std::uint64_t n,std::string_view what) {
+    const auto headerLimit=std::min<std::uint64_t>(im.headersSize,b.size());
+    if(rva<headerLimit) {
+        const auto avail=headerLimit-rva;
+        if(n>avail) throw ParseError(std::string(what)+" crosses PE headers");
+        return {rva,avail};
+    }
+    if(rva<im.headersSize) throw ParseError(std::string(what)+" points beyond file-backed headers");
+    for(const auto&s:im.sections) {
+        const std::uint64_t span=std::max(s.virtualSize,s.rawSize), begin=s.virtualAddress;
+        if(rva<begin || std::uint64_t(rva)>=begin+span) continue;
+        const auto delta=std::uint64_t(rva)-begin;
+        if(delta>=s.rawSize) throw ParseError(std::string(what)+" points into zero-filled section data");
+        const auto avail=std::uint64_t(s.rawSize)-delta;
+        if(n>avail) throw ParseError(std::string(what)+" crosses section raw data");
+        const auto file=std::uint64_t(s.rawOffset)+delta; bounds(b,file,n,what);
+        return {file,avail};
+    }
+    throw ParseError(std::string(what)+" RVA is not mapped by a section");
+}
+std::string rva_string(const ImageInfo& im,std::span<const std::uint8_t>b,std::uint32_t rva,std::string_view what) {
+    const auto m=map_rva(im,b,rva,1,what);
+    const auto n=std::size_t(std::min<std::uint64_t>(m.available,kMaxString));
+    auto first=b.begin()+std::ptrdiff_t(m.offset), last=first+std::ptrdiff_t(n);
+    auto end=std::find(first,last,std::uint8_t(0));
+    if(end==last) throw ParseError(std::string(what)+" is not NUL-terminated");
+    std::string out; out.reserve(std::size_t(end-first));
+    for(auto it=first;it!=end;++it) out.push_back(static_cast<char>(*it));
+    return out;
+}
+} // namespace
+
+bool Section::executable()const noexcept{return (characteristics&kExec)!=0;}
+bool Section::readable()const noexcept{return (characteristics&kRead)!=0;}
+bool Section::writable()const noexcept{return (characteristics&kWrite)!=0;}
+
+std::string architecture_name(std::uint16_t m) {
+    switch(m){case 0x14c:return "x86";case 0x8664:return "AMD64";case 0xaa64:return "ARM64";case 0xa641:return "ARM64EC";default:return "unknown";}
+}
+std::string subsystem_name(std::uint16_t s) {
+    switch(s){case 0:return "Unknown";case 1:return "Native";case 2:return "Windows GUI";case 3:return "Windows Console";case 7:return "POSIX Console";case 10:return "EFI Application";case 14:return "Xbox";case 16:return "Windows Boot Application";default:return "Other";}
+}
+
+ImageInfo inspect(std::span<const std::uint8_t>b) {
+    if(b.size()<0x40) throw ParseError("file is too small for DOS header");
+    if(u16(b,0,"DOS magic")!=kDosMagic) throw ParseError("MZ signature not found; input is not a plain PE image");
+    const auto pe=u32(b,0x3c,"e_lfanew");
+    if(u32(b,pe,"PE signature")!=kPeMagic) throw ParseError("PE signature not found at e_lfanew");
+    const std::uint64_t coff=std::uint64_t(pe)+4;
+    ImageInfo im;
+    im.machine=u16(b,coff,"COFF machine");
+    im.sectionCount=u16(b,coff+2,"section count");
+    const auto optSize=u16(b,coff+16,"optional-header size");
+    im.fileCharacteristics=u16(b,coff+18,"file characteristics");
+    im.isExecutable=(im.fileCharacteristics&2)!=0;
+    im.isDll=(im.fileCharacteristics&0x2000)!=0;
+    if(im.sectionCount==0||im.sectionCount>kMaxSections) throw ParseError("section count is zero or exceeds 96");
+    if(optSize<2) throw ParseError("PE optional header is missing");
+    const std::uint64_t opt=coff+20; bounds(b,opt,optSize,"optional header");
+    const auto magic=u16(b,opt,"optional-header magic");
+    if(magic!=kPe32 && magic!=kPe32Plus) throw ParseError("unsupported optional-header magic");
+    im.pe32Plus=magic==kPe32Plus;
+    const std::uint64_t dirOff=im.pe32Plus?112:96, countOff=im.pe32Plus?108:92;
+    if(optSize<dirOff) throw ParseError("optional header is too small");
+    im.entryPointRva=u32(b,opt+16,"entry point");
+    im.imageBase=im.pe32Plus?u64(b,opt+24,"image base"):u32(b,opt+28,"image base");
+    im.sectionAlignment=u32(b,opt+32,"section alignment");
+    im.fileAlignment=u32(b,opt+36,"file alignment");
+    im.imageSize=u32(b,opt+56,"image size");
+    im.headersSize=u32(b,opt+60,"headers size");
+    im.subsystem=u16(b,opt+68,"subsystem");
+    im.dllCharacteristics=u16(b,opt+70,"DLL characteristics");
+    const auto declared=u32(b,opt+countOff,"data-directory count");
+    const auto actual=(std::uint64_t(optSize)-dirOff)/8;
+    if(declared>actual) im.warnings.emplace_back("Data-directory count exceeds optional-header bytes; count was clamped.");
+    const auto dirCount=std::min<std::uint64_t>(declared,actual);
+    const std::uint64_t sectionTable=opt+optSize;
+    bounds(b,sectionTable,std::uint64_t(im.sectionCount)*40,"section table");
+    im.sections.reserve(im.sectionCount);
+    for(std::uint16_t i=0;i<im.sectionCount;++i) {
+        const auto o=sectionTable+std::uint64_t(i)*40;
+        Section s;
+        s.name=fixed(b,o,8);
+        s.virtualSize=u32(b,o+8,"section virtual size");
+        s.virtualAddress=u32(b,o+12,"section virtual address");
+        s.rawSize=u32(b,o+16,"section raw size");
+        s.rawOffset=u32(b,o+20,"section raw offset");
+        s.characteristics=u32(b,o+36,"section characteristics");
+        if(s.rawSize) bounds(b,s.rawOffset,s.rawSize,"section raw data");
+        const auto span=std::max(s.virtualSize,s.rawSize);
+        if(im.imageSize && std::uint64_t(s.virtualAddress)+span>im.imageSize)
+            throw ParseError("section "+s.name+" extends beyond SizeOfImage");
+        im.sections.push_back(std::move(s));
+    }
+    if(im.entryPointRva) (void)map_rva(im,b,im.entryPointRva,1,"entry point");
+    else im.warnings.emplace_back("Entry point RVA is zero.");
+    if(im.machine==0x8664&&!im.pe32Plus) im.warnings.emplace_back("AMD64 machine is paired with PE32 optional header.");
+    if(im.machine==0x14c&&im.pe32Plus) im.warnings.emplace_back("I386 machine is paired with PE32+ optional header.");
+    if(im.machine!=0x8664) im.warnings.emplace_back("Image is not AMD64; the current Windows x64 host cannot execute it directly.");
+    if(im.subsystem==14) im.warnings.emplace_back("Xbox subsystem marker does not imply Xbox kernel/import compatibility.");
+    else im.warnings.emplace_back("Subsystem is not marked Xbox; verify the selected executable.");
+    if(im.sectionAlignment==0||im.fileAlignment==0) im.warnings.emplace_back("SectionAlignment or FileAlignment is zero.");
+
+    // IMAGE_DIRECTORY_ENTRY_IMPORT is data-directory index 1.
+    if(dirCount>1) {
+        const auto importRva=u32(b,opt+dirOff+8,"import directory RVA");
+        const auto importSize=u32(b,opt+dirOff+12,"import directory size");
+        if(importRva||importSize) {
+            if(!importRva||importSize<20) throw ParseError("invalid import directory RVA/size");
+            bool endFound=false;
+            const std::uint64_t descriptors=importSize/20;
+            for(std::uint64_t i=0;i<descriptors;++i) {
+                if(im.imports.size()>=kMaxLibraries) throw ParseError("import library count exceeds safety limit");
+                const auto drva=std::uint64_t(importRva)+i*20;
+                if(drva>std::numeric_limits<std::uint32_t>::max()) throw ParseError("import descriptor RVA overflow");
+                const auto dm=map_rva(im,b,std::uint32_t(drva),20,"import descriptor");
+                const auto o=dm.offset;
+                const auto oft=u32(b,o,"OriginalFirstThunk");
+                const auto timestamp=u32(b,o+4,"import timestamp");
+                const auto forward=u32(b,o+8,"forwarder chain");
+                const auto name=u32(b,o+12,"import DLL name RVA");
+                const auto iat=u32(b,o+16,"FirstThunk");
+                if(!oft&&!timestamp&&!forward&&!name&&!iat){endFound=true;break;}
+                if(!name||!iat) throw ParseError("import descriptor is missing DLL name or IAT RVA");
+                ImportLibrary lib; lib.name=rva_string(im,b,name,"import DLL name");
+                if(lib.name.empty()) throw ParseError("empty import DLL name");
+                if(!oft) {
+                    lib.symbolsResolved=false;
+                    im.warnings.emplace_back("Import "+lib.name+" has no OriginalFirstThunk; bound names were not decoded.");
+                    im.imports.push_back(std::move(lib)); continue;
+                }
+                const std::uint64_t width=im.pe32Plus?8:4;
+                const std::uint64_t ordinalFlag=im.pe32Plus?kOrdinal64:0x80000000ull;
+                bool thunkEnd=false;
+                for(std::size_t j=0;j<kMaxSymbols;++j) {
+                    const auto trva=std::uint64_t(oft)+std::uint64_t(j)*width;
+                    if(trva>std::numeric_limits<std::uint32_t>::max()) throw ParseError("import thunk RVA overflow");
+                    const auto tm=map_rva(im,b,std::uint32_t(trva),width,"import thunk");
+                    const auto value=im.pe32Plus?u64(b,tm.offset,"64-bit import thunk"):u32(b,tm.offset,"32-bit import thunk");
+                    if(!value){thunkEnd=true;break;}
+                    ImportSymbol symbol;
+                    if(value&ordinalFlag){symbol.byOrdinal=true;symbol.ordinal=std::uint16_t(value&0xffffu);}
+                    else {
+                        if(value>std::numeric_limits<std::uint32_t>::max()) {
+                            lib.symbolsResolved=false;
+                            im.warnings.emplace_back("Import thunk in "+lib.name+" is not an RVA; remaining symbols were skipped.");
+                            break;
+                        }
+                        const auto nrva=std::uint32_t(value);
+                        const auto hint=map_rva(im,b,nrva,2,"import hint");
+                        (void)u16(b,hint.offset,"import hint");
+                        if(nrva>std::numeric_limits<std::uint32_t>::max()-2) throw ParseError("import-by-name RVA overflow");
+                        symbol.name=rva_string(im,b,nrva+2,"import symbol name");
+                    }
+                    lib.symbols.push_back(std::move(symbol));
+                }
+                if(!thunkEnd&&lib.symbolsResolved) throw ParseError("import thunk table is missing its terminator");
+                im.imports.push_back(std::move(lib));
+            }
+            if(!endFound) throw ParseError("import descriptor table is missing its terminator");
+        }
+    }
+    if(im.imports.empty()) im.warnings.emplace_back("No ordinary imports found; imports may be delayed, wrapped or stored elsewhere.");
+    return im;
+}
+
+ImageInfo inspect_file(const std::filesystem::path&path) {
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    if(!in) throw ParseError("cannot open input file: "+path.string());
+    const std::streamoff end=in.tellg();
+    if(end<0) throw ParseError("cannot determine file size");
+    const auto len=static_cast<std::uint64_t>(end);
+    if(len>kMaxFileSize) throw ParseError("input exceeds 1 GiB inspection limit");
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(len));
+    in.seekg(0);
+    if(!data.empty()) {
+        in.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()));
+        if(!in) throw ParseError("failed reading input file");
+    }
+    return inspect(data);
+}
+
+std::string to_json(const ImageInfo&im) {
+    std::ostringstream o;
+    o<<"{\\n  \\"format\\": \\""<<(im.pe32Plus?"PE32+":"PE32")<<"\\",\\n"
+     <<"  \\"architecture\\": \\""<<architecture_name(im.machine)<<"\\",\\n"
+     <<"  \\"machine\\": \\""<<hex(im.machine)<<"\\",\\n"
+     <<"  \\"subsystem\\": {\\"name\\": \\""<<subsystem_name(im.subsystem)<<"\\", \\"value\\": "<<im.subsystem<<"},\\n"
+     <<"  \\"is_executable\\": "<<(im.isExecutable?"true":"false")<<",\\n"
+     <<"  \\"is_dll\\": "<<(im.isDll?"true":"false")<<",\\n"
+     <<"  \\"image_base\\": \\""<<hex(im.imageBase)<<"\\",\\n"
+     <<"  \\"entry_point_rva\\": \\""<<hex(im.entryPointRva)<<"\\",\\n"
+     <<"  \\"image_size\\": "<<im.imageSize<<",\\n  \\"sections\\": [";
+    for(std::size_t i=0;i<im.sections.size();++i) {
+        const auto&s=im.sections[i]; o<<(i?",\\n":"\\n")
+         <<"    {\\"name\\": \\""<<escape(s.name)<<"\\", \\"virtual_address\\": \\""<<hex(s.virtualAddress)
+         <<"\\", \\"virtual_size\\": "<<s.virtualSize<<", \\"raw_offset\\": \\""<<hex(s.rawOffset)
+         <<"\\", \\"raw_size\\": "<<s.rawSize<<", \\"read\\": "<<(s.readable()?"true":"false")
+         <<", \\"write\\": "<<(s.writable()?"true":"false")<<", \\"execute\\": "<<(s.executable()?"true":"false")<<"}";
+    }
+    if(!im.sections.empty()) o<<"\\n  ";
+    o<<"],\\n  \\"imports\\": [";
+    for(std::size_t i=0;i<im.imports.size();++i) {
+        const auto&l=im.imports[i]; o<<(i?",\\n":"\\n")
+         <<"    {\\"library\\": \\""<<escape(l.name)<<"\\", \\"symbols_resolved\\": "<<(l.symbolsResolved?"true":"false")<<", \\"symbols\\": [";
+        for(std::size_t j=0;j<l.symbols.size();++j) {
+            const auto&s=l.symbols[j]; o<<(j?", ":"");
+            if(s.byOrdinal) o<<"{\\"ordinal\\": "<<s.ordinal<<"}";
+            else o<<"{\\"name\\": \\""<<escape(s.name)<<"\\"}";
+        }
+        o<<"]}";
+    }
+    if(!im.imports.empty()) o<<"\\n  ";
+    o<<"],\\n  \\"warnings\\": [";
+    for(std::size_t i=0;i<im.warnings.size();++i) o<<(i?",\\n":"\\n")<<"    \\""<<escape(im.warnings[i])<<"\\"";
+    if(!im.warnings.empty()) o<<"\\n  ";
+    o<<"]\\n}\\n"; return o.str();
+}
+} // namespace nullvi::pe

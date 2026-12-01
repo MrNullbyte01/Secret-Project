@@ -25,10 +25,10 @@ jobs:
       - name: Configure native D3D12 host
         run: cmake -S engine/native -B engine/native/build -A x64
 
-      - name: Build native D3D12 host
+      - name: Build native D3D12 host and PE inspector
         run: cmake --build engine/native/build --config Release --parallel
 
-      - name: Run native allocator and VRAM tests
+      - name: Run native allocator, VRAM and PE image tests
         run: ctest --test-dir engine/native/build -C Release --output-on-failure
 
       - uses: dtolnay/rust-toolchain@stable
@@ -52,6 +52,7 @@ jobs:
           New-Item -ItemType Directory -Force artifacts | Out-Null
           New-Item -ItemType Directory -Force artifacts/engine/native/shaders | Out-Null
           Copy-Item engine/native/build/Release/nullvi-host.exe artifacts/
+          Copy-Item engine/native/build/Release/nullvi-pe-inspect.exe artifacts/
           Copy-Item engine/nullvi/target/release/nullvi.exe artifacts/
           Copy-Item engine/native/shaders/*.hlsl artifacts/engine/native/shaders/
 

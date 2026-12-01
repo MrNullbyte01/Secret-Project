@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "nullvi/pe_inspector.hpp"
+#include <cstdint>
+#include <exception>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+namespace {
+void p16(std::vector<std::uint8_t>&b,std::size_t o,std::uint16_t v){b.at(o)=std::uint8_t(v);b.at(o+1)=std::uint8_t(v>>8);}
+void p32(std::vector<std::uint8_t>&b,std::size_t o,std::uint32_t v){for(int i=0;i<4;++i)b.at(o+i)=std::uint8_t(v>>(8*i));}
+void p64(std::vector<std::uint8_t>&b,std::size_t o,std::uint64_t v){for(int i=0;i<8;++i)b.at(o+i)=std::uint8_t(v>>(8*i));}
+void str(std::vector<std::uint8_t>&b,std::size_t o,const std::string&s){for(std::size_t i=0;i<s.size();++i)b.at(o+i)=std::uint8_t(s[i]);b.at(o+s.size())=0;}
+std::vector<std::uint8_t> fixture(){
+ std::vector<std::uint8_t>b(0x400,0);p16(b,0,0x5a4d);p32(b,0x3c,0x80);p32(b,0x80,0x4550);
+ p16(b,0x84,0x8664);p16(b,0x86,1);p16(b,0x94,0xf0);p16(b,0x96,0x22);
+ constexpr std::size_t o=0x98;p16(b,o,0x20b);p32(b,o+16,0x1000);p64(b,o+24,0x140000000ull);
+ p32(b,o+32,0x1000);p32(b,o+36,0x200);p32(b,o+56,0x2000);p32(b,o+60,0x200);
+ p16(b,o+68,14);p32(b,o+108,16);p32(b,o+120,0x1100);p32(b,o+124,40);
+ constexpr std::size_t s=o+0xf0;str(b,s,".rdata");p32(b,s+8,0x200);p32(b,s+12,0x1000);
+ p32(b,s+16,0x200);p32(b,s+20,0x200);p32(b,s+36,0x40000040);
+ p32(b,0x300,0x1160);p32(b,0x30c,0x1140);p32(b,0x310,0x1180);str(b,0x340,"kernel32.dll");
+ p64(b,0x360,0x11a0);p64(b,0x368,0x8000000000000010ull);p64(b,0x370,0);
+ p16(b,0x3a0,7);str(b,0x3a2,"ExitProcess");return b;
+}
+template<class F>void rejects(F&&f,const char*name){try{f();}catch(const nullvi::pe::ParseError&){return;}throw std::runtime_error(std::string("Expected parser rejection: ")+name);}
+void valid(){auto b=fixture();auto im=nullvi::pe::inspect(b);
+ if(!im.pe32Plus||im.machine!=0x8664||im.subsystem!=14||im.imageBase!=0x140000000ull)throw std::runtime_error("PE header parse mismatch");
+ if(im.sections.size()!=1||im.sections[0].name!=".rdata")throw std::runtime_error("section parse mismatch");
+ if(im.imports.size()!=1||im.imports[0].name!="kernel32.dll"||im.imports[0].symbols.size()!=2)throw std::runtime_error("import parse mismatch");
+ if(im.imports[0].symbols[0].name!="ExitProcess"||!im.imports[0].symbols[1].byOrdinal||im.imports[0].symbols[1].ordinal!=16)throw std::runtime_error("import thunk parse mismatch");
+ if(nullvi::pe::to_json(im).find("ExitProcess")==std::string::npos)throw std::runtime_error("JSON output missing import");
+}
+void malformed(){std::vector<std::uint8_t>tiny(8);rejects([&]{(void)nullvi::pe::inspect(tiny);},"short DOS");
+ auto b=fixture();b[0]=0;rejects([&]{(void)nullvi::pe::inspect(b);},"bad MZ");
+ b=fixture();p32(b,0x188+20,0x3f0);p32(b,0x188+16,0x100);rejects([&]{(void)nullvi::pe::inspect(b);},"raw bounds");
+ b=fixture();p32(b,0x30c,0x1fffffff);rejects([&]{(void)nullvi::pe::inspect(b);},"bad import RVA");
+}
+}
+int main(){try{valid();malformed();std::cout<<"All PE inspector tests passed.\n";return 0;}catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}}

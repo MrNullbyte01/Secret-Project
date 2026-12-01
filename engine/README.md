@@ -102,3 +102,13 @@ A larger page file may increase Windows commit limit but does not create physica
 **Not implemented as a standalone runtime:** Xbox kernel/GDK import compatibility, proprietary title image loading, complete Xbox GPU virtual-address/resource semantics, Xbox shader-container/RDNA2 shader decoding and translation, Xbox command-list/descriptor/fence semantics, audio/input/storage/platform services, and full title-level compatibility validation.
 
 The current CI proves Windows-hosted compilation and the configured CPU/Rust tests only. It does not prove execution on the RTX 3050 Ti or compatibility with GTA VI.
+
+## First game-build inspection
+
+The runtime supervisor now exposes a read-only PE inspector:
+
+~~~powershell
+cargo run --manifest-path engine/nullvi/Cargo.toml -- inspect-pe --game "D:\Games\GTA6\game_scarlett_master.exe" --json > .\game_pe_report.json
+~~~
+
+See [engine/guest/README.md](guest/README.md) for the porting-stage boundaries. This command inventories the executable format; it is not a loader or a GTA VI launch path.

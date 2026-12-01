@@ -11,7 +11,7 @@ use tracing_subscriber::EnvFilter;
 #[command(
     name = "nullvi",
     version,
-    about = "NULL-VI Xbox Series compatibility runtime for low-memory Windows GPUs"
+    about = "NULL-VI Xbox Series compatibility-research runtime for Windows GPUs"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -26,6 +26,12 @@ enum Action {
         physical_cores: usize,
     },
     Build,
+    InspectPe {
+        #[arg(long)]
+        game: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     CompileHlsl {
         #[arg(long)]
         source: PathBuf,
@@ -34,14 +40,8 @@ enum Action {
         #[arg(long, default_value = "ps_main")]
         entry: String,
     },
-    PipelineSmoke {
-        #[arg(long)]
-        source: PathBuf,
-    },
-    RenderSmoke {
-        #[arg(long)]
-        source: PathBuf,
-    },
+    PipelineSmoke { #[arg(long)] source: PathBuf },
+    RenderSmoke { #[arg(long)] source: PathBuf },
     Shaders {
         #[arg(long)]
         game: PathBuf,
@@ -90,72 +90,46 @@ fn main() -> Result<()> {
         }
         Action::Profile { physical_cores } => {
             let snapshot = system::collect()?;
-            println!(
-                "{}",
-                profile::for_machine(&snapshot, physical_cores).describe(&snapshot)
-            );
+            println!("{}", profile::for_machine(&snapshot, physical_cores).describe(&snapshot));
             print_memory_warning(&snapshot);
         }
         Action::Build => runtime::build_upstream()?,
-        Action::CompileHlsl {
-            source,
-            profile,
-            entry,
-        } => native::compile_hlsl(&source, &profile, &entry)?,
+        Action::InspectPe { game, json } => {
+            let path = if game.is_dir() { game.join("game_scarlett_master.exe") } else { game };
+            if !path.is_file() {
+                bail!("Cannot find game_scarlett_master.exe at {}. Give --game the EXE or its containing folder.", path.display());
+            }
+            native::inspect_pe(&path, json)?;
+        }
+        Action::CompileHlsl { source, profile, entry } => native::compile_hlsl(&source, &profile, &entry)?,
         Action::PipelineSmoke { source } => native::pipeline_smoke(&source)?,
         Action::RenderSmoke { source } => native::render_smoke(&source)?,
-        Action::Shaders {
-            game,
-            runtime: named,
-            jobs,
-        } => {
+        Action::Shaders { game, runtime: named, jobs } => {
             validate_game(&game)?;
             let exe = runtime::ensure_runtime(named.as_deref())?;
             runtime::shader_compile(&exe, &game, jobs.max(1))?;
         }
-        Action::Preload {
-            game,
-            runtime: named,
-            jobs,
-        } => {
+        Action::Preload { game, runtime: named, jobs } => {
             validate_game(&game)?;
             let exe = runtime::ensure_runtime(named.as_deref())?;
             runtime::preload(&exe, &game, jobs.max(1))?;
         }
-        Action::Run {
-            game,
-            runtime: named,
-            physical_cores,
-            preload_shaders,
-        } => {
+        Action::Run { game, runtime: named, physical_cores, preload_shaders } => {
             validate_game(&game)?;
             let snapshot = system::collect()?;
             print_memory_warning(&snapshot);
             let selected = profile::for_machine(&snapshot, physical_cores);
             info!("{}", selected.one_line());
-            if snapshot
-                .gpu
-                .as_ref()
-                .is_none_or(|gpu| gpu.vendor_id != 0x10de)
-            {
-                warn!(
-                    "An NVIDIA adapter was not selected. The profile is experimental on this GPU."
-                );
+            if snapshot.gpu.as_ref().is_none_or(|gpu| gpu.vendor_id != 0x10de) {
+                warn!("An NVIDIA adapter was not selected. The profile is experimental on this GPU.");
             }
-            // Do not start the game if our independent native D3D12 probe fails.
             runtime::native_preflight()?;
             let exe = runtime::ensure_runtime(named.as_deref())?;
-            if preload_shaders {
-                runtime::preload(&exe, &game, selected.pipeline_workers)?;
-            }
+            if preload_shaders { runtime::preload(&exe, &game, selected.pipeline_workers)?; }
             let status = telemetry::run_and_record(
-                runtime::play_command(&exe, &game, &selected, &snapshot),
-                &snapshot,
-            )?;
+                runtime::play_command(&exe, &game, &selected, &snapshot), &snapshot)?;
             if !status.success() {
-                bail!(
-                    "Vice-Tay exited with {status}. See the run CSV and %LOCALAPPDATA%\\vice-tay\\logs."
-                );
+                bail!("Vice-Tay exited with {status}. See the run CSV and %LOCALAPPDATA%\\vice-tay\\logs.");
             }
             info!("Game process exited successfully.");
         }
@@ -169,16 +143,9 @@ fn main() -> Result<()> {
 }
 
 fn validate_game(game: &PathBuf) -> Result<()> {
-    let path = if game.is_dir() {
-        game.join("game_scarlett_master.exe")
-    } else {
-        game.clone()
-    };
+    let path = if game.is_dir() { game.join("game_scarlett_master.exe") } else { game.clone() };
     if !path.is_file() {
-        bail!(
-            "Cannot find game_scarlett_master.exe at {}. Give --game the EXE or its containing folder.",
-            path.display()
-        );
+        bail!("Cannot find game_scarlett_master.exe at {}. Give --game the EXE or its containing folder.", path.display());
     }
     Ok(())
 }
@@ -188,16 +155,11 @@ fn print_memory_warning(snapshot: &system::Snapshot) {
     if snapshot.commit_limit_bytes < required {
         let short = required.saturating_sub(snapshot.commit_limit_bytes);
         warn!(
-            commit_limit_gib = format_args!(
-                "{:.1}",
-                snapshot.commit_limit_bytes as f64 / profile::GIB as f64
-            ),
+            commit_limit_gib = format_args!("{:.1}", snapshot.commit_limit_bytes as f64 / profile::GIB as f64),
             shortfall_gib = format_args!("{:.1}", short as f64 / profile::GIB as f64),
-            "Vice-Tay's current Series X notes cite about 48 GiB of RAM + page-file commit; this PC reports a smaller Windows commit limit. The game may fail allocation or page heavily."
+            "The host-reported commit limit is below the upstream reference; the title may fail allocation or page heavily."
         );
     } else {
-        info!(
-            "Windows commit limit meets the upstream 48 GiB reference point; this is not a guarantee that the title will fit."
-        );
+        info!("Windows commit limit meets the configured reference point; this is not a guarantee that the title will fit.");
     }
 }

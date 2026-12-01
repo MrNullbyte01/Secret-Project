@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NULLVIEngine VERSION 0.4.0 LANGUAGES CXX)
+project(NULLVIEngine VERSION 0.4.1 LANGUAGES CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "NULL-VI native host currently targets Windows 10/11 only.")
@@ -38,8 +38,19 @@ target_compile_features(nullvi_core PUBLIC cxx_std_20)
 target_compile_definitions(nullvi_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(nullvi_core PUBLIC d3d12 dxgi dxguid bcrypt)
 
+# Read-only PE parsing is independent from D3D12; image metadata can be
+# inspected before creating a GPU device or attempting to start a runtime.
+add_library(nullvi_pe STATIC src/pe_inspector.cpp)
+target_include_directories(nullvi_pe PUBLIC include)
+target_compile_features(nullvi_pe PUBLIC cxx_std_20)
+
+add_executable(nullvi-pe-inspect src/pe_inspect_main.cpp)
+target_link_libraries(nullvi-pe-inspect PRIVATE nullvi_pe)
+
 if(MSVC)
   target_compile_options(nullvi_core PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+  target_compile_options(nullvi_pe PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+  target_compile_options(nullvi-pe-inspect PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
 endif()
 
 add_executable(nullvi-host src/main.cpp)
@@ -51,6 +62,10 @@ if(BUILD_TESTING)
   target_include_directories(nullvi-policy-tests PRIVATE include)
   target_compile_features(nullvi-policy-tests PRIVATE cxx_std_20)
   add_test(NAME nullvi-memory-policy COMMAND nullvi-policy-tests)
+
+  add_executable(nullvi-pe-inspector-tests tests/pe_inspector_tests.cpp)
+  target_link_libraries(nullvi-pe-inspector-tests PRIVATE nullvi_pe)
+  add_test(NAME nullvi-pe-image-inspector COMMAND nullvi-pe-inspector-tests)
 
   add_executable(nullvi-guest-descriptor-tests
     tests/guest_descriptor_tests.cpp

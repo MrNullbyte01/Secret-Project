@@ -102,3 +102,13 @@ Pagefile Windows commit limitini artıra bilər, amma fiziki RAM/VRAM yaratmır;
 **Müstəqil Xbox runtime kimi hələ hazır deyil:** Xbox kernel/GDK import uyğunluğu, proprietary title image loader, tam Xbox GPU-VA/resource semantikası, Xbox shader-container/RDNA2 shader decoder və translator, Xbox command-list/descriptor/fence semantikası, audio/input/storage/platform servisləri və title səviyyəli uyğunluq testləri.
 
 Hazırkı CI Windows runner-də compilation və konfiqurasiya edilmiş CPU/Rust testlərini təsdiqləyir. RTX 3050 Ti-də real icranı və GTA VI uyğunluğunu sübut etmir.
+
+## İlk game build analizi
+
+Runtime supervisor-da read-only PE inspector əlavə edilib:
+
+~~~powershell
+cargo run --manifest-path engine/nullvi/Cargo.toml -- inspect-pe --game "D:\Games\GTA6\game_scarlett_master.exe" --json > .\game_pe_report.json
+~~~
+
+Port mərhələsinin sərhədləri üçün [engine/guest/README_AZ.md](guest/README_AZ.md) faylına bax. Bu əmr executable formatını analiz edir; hələ loader və GTA VI launch mexanizmi deyil.
