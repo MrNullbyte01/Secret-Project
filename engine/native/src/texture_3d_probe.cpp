@@ -592,7 +592,7 @@ std::uint64_t runTexture3DMipSmoke(
     if (FAILED(hr)) fail("CreateCommandList(Texture3D mip smoke)", hr);
 
     // Regression: changing mip 0 must not make a dispatch targeting mip 1 appear ready.
-    const std::vector<Nvc1Packet> wrongMipState{{
+    const std::vector<Nvc1Packet> wrongMipState{
         {GuestCommandOpcode::BarrierSubresource, SourceId,
          0, D3D12_RESOURCE_STATE_COMMON,
          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, 0},
@@ -601,7 +601,7 @@ std::uint64_t runTexture3DMipSmoke(
          D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0},
         {GuestCommandOpcode::Dispatch, copyPipelineIds[1],
          2, 2, 1, 0},
-    }};
+    };
     bool rejectedWrongMipState = false;
     try {
         processor.record(makeStream(wrongMipState), commands.Get(), states);
