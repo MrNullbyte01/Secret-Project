@@ -271,6 +271,8 @@ std::uint64_t runBufferUavComputeSmoke(
     const auto secondStream = makeDispatchStream(SecondComputePipelineId);
     processor.record(secondStream, commands.Get(), context.states());
     context.states().uavBarrier(commands.Get(), outputB.Get());
+    context.states().transitionAll(commands.Get(), outputA.Get(),
+        D3D12_RESOURCE_STATE_COPY_SOURCE);
     context.states().transitionAll(commands.Get(), outputB.Get(),
         D3D12_RESOURCE_STATE_COPY_SOURCE);
     commands->CopyBufferRegion(readbackA.Get(), 0, outputA.Get(), 0, BufferBytes);
