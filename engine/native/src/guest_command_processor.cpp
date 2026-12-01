@@ -364,6 +364,24 @@ void GuestCommandProcessor::registerComputePipeline(
                 "NVC1 Texture2D bindings require a single-slice, non-MSAA typed host texture.");
         }
         if (descriptor.dimension == GuestComputeDescriptorDimension::Texture2D) {
+            if (descriptor.mipLevels == 0 ||
+                descriptor.mostDetailedMip >= hostDesc.MipLevels ||
+                descriptor.mipLevels > hostDesc.MipLevels - descriptor.mostDetailedMip ||
+                descriptor.planeSlice != 0) {
+                throw std::out_of_range(
+                    "NVC1 Texture2D binding mip range or plane slice exceeds the supported resource layout.");
+            }
+            if (descriptor.kind == GuestComputeAccessKind::UnorderedWrite &&
+                descriptor.mipLevels != 1) {
+                throw std::invalid_argument(
+                    "NVC1 Texture2D UAV binding must select exactly one mip level.");
+            }
+        } else if (descriptor.mostDetailedMip != 0 ||
+                   descriptor.mipLevels != 1 || descriptor.planeSlice != 0) {
+            throw std::invalid_argument(
+                "NVC1 buffer descriptors must use the canonical mip and plane metadata.");
+        }
+        if (descriptor.dimension == GuestComputeDescriptorDimension::Texture2D) {
             if (descriptor.wireFormat == static_cast<std::uint32_t>(DXGI_FORMAT_UNKNOWN) ||
                 descriptor.wireFormat != static_cast<std::uint32_t>(hostDesc.Format)) {
                 throw std::invalid_argument(
@@ -560,24 +578,38 @@ void GuestCommandProcessor::record(
             const auto it = pipelines_.find(command.objectId);
             if (it == pipelines_.end())
                 throw std::invalid_argument("NVC1 dispatch references an unregistered compute pipeline ID.");
-            for (const auto& access : it->second.resourceAccesses) {
+            for (std::size_t accessIndex = 0;
+                 accessIndex < it->second.resourceAccesses.size(); ++accessIndex) {
+                const auto& access = it->second.resourceAccesses[accessIndex];
+                const auto& descriptor = it->second.descriptorBindings[accessIndex];
                 const auto resourceIt = resources_.find(access.resourceId);
                 if (resourceIt == resources_.end()) {
                     throw std::invalid_argument("NVC1 dispatch resource is no longer registered.");
                 }
                 auto* resource = resourceIt->second.Get();
                 const auto stateIt = simulatedStates.find(resource);
-                const auto currentState = stateIt == simulatedStates.end()
-                    ? states.state(resource) : stateIt->second;
-                if (access.kind == GuestComputeAccessKind::ShaderRead) {
-                    if ((static_cast<std::uint32_t>(currentState) &
-                         static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) == 0) {
+                const auto allState = stateIt == simulatedStates.end()
+                    ? D3D12_RESOURCE_STATE_COMMON : stateIt->second;
+                const UINT firstSubresource =
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2D
+                        ? descriptor.mostDetailedMip : 0;
+                const UINT subresourceCount =
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2D
+                        ? descriptor.mipLevels : 1;
+                for (UINT mip = 0; mip < subresourceCount; ++mip) {
+                    const UINT subresource = firstSubresource + mip;
+                    const auto currentState = stateIt == simulatedStates.end()
+                        ? states.state(resource, subresource) : allState;
+                    if (access.kind == GuestComputeAccessKind::ShaderRead) {
+                        if ((static_cast<std::uint32_t>(currentState) &
+                             static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) == 0) {
+                            throw std::invalid_argument(
+                                "NVC1 compute SRV mip is not in a non-pixel shader-readable state.");
+                        }
+                    } else if (currentState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
                         throw std::invalid_argument(
-                            "NVC1 compute SRV resource is not in a non-pixel shader-readable state.");
+                            "NVC1 compute UAV mip is not in UNORDERED_ACCESS state.");
                     }
-                } else if (currentState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
-                    throw std::invalid_argument(
-                        "NVC1 compute UAV resource is not in UNORDERED_ACCESS state.");
                 }
             }
 
