@@ -34,4 +34,17 @@ MemoryPlan makeMemoryPlan(const GpuMemorySnapshot& s) noexcept {
         budget > committed ? budget - committed : 0ull
     };
 }
+bool fitsAllocationBudget(std::uint64_t liveBytes,
+                          std::uint64_t requestBytes,
+                          std::uint64_t dynamicCeilingBytes,
+                          std::uint64_t hardCeilingBytes) noexcept {
+    if (requestBytes == 0 ||
+        requestBytes > dynamicCeilingBytes ||
+        requestBytes > hardCeilingBytes) {
+        return false;
+    }
+    return liveBytes <= dynamicCeilingBytes - requestBytes &&
+           liveBytes <= hardCeilingBytes - requestBytes;
+}
+
 }
