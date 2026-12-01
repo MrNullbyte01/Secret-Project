@@ -1882,7 +1882,16 @@ TiledResourceStats TiledResourceManager::stats() const {
     result.poisoned = poisoned_;
     for (const auto& [id, entry] : textures_) {
         (void)id;
-        result.mappedTiles += static_cast<std::uint32_t>(entry.mappings.size());
+        const auto mapped =
+            static_cast<std::uint32_t>(entry.mappings.size());
+        result.mappedTiles += mapped;
+        if (entry.info.dimension == TiledTextureDimension::Texture3D) {
+            ++result.liveTexture3D;
+            result.mappedTexture3DTiles += mapped;
+        } else {
+            ++result.liveTexture2D;
+            result.mappedTexture2DTiles += mapped;
+        }
     }
     return result;
 }
