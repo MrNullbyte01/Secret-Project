@@ -65,6 +65,17 @@ int main() {
     require(decodedTexture.mipLevels == 1, "texture mip count mismatch");
     require(decodedTexture.planeSlice == 0, "texture plane slice mismatch");
 
+    // A non-zero SRV mip window is valid at the wire-parser layer; the
+    // registered resource's actual mip count is checked by the translator.
+    auto mipWindow = goodTexture;
+    put32(mipWindow, 16, 2);
+    put32(mipWindow, 20, 3);
+    const auto decodedMipWindow =
+        nullvi::decodeGuestTexture2DDescriptor(mipWindow);
+    require(decodedMipWindow.mostDetailedMip == 2 &&
+            decodedMipWindow.mipLevels == 3,
+            "Texture2D SRV mip window was not preserved");
+
     const auto goodTextureUav =
         validTexture2DDescriptor(nullvi::GuestDescriptorKind::UavTexture2D);
     const auto decodedTextureUav =
@@ -73,6 +84,12 @@ int main() {
             "texture UAV kind mismatch");
     require(decodedTextureUav.mipLevels == 1,
             "texture UAV must select exactly one mip");
+    auto nonZeroMipUav = goodTextureUav;
+    put32(nonZeroMipUav, 16, 4);
+    const auto decodedNonZeroMipUav =
+        nullvi::decodeGuestTexture2DDescriptor(nonZeroMipUav);
+    require(decodedNonZeroMipUav.mostDetailedMip == 4,
+            "Texture2D UAV non-zero mip slice was not preserved");
 
     mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(
         std::span<const std::byte>(goodTexture.data(), goodTexture.size() - 1)); });
