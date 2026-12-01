@@ -6,6 +6,47 @@
 #include <vector>
 
 namespace nullvi {
+namespace {
+
+bool isValidD3D12TransitionState(std::uint32_t state) noexcept {
+    constexpr std::uint32_t knownBits =
+        D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+        D3D12_RESOURCE_STATE_INDEX_BUFFER |
+        D3D12_RESOURCE_STATE_RENDER_TARGET |
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS |
+        D3D12_RESOURCE_STATE_DEPTH_WRITE |
+        D3D12_RESOURCE_STATE_DEPTH_READ |
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+        D3D12_RESOURCE_STATE_STREAM_OUT |
+        D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT |
+        D3D12_RESOURCE_STATE_COPY_DEST |
+        D3D12_RESOURCE_STATE_COPY_SOURCE |
+        D3D12_RESOURCE_STATE_RESOLVE_DEST |
+        D3D12_RESOURCE_STATE_RESOLVE_SOURCE |
+        D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE |
+        D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE;
+
+    if ((state & ~knownBits) != 0) {
+        return false;
+    }
+
+    // D3D12 write states and the raytracing-AS state are exclusive.
+    // Read-only states (including GENERIC_READ / ALL_SHADER_RESOURCE
+    // combinations) may be combined as permitted by D3D12.
+    constexpr std::uint32_t exclusiveBits =
+        D3D12_RESOURCE_STATE_RENDER_TARGET |
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS |
+        D3D12_RESOURCE_STATE_DEPTH_WRITE |
+        D3D12_RESOURCE_STATE_STREAM_OUT |
+        D3D12_RESOURCE_STATE_COPY_DEST |
+        D3D12_RESOURCE_STATE_RESOLVE_DEST |
+        D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+    const auto exclusive = state & exclusiveBits;
+    return exclusive == 0 || state == exclusive;
+}
+
+} // namespace
 
 void GuestCommandProcessor::registerResource(
     std::uint32_t guestResourceId, ID3D12Resource* hostResource) {
@@ -91,28 +132,8 @@ void GuestCommandProcessor::record(
                 ? states.state(resource) : stateIt->second;
             if (static_cast<std::uint32_t>(before) != command.arg0)
                 throw std::invalid_argument("NVC1 barrier before-state mismatches ResourceStateTracker.");
-
-            constexpr std::uint32_t KnownStateBits =
-                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
-                D3D12_RESOURCE_STATE_INDEX_BUFFER |
-                D3D12_RESOURCE_STATE_RENDER_TARGET |
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS |
-                D3D12_RESOURCE_STATE_DEPTH_WRITE |
-                D3D12_RESOURCE_STATE_DEPTH_READ |
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
-                D3D12_RESOURCE_STATE_STREAM_OUT |
-                D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT |
-                D3D12_RESOURCE_STATE_COPY_DEST |
-                D3D12_RESOURCE_STATE_COPY_SOURCE |
-                D3D12_RESOURCE_STATE_RESOLVE_DEST |
-                D3D12_RESOURCE_STATE_RESOLVE_SOURCE |
-                D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE |
-                D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE;
-            if ((command.arg1 & ~KnownStateBits) != 0 ||
-                command.arg1 == D3D12_RESOURCE_STATE_GENERIC_READ ||
-                command.arg1 == D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE)
-                throw std::invalid_argument("NVC1 barrier requests unsupported resource-state bits.");
+            if (!isValidD3D12TransitionState(command.arg1))
+                throw std::invalid_argument("NVC1 barrier requests an invalid D3D12 resource-state combination.");
 
             const auto after = static_cast<D3D12_RESOURCE_STATES>(command.arg1);
             simulatedStates[resource] = after;
