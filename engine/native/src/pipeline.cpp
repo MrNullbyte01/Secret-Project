@@ -33,9 +33,9 @@ void validateComputeBindings(const std::vector<ShaderResourceBinding>& bindings,
             binding.count > slots->size() - binding.shaderRegister)
             throw std::runtime_error("DXIL resource binding exceeds the compute root descriptor table");
         for (std::uint32_t i = 0; i < binding.count; ++i) {
-            auto& occupied = (*slots)[binding.shaderRegister + i];
+            const bool occupied = (*slots)[binding.shaderRegister + i];
             if (occupied) throw std::runtime_error("DXIL resource bindings overlap");
-            occupied = true;
+            (*slots)[binding.shaderRegister + i] = true;
         }
     }
     for (const bool present : srvs)
