@@ -1122,7 +1122,28 @@ int main(int argc, char** argv) {
                 D3D12_CONSTANT_BUFFER_VIEW_DESC cbv{};
                 cbv.BufferLocation = structuredBuffer.get()->GetGPUVirtualAddress();
                 cbv.SizeInBytes = 256;
-                descriptors.writeConstantBufferView(allocations[2], cbv);
+                descriptors.writeConstantBufferView(
+                    allocations[2], structuredBuffer.get(), cbv);
+                if (!allocations[2].hasRetainedResource()) {
+                    throw std::runtime_error("Resource-aware CBV did not retain its backing buffer.");
+                }
+
+                D3D12_CONSTANT_BUFFER_VIEW_DESC outOfBoundsCbv = cbv;
+                outOfBoundsCbv.BufferLocation =
+                    structuredBuffer.get()->GetGPUVirtualAddress() +
+                    structuredBuffer.get()->GetDesc().Width - 256;
+                outOfBoundsCbv.SizeInBytes = 512;
+                bool cbvBoundsRejected = false;
+                try {
+                    descriptors.writeConstantBufferView(
+                        allocations[3], structuredBuffer.get(), outOfBoundsCbv);
+                } catch (const std::exception&) {
+                    cbvBoundsRejected = true;
+                }
+                if (!cbvBoundsRejected ||
+                    allocations[3].hasRetainedResource()) {
+                    throw std::runtime_error("Resource-aware CBV accepted an out-of-bounds range or retained a failed view.");
+                }
 
                 D3D12_SAMPLER_DESC sampler{};
                 sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
