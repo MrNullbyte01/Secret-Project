@@ -174,14 +174,17 @@ std::vector<DescriptorAllocation> DescriptorHeapArena::allocateContiguous(
             "NULL-VI descriptor heap has insufficient free descriptors.");
     }
 
-    // Sort the free list so a contiguous run can be located and removed atomically.
-    std::sort(state_->freeSlots.begin(), state_->freeSlots.end());
-    std::size_t runStart = state_->freeSlots.size();
-    for (std::size_t i = 0; i + count <= state_->freeSlots.size(); ++i) {
+    // Search a sorted snapshot so a failed request does not even reorder the
+    // allocator's free list. The actual list is changed only after the full
+    // RAII result vector has been constructed successfully.
+    auto sortedSlots = state_->freeSlots;
+    std::sort(sortedSlots.begin(), sortedSlots.end());
+    std::size_t runStart = sortedSlots.size();
+    for (std::size_t i = 0; i + count <= sortedSlots.size(); ++i) {
         bool contiguous = true;
         for (std::uint32_t offset = 1; offset < count; ++offset) {
-            if (state_->freeSlots[i + offset] !=
-                state_->freeSlots[i] + offset) {
+            if (static_cast<std::uint64_t>(sortedSlots[i + offset]) !=
+                static_cast<std::uint64_t>(sortedSlots[i]) + offset) {
                 contiguous = false;
                 break;
             }
@@ -191,12 +194,12 @@ std::vector<DescriptorAllocation> DescriptorHeapArena::allocateContiguous(
             break;
         }
     }
-    if (runStart == state_->freeSlots.size()) {
+    if (runStart == sortedSlots.size()) {
         throw std::runtime_error(
             "NULL-VI descriptor heap has no contiguous free range of the requested size.");
     }
 
-    const auto firstIndex = state_->freeSlots[runStart];
+    const auto firstIndex = sortedSlots[runStart];
     const auto cpuStart = state_->heap->GetCPUDescriptorHandleForHeapStart();
     D3D12_GPU_DESCRIPTOR_HANDLE gpuStart{};
     if (state_->shaderVisible) {
@@ -222,9 +225,18 @@ std::vector<DescriptorAllocation> DescriptorHeapArena::allocateContiguous(
         allocations.push_back(std::move(allocation));
     }
 
-    state_->freeSlots.erase(
-        state_->freeSlots.begin() + static_cast<std::ptrdiff_t>(runStart),
-        state_->freeSlots.begin() + static_cast<std::ptrdiff_t>(runStart + count));
+    for (std::uint32_t offset = 0; offset < count; ++offset) {
+        const auto index = firstIndex + offset;
+        const auto freeSlot = std::find(
+            state_->freeSlots.begin(), state_->freeSlots.end(), index);
+        // The sorted snapshot was made under this same lock, so every selected
+        // index must still exist in the original free list.
+        if (freeSlot == state_->freeSlots.end()) {
+            throw std::logic_error(
+                "Descriptor free-list changed during contiguous allocation.");
+        }
+        state_->freeSlots.erase(freeSlot);
+    }
     state_->liveCount += count;
     return allocations;
 }
