@@ -1,8 +1,10 @@
 #include "nullvi/gpu_queue_probe.hpp"
 #include "nullvi/gpu_command_context.hpp"
+#include "nullvi/descriptor_heap.hpp"
 
 #include <array>
 #include <stdexcept>
+#include <utility>
 
 namespace nullvi {
 
@@ -33,16 +35,43 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
         throw std::runtime_error("Close command list failed in queue smoke");
     }
 
+    DescriptorHeapArena descriptors(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, false);
+    auto descriptor = descriptors.allocate();
+
+    // A fence value that this context has not submitted must never release a slot.
+    bool rejectedForeignFence = false;
+    try {
+        context.retireDescriptor(std::move(descriptor), 1);
+    } catch (const std::invalid_argument&) {
+        rejectedForeignFence = true;
+    }
+    if (!rejectedForeignFence || !descriptor || descriptors.liveCount() != 1) {
+        throw std::runtime_error(
+            "Command context accepted an unsubmitted fence for descriptor retirement");
+    }
+
     std::array<ID3D12CommandList*, 1> lists{commandList.Get()};
     const std::uint64_t submitted = context.submit(lists.data(),
         static_cast<std::uint32_t>(lists.size()));
     if (submitted == 0) {
         throw std::runtime_error("Queue smoke returned an invalid fence value");
     }
+    context.retireDescriptor(std::move(descriptor), submitted);
+    if (descriptors.pendingReleaseCount() != 1 || descriptors.liveCount() != 1) {
+        throw std::runtime_error(
+            "Descriptor was not retained pending the command context fence");
+    }
+
     // A fast GPU may complete before the first query; this is valid.
     context.wait(submitted);
     if (context.completedValue() < submitted) {
         throw std::runtime_error("D3D12 queue fence did not reach its submitted value");
+    }
+    if (descriptors.collectCompleted() != 1 ||
+        descriptors.liveCount() != 0 || descriptors.freeCount() != descriptors.capacity()) {
+        throw std::runtime_error(
+            "Descriptor slot was not reclaimed after its command context fence completed");
     }
     return submitted;
 }
