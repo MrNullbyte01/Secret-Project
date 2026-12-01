@@ -24,6 +24,7 @@ enum class GuestComputeDescriptorDimension : std::uint8_t {
     Buffer,
     Texture2D,
     Texture2DArray,
+    Texture3D,
 };
 
 struct GuestComputeResourceAccess {
@@ -48,6 +49,9 @@ struct GuestComputeDescriptorBinding {
     std::uint32_t planeSlice{};
     std::uint32_t firstArraySlice{};
     std::uint32_t arraySize{1};
+    // Texture3D UAV W-range. SRVs and non-3D descriptors keep both zero.
+    std::uint32_t firstWSlice{};
+    std::uint32_t wSize{};
 };
 
 struct GuestComputePipelineBinding {
