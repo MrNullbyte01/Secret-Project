@@ -251,12 +251,37 @@ std::uint64_t runBufferUavComputeSmoke(
         {OutputAId, GuestComputeAccessKind::ShaderRead},
         {OutputBId, GuestComputeAccessKind::UnorderedWrite},
     }};
+    const std::array<GuestComputeDescriptorBinding, 2> firstPassDescriptors{{
+        {InputId, GuestComputeAccessKind::ShaderRead},
+        {OutputAId, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    const std::array<GuestComputeDescriptorBinding, 2> secondPassDescriptors{{
+        {OutputAId, GuestComputeAccessKind::ShaderRead},
+        {OutputBId, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    const std::array<GuestComputeDescriptorBinding, 2> mismatchedDescriptors{{
+        {OutputAId, GuestComputeAccessKind::ShaderRead},
+        {OutputBId, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    bool rejectedDescriptorResourceMismatch = false;
+    try {
+        processor.registerComputePipeline(0x4e560207u, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
+            firstPassAccesses, mismatchedDescriptors);
+    } catch (const std::invalid_argument&) {
+        rejectedDescriptorResourceMismatch = true;
+    }
+    if (!rejectedDescriptorResourceMismatch ||
+        processor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "Compute pipeline accepted descriptor metadata that disagrees with its resource accesses.");
+    }
     processor.registerComputePipeline(ComputePipelineId, pipeline.state.Get(),
         pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
-        firstPassAccesses);
+        firstPassAccesses, firstPassDescriptors);
     processor.registerComputePipeline(SecondComputePipelineId, secondPipeline.state.Get(),
         secondPipeline.rootSignature.Get(), tableHeap.heap(), secondTable[0].handle().gpu,
-        secondPassAccesses);
+        secondPassAccesses, secondPassDescriptors);
     GpuCommandContext context;
     context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
     context.states().registerResource(input.Get(), D3D12_RESOURCE_STATE_GENERIC_READ);
