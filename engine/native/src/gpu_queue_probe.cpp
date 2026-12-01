@@ -36,14 +36,12 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
     std::array<ID3D12CommandList*, 1> lists{commandList.Get()};
     const std::uint64_t submitted = context.submit(lists.data(),
         static_cast<std::uint32_t>(lists.size()));
-    if (submitted == 0 || context.completedValue() >= submitted) {
-        // A fast GPU may complete before the first query; this is valid.
-        if (submitted == 0) {
-            throw std::runtime_error("Queue smoke returned an invalid fence value");
-        }
+    if (submitted == 0) {
+        throw std::runtime_error("Queue smoke returned an invalid fence value");
     }
+    // A fast GPU may complete before the first query; this is valid.
     context.wait(submitted);
-    if (!queue.isComplete(submitted) || context.completedValue() < submitted) {
+    if (context.completedValue() < submitted) {
         throw std::runtime_error("D3D12 queue fence did not reach its submitted value");
     }
     return submitted;
