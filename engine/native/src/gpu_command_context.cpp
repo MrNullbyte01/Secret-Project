@@ -2,6 +2,7 @@
 #include "nullvi/residency_manager.hpp"
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/tiled_resource_manager.hpp"
+#include "nullvi/placed_heap.hpp"
 
 #include <stdexcept>
 #include <limits>
@@ -68,6 +69,15 @@ void GpuCommandContext::retireDescriptor(
     if (!queue_.isSubmitted(submissionFenceValue)) {
         throw std::invalid_argument(
             "Descriptor retirement requires a fence value submitted by this command context");
+    }
+    allocation.retireAfter(queue_.fence(), submissionFenceValue);
+}
+
+void GpuCommandContext::retirePlacedAllocation(
+    PlacedAllocation&& allocation, std::uint64_t submissionFenceValue) {
+    if (!queue_.isSubmitted(submissionFenceValue)) {
+        throw std::invalid_argument(
+            "Placed allocation retirement requires a fence value submitted by this command context");
     }
     allocation.retireAfter(queue_.fence(), submissionFenceValue);
 }
