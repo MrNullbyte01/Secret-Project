@@ -313,7 +313,7 @@ int main(int argc, char** argv) {
                 !processor.unregisterResource(ResourceId)) {
                 throw std::runtime_error("NVC1 guest GPU VA unmap/resource unregister lifecycle failed.");
             }
-            std::cout << "NVC1 resource ID -> guest GPU VA -> host D3D12 buffer translation and lifetime checks: OK\\n";
+            std::cout << "NVC1 resource ID -> guest GPU VA -> host D3D12 buffer translation and lifetime checks: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
