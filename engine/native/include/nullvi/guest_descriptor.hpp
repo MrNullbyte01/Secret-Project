@@ -62,8 +62,8 @@ struct GuestTexture2DDescriptor {
 GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
     std::span<const std::byte> bytes);
 
-// Texture3D reuses the NVD1 texture descriptor kind but has a dedicated
-// wire decoder: SRVs reserve bytes 24..31, while UAVs use them for W-slice range.
+// Texture3D has dedicated NVD1 SRV/UAV kind values and its own wire decoder:
+// SRVs reserve bytes 24..31, while UAVs use them for the W-slice range.
 struct GuestTexture3DDescriptor {
     GuestDescriptorKind kind{};
     std::uint32_t resourceId{};
