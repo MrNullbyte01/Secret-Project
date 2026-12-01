@@ -3,6 +3,7 @@
 #include <d3d12.h>
 #include <filesystem>
 #include <cstdint>
+#include <vector>
 #include <wrl/client.h>
 
 namespace nullvi {
@@ -14,11 +15,13 @@ struct DiagnosticPipeline {
 struct UavComputePipeline {
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
+    std::vector<ShaderResourceBinding> reflectedBindings;
 };
 
 struct TextureViewComputePipeline {
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
+    std::vector<ShaderResourceBinding> reflectedBindings;
 };
 
 // Creates a fullscreen graphics PSO that samples Texture2D SRV t0.
