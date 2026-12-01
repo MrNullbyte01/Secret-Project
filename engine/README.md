@@ -59,6 +59,8 @@ When the debug layer is active, the native host enables D3D12 InfoQueue breaks o
 
 The `--resource-smoke` command also reports live committed default/upload/transient allocation bytes and the refreshed local-memory plan. It checks move-only allocation ownership and verifies that the ledger returns to zero after RAII release.
 
+The allocator now supports multi-mip Texture2DArray and Texture3D committed resources under the same dynamic DXGI budget and move-only lifetime ledger. The `--resource-smoke` command checks array/volume allocation, invalid texture rejection, live per-class counters and RAII release.
+
 ## Current execution status
 
 The native host is not a title loader. The NVC1 command stream is an internal NULL-VI host ABI used to exercise resource mapping, command preflight, D3D12 copies/dispatches, and queue-fence lifetime. It is not Xbox packet decoding or proof of game compatibility.
