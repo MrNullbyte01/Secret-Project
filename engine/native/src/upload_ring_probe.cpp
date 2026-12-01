@@ -279,7 +279,8 @@ std::uint64_t runNvc1UploadRingSmoke(
                 (void)fence->Signal(1);
             }
         }
-    ]PLACEHOLDER{queueGate.Get()};
+    };
+    [[maybe_unused]] CpuFenceGateGuard queueGateGuard{queueGate.Get()};
 
     // A fence submitted before these copies must not be accepted as their
     // retirement point, even though it belongs to the same queue timeline.
