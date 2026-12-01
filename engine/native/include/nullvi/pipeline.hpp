@@ -10,6 +10,19 @@ struct DiagnosticPipeline {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
 };
 
+struct UavComputePipeline {
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
+};
+
+// Creates a compute PSO with one root descriptor table for UAV register u0.
+UavComputePipeline createUavComputePipeline(
+    ID3D12Device* device,
+    const ShaderCompiler& compiler,
+    const std::filesystem::path& source,
+    const std::wstring& entryPoint = L"cs_main",
+    const std::wstring& targetProfile = L"cs_6_0");
+
 // Compiles a caller-provided HLSL vertex/pixel pair and creates a D3D12 PSO.
 DiagnosticPipeline createDiagnosticPipeline(
     ID3D12Device* device,
