@@ -491,7 +491,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Tiled copy submission was not recorded on the shared context queue.");
             }
             const auto copyFence = tiled.signalQueueWork();
-            tileResidency.markUsed(9001, tiled.mappingFence(), copyFence);
+            tiledContext.markResidencyUse(tileResidency, 9001, copyFence);
             if (!tiled.waitForFence(copyFence, 30000)) {
                 throw std::runtime_error("Timed out waiting for CopyTiles upload/readback work.");
             }
@@ -531,7 +531,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("DIRECT queue Wait failed for deterministic tile LRU test.");
             }
             const auto blockedTileFence = tiled.signalQueueWork();
-            tileResidency.markUsed(9001, tiled.mappingFence(), blockedTileFence);
+            tiledContext.markResidencyUse(tileResidency, 9001, blockedTileFence);
             tiledContext.markTileUse(tiled, 1001, 1, 0, blockedTileFence);
 
             const auto fenceProtectedEviction =
@@ -585,7 +585,7 @@ int main(int argc, char** argv) {
             }
 
             const auto singleUnmapFence = tiled.unmapTile(1001, 2, 0);
-            tileResidency.markUsed(9001, tiled.mappingFence(), singleUnmapFence);
+            tiledContext.markResidencyUse(tileResidency, 9001, singleUnmapFence);
             const auto afterSingleUnmap = tiled.stats();
             if (afterSingleUnmap.mappedTiles != 1 ||
                 afterSingleUnmap.pendingTileReleases != 1 ||
@@ -640,7 +640,7 @@ int main(int argc, char** argv) {
             }
 
             const auto batchUnmapFence = tiled.unmapTileRect(1001, 1, 0, 2, 1);
-            tileResidency.markUsed(9001, tiled.mappingFence(), batchUnmapFence);
+            tiledContext.markResidencyUse(tileResidency, 9001, batchUnmapFence);
             const auto beforeBatchUnmapCollect = tiled.stats();
             if (beforeBatchUnmapCollect.freeTiles != TileCapacity - 2 ||
                 beforeBatchUnmapCollect.pendingTileReleases != 2 ||
@@ -658,7 +658,7 @@ int main(int argc, char** argv) {
             const auto finalMapping = tiled.mapTile(1001, 0, 1);
             tileResidency.markUsed(9001, tiled.mappingFence(), finalMapping.mappingFenceValue);
             const auto destroyFence = tiled.destroyTexture(1001);
-            tileResidency.markUsed(9001, tiled.mappingFence(), destroyFence);
+            tiledContext.markResidencyUse(tileResidency, 9001, destroyFence);
             auto beforeDestroyCollect = tiled.stats();
             if (beforeDestroyCollect.liveTextures != 0 ||
                 beforeDestroyCollect.mappedTiles != 0 ||
@@ -715,13 +715,13 @@ int main(int argc, char** argv) {
             }
 
             const auto destroyTextureAFence = tiled.destroyTexture(1003);
-            tileResidency.markUsed(9001, tiled.mappingFence(), destroyTextureAFence);
+            tiledContext.markResidencyUse(tileResidency, 9001, destroyTextureAFence);
             if (tiled.stats().pendingTileReleases != 1 ||
                 tiled.stats().mappedTiles != 0) {
                 throw std::runtime_error("Global priority filter failed to preserve the high-priority tile until texture destruction.");
             }
             const auto destroyTextureBFence = tiled.destroyTexture(1004);
-            tileResidency.markUsed(9001, tiled.mappingFence(), destroyTextureBFence);
+            tiledContext.markResidencyUse(tileResidency, 9001, destroyTextureBFence);
             if (!tiled.waitForFence(destroyTextureBFence, 30000) ||
                 tiled.collectCompleted() != 1) {
                 throw std::runtime_error("Cross-texture test cleanup did not reclaim the final high-priority tile.");
