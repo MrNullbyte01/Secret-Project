@@ -80,7 +80,7 @@ std::uint64_t runTextureUavComputeSmoke(
 
     ShaderCompiler compiler("shader-cache");
     const auto pipeline = createUavComputePipeline(
-        device, compiler, shaderSource);
+        device, compiler, shaderSource, L"cs_main", L"cs_6_0", 2);
 
     D3D12_RESOURCE_DESC textureDesc{};
     textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -99,19 +99,33 @@ std::uint64_t runTextureUavComputeSmoke(
         &defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
         D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&target));
     if (FAILED(hr)) {
-        fail("CreateCommittedResource(Texture2D UAV)", hr);
+        fail("CreateCommittedResource(Texture2D UAV 0)", hr);
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12Resource> target1;
+    hr = device->CreateCommittedResource(
+        &defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&target1));
+    if (FAILED(hr)) {
+        fail("CreateCommittedResource(Texture2D UAV 1)", hr);
     }
 
     DescriptorHeapArena descriptors(
-        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
     GuestDescriptorTable guestTable;
-    constexpr std::uint32_t TextureResourceId = 0x4e560001u;
-    guestTable.registerTexture2D(TextureResourceId, target.Get());
-    const auto guestWire = makeTextureUavDescriptor(TextureResourceId);
-    auto uavAllocation = guestTable.createTexture2DUav(guestWire, descriptors);
-    if (!uavAllocation.hasRetainedResource()) {
+    constexpr std::uint32_t TextureResourceId0 = 0x4e560001u;
+    constexpr std::uint32_t TextureResourceId1 = 0x4e560002u;
+    guestTable.registerTexture2D(TextureResourceId0, target.Get());
+    guestTable.registerTexture2D(TextureResourceId1, target1.Get());
+    const auto guestWire0 = makeTextureUavDescriptor(TextureResourceId0);
+    const auto guestWire1 = makeTextureUavDescriptor(TextureResourceId1);
+    auto uavAllocation0 = guestTable.createTexture2DUav(guestWire0, descriptors);
+    auto uavAllocation1 = guestTable.createTexture2DUav(guestWire1, descriptors);
+    if (!uavAllocation0.hasRetainedResource() ||
+        !uavAllocation1.hasRetainedResource() ||
+        uavAllocation1.handle().index != uavAllocation0.handle().index + 1) {
         throw std::runtime_error(
-            "Translated Texture2D UAV did not retain its backing resource.");
+            "Translated Texture2D UAV descriptors must retain resources in one contiguous table.");
     }
 
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -141,7 +155,14 @@ std::uint64_t runTextureUavComputeSmoke(
         &readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
         D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback));
     if (FAILED(hr)) {
-        fail("CreateCommittedResource(Texture2D readback)", hr);
+        fail("CreateCommittedResource(Texture2D readback 0)", hr);
+    }
+    Microsoft::WRL::ComPtr<ID3D12Resource> readback1;
+    hr = device->CreateCommittedResource(
+        &readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback1));
+    if (FAILED(hr)) {
+        fail("CreateCommittedResource(Texture2D readback 1)", hr);
     }
 
     D3D12_COMMAND_QUEUE_DESC queueDesc{};
@@ -173,30 +194,36 @@ std::uint64_t runTextureUavComputeSmoke(
     commands->SetDescriptorHeaps(1, heaps);
     commands->SetComputeRootSignature(pipeline.rootSignature.Get());
     commands->SetPipelineState(pipeline.state.Get());
-    commands->SetComputeRootDescriptorTable(0, uavAllocation.handle().gpu);
+    commands->SetComputeRootDescriptorTable(0, uavAllocation0.handle().gpu);
 
-    D3D12_RESOURCE_BARRIER toUav{};
-    toUav.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    toUav.Transition.pResource = target.Get();
-    toUav.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    toUav.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
-    toUav.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-    commands->ResourceBarrier(1, &toUav);
+    D3D12_RESOURCE_BARRIER toUav[2]{};
+    for (UINT i = 0; i < 2; ++i) {
+        toUav[i].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        toUav[i].Transition.pResource = i == 0 ? target.Get() : target1.Get();
+        toUav[i].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        toUav[i].Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+        toUav[i].Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    }
+    commands->ResourceBarrier(2, toUav);
 
     commands->Dispatch(TextureWidth / 8, TextureHeight / 8, 1);
 
-    D3D12_RESOURCE_BARRIER uavBarrier{};
-    uavBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-    uavBarrier.UAV.pResource = target.Get();
-    commands->ResourceBarrier(1, &uavBarrier);
+    D3D12_RESOURCE_BARRIER uavBarriers[2]{};
+    uavBarriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    uavBarriers[0].UAV.pResource = target.Get();
+    uavBarriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    uavBarriers[1].UAV.pResource = target1.Get();
+    commands->ResourceBarrier(2, uavBarriers);
 
-    D3D12_RESOURCE_BARRIER toCopySource{};
-    toCopySource.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    toCopySource.Transition.pResource = target.Get();
-    toCopySource.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    toCopySource.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-    toCopySource.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    commands->ResourceBarrier(1, &toCopySource);
+    D3D12_RESOURCE_BARRIER toCopySource[2]{};
+    for (UINT i = 0; i < 2; ++i) {
+        toCopySource[i].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        toCopySource[i].Transition.pResource = i == 0 ? target.Get() : target1.Get();
+        toCopySource[i].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        toCopySource[i].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        toCopySource[i].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    }
+    commands->ResourceBarrier(2, toCopySource);
 
     D3D12_TEXTURE_COPY_LOCATION destination{};
     destination.pResource = readback.Get();
@@ -207,6 +234,16 @@ std::uint64_t runTextureUavComputeSmoke(
     origin.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     origin.SubresourceIndex = 0;
     commands->CopyTextureRegion(&destination, 0, 0, 0, &origin, nullptr);
+
+    D3D12_TEXTURE_COPY_LOCATION destination1{};
+    destination1.pResource = readback1.Get();
+    destination1.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    destination1.PlacedFootprint = footprint;
+    D3D12_TEXTURE_COPY_LOCATION origin1{};
+    origin1.pResource = target1.Get();
+    origin1.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    origin1.SubresourceIndex = 0;
+    commands->CopyTextureRegion(&destination1, 0, 0, 0, &origin1, nullptr);
 
     hr = commands->Close();
     if (FAILED(hr)) {
@@ -273,25 +310,47 @@ std::uint64_t runTextureUavComputeSmoke(
         fail("Map Texture2D UAV readback", hr);
     }
 
-    const auto* pixels = static_cast<const std::uint8_t*>(mapped);
+    const auto* pixels0 = static_cast<const std::uint8_t*>(mapped);
+    D3D12_RANGE readRange1{0, static_cast<SIZE_T>(totalBytes)};
+    void* mapped1{};
+    hr = readback1->Map(0, &readRange1, &mapped1);
+    if (FAILED(hr)) {
+        const D3D12_RANGE noWrites{0, 0};
+        readback->Unmap(0, &noWrites);
+        fail("Map Texture2D UAV readback 1", hr);
+    }
+    const auto* pixels1 = static_cast<const std::uint8_t*>(mapped1);
     std::uint64_t verifiedPixels = 0;
     for (UINT y = 0; y < TextureHeight; ++y) {
-        const auto* row = pixels +
+        const auto* row0 = pixels0 +
+            static_cast<SIZE_T>(y) * footprint.Footprint.RowPitch;
+        const auto* row1 = pixels1 +
             static_cast<SIZE_T>(y) * footprint.Footprint.RowPitch;
         for (UINT x = 0; x < TextureWidth; ++x) {
-            const auto* pixel = row + static_cast<SIZE_T>(x) * BytesPerPixel;
+            const auto* pixel0 = row0 + static_cast<SIZE_T>(x) * BytesPerPixel;
+            const auto* pixel1 = row1 + static_cast<SIZE_T>(x) * BytesPerPixel;
             const int expectedR = static_cast<int>(std::lround(
                 (static_cast<double>(x) + 1.0) / TextureWidth * 255.0));
             const int expectedG = static_cast<int>(std::lround(
                 (static_cast<double>(y) + 1.0) / TextureHeight * 255.0));
-            if (std::abs(static_cast<int>(pixel[0]) - expectedR) > 1 ||
-                std::abs(static_cast<int>(pixel[1]) - expectedG) > 1 ||
-                std::abs(static_cast<int>(pixel[2]) - 64) > 1 ||
-                pixel[3] != 255) {
+            const int expectedInverseR = 255 - expectedR;
+            const int expectedInverseG = 255 - expectedG;
+            const bool firstMatches =
+                std::abs(static_cast<int>(pixel0[0]) - expectedR) <= 1 &&
+                std::abs(static_cast<int>(pixel0[1]) - expectedG) <= 1 &&
+                std::abs(static_cast<int>(pixel0[2]) - 64) <= 1 &&
+                pixel0[3] == 255;
+            const bool secondMatches =
+                std::abs(static_cast<int>(pixel1[0]) - expectedInverseR) <= 1 &&
+                std::abs(static_cast<int>(pixel1[1]) - expectedInverseG) <= 1 &&
+                std::abs(static_cast<int>(pixel1[2]) - 191) <= 1 &&
+                pixel1[3] == 255;
+            if (!firstMatches || !secondMatches) {
                 const D3D12_RANGE noWrites{0, 0};
                 readback->Unmap(0, &noWrites);
+                readback1->Unmap(0, &noWrites);
                 throw std::runtime_error(
-                    "Texture2D UAV compute readback mismatch at pixel (" +
+                    "Multi-UAV Texture2D readback mismatch at pixel (" +
                     std::to_string(x) + ", " + std::to_string(y) + ").");
             }
             ++verifiedPixels;
@@ -299,7 +358,8 @@ std::uint64_t runTextureUavComputeSmoke(
     }
     const D3D12_RANGE noWrites{0, 0};
     readback->Unmap(0, &noWrites);
-    return verifiedPixels;
+    readback1->Unmap(0, &noWrites);
+    return verifiedPixels * 2;
 }
 
 } // namespace nullvi
