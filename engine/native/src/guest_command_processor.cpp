@@ -10,6 +10,25 @@
 namespace nullvi {
 namespace {
 
+bool reflectedTypedBufferFormatMatches(
+    const std::string& reflectedFormat, std::uint32_t guestFormat) {
+    std::string normalized;
+    normalized.reserve(reflectedFormat.size());
+    for (const unsigned char ch : reflectedFormat)
+        normalized.push_back(static_cast<char>(std::tolower(ch)));
+    // NVD1 GuestBufferFormat values: R32_FLOAT=1, R32_UINT=2,
+    // R32_SINT=3, R16_FLOAT=4, R16_UINT=5, R8_UINT=6.
+    switch (guestFormat) {
+    case 1: return normalized == "f32";
+    case 2: return normalized == "u32";
+    case 3: return normalized == "i32";
+    case 4: return normalized == "f16";
+    case 5: return normalized == "u16";
+    case 6: return normalized == "u8";
+    default: return false;
+    }
+}
+
 GuestComputeDescriptorDimension reflectedDimension(const std::string& dimension) {
     std::string normalized;
     normalized.reserve(dimension.size());
@@ -187,7 +206,7 @@ void GuestCommandProcessor::registerComputePipeline(
         for (std::uint32_t i = 0; i < reflected.count; ++i) {
             reflectedSlots.push_back({
                 0, kind, reflected.shaderRegister + i, reflected.registerSpace,
-                reflectedDimension(reflected.dimension)
+                reflectedDimension(reflected.dimension), 0, false
             });
         }
     }
@@ -207,6 +226,33 @@ void GuestCommandProcessor::registerComputePipeline(
             reflectedSlots[i].dimension != binding.descriptorBindings[i].dimension) {
             throw std::invalid_argument(
                 "DXC reflected register layout does not match the NVD1 descriptor table.");
+        }
+    }
+
+    // Validate typed NVD1 buffer element formats where the wire ABI
+    // specifies an exact scalar format. Structured buffers intentionally
+    // carry stride but no scalar element type, so they are not guessed here.
+    for (std::size_t i = 0; i < binding.descriptorBindings.size(); ++i) {
+        const auto& descriptor = binding.descriptorBindings[i];
+        if (descriptor.dimension == GuestComputeDescriptorDimension::Buffer &&
+            descriptor.typedBufferFormat) {
+            const auto reflectedIt = std::find_if(
+                binding.reflectedBindings.begin(), binding.reflectedBindings.end(),
+                [&](const ShaderResourceBinding& reflected) {
+                    const auto expectedClass =
+                        descriptor.kind == GuestComputeAccessKind::ShaderRead
+                            ? ShaderRegisterClass::ShaderResource
+                            : ShaderRegisterClass::UnorderedAccess;
+                    return reflected.registerClass == expectedClass &&
+                           descriptor.shaderRegister >= reflected.shaderRegister &&
+                           descriptor.shaderRegister - reflected.shaderRegister < reflected.count;
+                });
+            if (reflectedIt == binding.reflectedBindings.end() ||
+                !reflectedTypedBufferFormatMatches(reflectedIt->format,
+                                                   descriptor.wireFormat)) {
+                throw std::invalid_argument(
+                    "Typed NVD1 buffer format does not match the DXC reflected scalar format.");
+            }
         }
     }
 
