@@ -46,6 +46,14 @@ private:
     std::uint64_t sizeBytes_{};
 };
 
+struct ResourceAllocatorStats {
+    std::uint64_t defaultBytes{};
+    std::uint64_t uploadBytes{};
+    std::uint64_t transientBytes{};
+    std::uint64_t totalTrackedBytes{};
+    MemoryPlan currentPlan{};
+};
+
 class ResourceAllocator {
 public:
     ResourceAllocator(ID3D12Device* device, IDXGIAdapter3* adapter,
@@ -60,6 +68,7 @@ public:
                                     D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
 
     std::uint64_t liveBytes(ResourceClass resourceClass) const noexcept;
+    ResourceAllocatorStats stats();
 
 private:
     void refreshPlanLocked();
