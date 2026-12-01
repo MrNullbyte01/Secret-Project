@@ -22,7 +22,7 @@ Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay d
 - Həqiqi off-screen triangle draw: command queue, fence və GPU readback yoxlaması.
 - Yaddaş siyasəti üçün C++ unit testləri.
 
-Placed heap hazırda məhdud ilkin arena-dır, tam Xbox memory manager deyil. GPU command-ləri resursdan istifadə etməyi bitirmədən həmin resursu buraxmaq olmaz. Guest GPU VA xəritəsi hələ yalnız buffer resurslarını çevirən ilkin mexanizmdir; Xbox page-table və residency emulyasiyası deyil. Descriptor arena yalnız host D3D12 slotlarını ayırır; Xbox descriptor formatını parse edib məzmunu çevirmir. Guest descriptor wire ABI NULL-VI-nin öz versiyalı buffer-view formatıdır; Xbox/XG descriptor byte-ları deyil. Translator hələ yalnız buffer SRV/UAV dəstəkləyir. Texture, sampler, CBV, RTV/DSV guest formatları və real Xbox descriptor decoding sonrakı mərhələlərdir. Bu residency manager yalnız qeydiyyata alınmış host D3D12 obyektlərini idarə edir; Xbox guest paging və page-table emulyasiyası deyil. `MakeResident`/`Evict` sinxrondur. Caller hər GPU submission-dan sonra fence-i qeyd etməlidir; ilkin versiya hər obyekt üçün eyni anda yalnız bir queue fence izləyir. Aliasing barrier, bir neçə queue üçün paralel fence dəsti, çoxsaylı heap pool, avtomatik budget-change bildirişləri və Xbox-a məxsus paging semantikası hələ yoxdur. Tiled-resource manager hazırda yalnız standart (packed olmayan), bir-mipli, bir-slice 2D texture və tiled support bildirən formatları dəstəkləyir. Mip tail, texture array, 3D texture, Xbox tile swizzle, oyun page-table-ları və avtomatik streaming siyasəti hələ yoxdur. Mapping update-ləri və texture istifadəsi eyni DIRECT queue-da sıralanmalı, yaxud caller tərəfindən xaricdən sinxronlaşdırılmalıdır. CopyTiles ətrafında COPY_SOURCE/COPY_DEST state barrier-lərini caller özü etməlidir. Tier 1 adapterlərində NULL-mapped tile-a müraciət etmək olmaz; yeni map edilmiş tile-a data upload edilənə qədər məzmun müəyyən deyil.
+Placed heap hazırda məhdud ilkin arena-dır, tam Xbox memory manager deyil. GPU command-ləri resursdan istifadə etməyi bitirmədən həmin resursu buraxmaq olmaz. Guest GPU VA xəritəsi hələ yalnız buffer resurslarını çevirən ilkin mexanizmdir; Xbox page-table və residency emulyasiyası deyil. Descriptor arena yalnız host D3D12 slotlarını ayırır; Xbox descriptor formatını parse edib məzmunu çevirmir. Guest descriptor wire ABI NULL-VI-nin öz versiyalı buffer-view formatıdır; Xbox/XG descriptor byte-ları deyil. Translator buffer SRV/UAV və tək-slice, MSAA olmayan 2D texture SRV dəstəkləyir. Texture, sampler, CBV, RTV/DSV guest formatları və real Xbox descriptor decoding sonrakı mərhələlərdir. Bu residency manager yalnız qeydiyyata alınmış host D3D12 obyektlərini idarə edir; Xbox guest paging və page-table emulyasiyası deyil. `MakeResident`/`Evict` sinxrondur. Caller hər GPU submission-dan sonra fence-i qeyd etməlidir; ilkin versiya hər obyekt üçün eyni anda yalnız bir queue fence izləyir. Aliasing barrier, bir neçə queue üçün paralel fence dəsti, çoxsaylı heap pool, avtomatik budget-change bildirişləri və Xbox-a məxsus paging semantikası hələ yoxdur. Tiled-resource manager hazırda yalnız standart (packed olmayan), bir-mipli, bir-slice 2D texture və tiled support bildirən formatları dəstəkləyir. Mip tail, texture array, 3D texture, Xbox tile swizzle, oyun page-table-ları və avtomatik streaming siyasəti hələ yoxdur. Mapping update-ləri və texture istifadəsi eyni DIRECT queue-da sıralanmalı, yaxud caller tərəfindən xaricdən sinxronlaşdırılmalıdır. CopyTiles ətrafında COPY_SOURCE/COPY_DEST state barrier-lərini caller özü etməlidir. Tier 1 adapterlərində NULL-mapped tile-a müraciət etmək olmaz; yeni map edilmiş tile-a data upload edilənə qədər məzmun müəyyən deyil.
 
 ## Build və test (Windows 10/11, Visual Studio 2022)
 
@@ -42,6 +42,8 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 
 
 ### D3D12 tiled texture və 64 KiB tile streaming
+Tiled smoke test reserved texture-ı `GuestDescriptorTable`-a da qeydiyyata alır və daxili `NVD1` descriptor-dan host D3D12 Texture2D SRV yaradır. Format uyğunsuzluğu və mip diapazonunun sərhəddən çıxması descriptor yaradılmadan rədd olunur.
+
 
 `TiledResourceManager` əvvəlcə `TiledResourcesTier` və formatın `D3D12_FORMAT_SUPPORT2_TILED` imkanını yoxlayır. Birinci versiya yalnız standart (packed olmayan), bir-mipli, bir-slice 2D texture-ları dəstəkləyir. Reserved texture virtual sahə tutur, fiziki yaddaş isə məhdud default-heap tile pool-dan ayrılır. `mapTile` və `unmapTile` bir tile üçün `UpdateTileMappings` çağırır. Fiziki slot fence tamamlanana qədər pending siyahıda saxlanılır. `copyTileFromBuffer` və `copyTileToBuffer` bir 64 KiB tile üçün `CopyTiles` çağırır. Resource state keçidlərini caller etməlidir: upload üçün texture COPY_DEST, buffer COPY_SOURCE; readback üçün texture COPY_SOURCE, buffer COPY_DEST olmalıdır. Manager-ə verilən DIRECT queue texture-dan istifadə edən command-ləri də sıralamalıdır; əks halda xarici sinxronizasiya tələb olunur.
 
@@ -80,16 +82,16 @@ Bu testlər öz HLSL → DXIL → D3D12 zəncirimizi yoxlayır, GTA VI-nı rende
 |---:|---:|---|
 | 0 | 4 | `NVD1` magic |
 | 4 | 2 | Version (`1`) |
-| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer) |
-| 7 | 1 | Dimension (`1` buffer) |
-| 8 | 4 | Format (`0` structured, `1` R32 float, `2` R32 uint, `3` R32 sint, `4` R16 float, `5` R16 uint, `6` R8 uint) |
+| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer, `3` SRV 2D texture) |
+| 7 | 1 | Dimension (`1` buffer, `2` 2D texture) |
+| 8 | 4 | Buffer üçün format (`0` structured, `1` R32 float, `2` R32 uint, `3` R32 sint, `4` R16 float, `5` R16 uint, `6` R8 uint); texture üçün qeydiyyatlı resursla eyni `DXGI_FORMAT` |
 | 12 | 4 | Qeydiyyatdan keçmiş resource ID |
-| 16 | 4 | First element |
-| 20 | 4 | Element count |
-| 24 | 4 | Structure stride (typed formatlarda sıfır) |
+| 16 | 4 | Buffer üçün First element; texture üçün most detailed mip |
+| 20 | 4 | Buffer üçün Element count; texture üçün mip count |
+| 24 | 4 | Buffer üçün structure stride (typed formatlarda sıfır); texture üçün plane slice (hazırda yalnız sıfır) |
 | 28 | 4 | Reserved; sıfır olmalıdır |
 
-Hazırda yalnız buffer SRV/UAV çevrilir. Resource əvvəlcə ID ilə qeydiyyata alınmalıdır; view ölçüsü real D3D12 buffer ölçüsünə görə yoxlanılır. UAV üçün resource `ALLOW_UNORDERED_ACCESS` flag-i ilə yaradılmalıdır.
+Buffer view-ları faktiki D3D12 buffer ölçüsünə görə yoxlanılır; UAV üçün `ALLOW_UNORDERED_ACCESS` tələb olunur. Texture SRV qeydiyyatı yalnız tək-slice, MSAA olmayan və `DENY_SHADER_RESOURCE` flag-i olmayan 2D texture qəbul edir. Mip diapazonu resursun mip sayını aşmamalı, typed format resursun formatı ilə eyni olmalıdır. Bu, reserved tiled texture üçün host SRV yarada bilər, amma Xbox/XG texture descriptor-lərini decode etmir və Xbox tile swizzle emulyasiyası deyil.
 
 ## RTX 3050 Ti yaddaş siyasəti
 
