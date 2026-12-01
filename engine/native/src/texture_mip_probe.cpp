@@ -248,6 +248,33 @@ std::uint64_t runTextureMipSubresourceSmoke(
             pipeline.reflectedBindings);
     }
 
+    {
+        const std::array<GuestComputeResourceAccess, 1> accesses{{
+            {TextureResourceId, GuestComputeAccessKind::UnorderedWrite},
+        }};
+        const std::array<GuestComputeDescriptorBinding, 1> invalidMipBinding{{
+            {TextureResourceId, GuestComputeAccessKind::UnorderedWrite,
+             0, 0, GuestComputeDescriptorDimension::Texture2D,
+             static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM), false,
+             MipCount, 1, 0},
+        }};
+        bool rejectedOutOfRangeMip = false;
+        try {
+            processor.registerComputePipeline(
+                FirstPipelineId + 100, pipeline.state.Get(),
+                pipeline.rootSignature.Get(), shaderHeap.heap(),
+                shaderViews[0].handle().gpu, accesses, invalidMipBinding,
+                pipeline.reflectedBindings);
+        } catch (const std::out_of_range&) {
+            rejectedOutOfRangeMip = true;
+        }
+        if (!rejectedOutOfRangeMip ||
+            processor.registeredComputePipelineCount() != MipCount) {
+            throw std::runtime_error(
+                "NVC1 accepted a Texture2D descriptor whose mip slice exceeds the resource.");
+        }
+    }
+
     D3D12_COMMAND_QUEUE_DESC queueDesc{};
     queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
@@ -263,6 +290,37 @@ std::uint64_t runTextureMipSubresourceSmoke(
         0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(),
         nullptr, IID_PPV_ARGS(&commands));
     if (FAILED(hr)) fail("CreateCommandList(mip smoke)", hr);
+
+    {
+        const std::vector<Nvc1Packet> prematureDispatch{{
+            GuestCommandOpcode::Dispatch, FirstPipelineId,
+            BaseWidth / ThreadGroupSize, BaseHeight / ThreadGroupSize, 1, 0}};
+        bool rejectedDispatchInCommonState = false;
+        try {
+            processor.record(makeStream(prematureDispatch), commands.Get(), states);
+        } catch (const std::invalid_argument&) {
+            rejectedDispatchInCommonState = true;
+        }
+        if (!rejectedDispatchInCommonState) {
+            throw std::runtime_error(
+                "NVC1 accepted a mip UAV dispatch before its mip entered UNORDERED_ACCESS.");
+        }
+
+        const std::vector<Nvc1Packet> invalidMipBarrier{{
+            GuestCommandOpcode::BarrierSubresource, TextureResourceId,
+            MipCount, D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0}};
+        bool rejectedOutOfRangeSubresource = false;
+        try {
+            processor.record(makeStream(invalidMipBarrier), commands.Get(), states);
+        } catch (const std::out_of_range&) {
+            rejectedOutOfRangeSubresource = true;
+        }
+        if (!rejectedOutOfRangeSubresource) {
+            throw std::runtime_error(
+                "NVC1 accepted a subresource barrier beyond the texture mip count.");
+        }
+    }
 
     std::vector<Nvc1Packet> transitionToUav;
     transitionToUav.reserve(MipCount);
@@ -282,6 +340,8 @@ std::uint64_t runTextureMipSubresourceSmoke(
             shaderViews[mip].handle().gpu, clearViews[mip].handle().cpu,
             texture.Get(), clearValue, 0, nullptr);
     }
+    // Order the four clears before the following compute UAV writes.
+    states.uavBarrier(commands.Get(), texture.Get());
 
     std::vector<Nvc1Packet> dispatchAndCopyTransitions;
     dispatchAndCopyTransitions.reserve(MipCount * 2);
@@ -300,6 +360,10 @@ std::uint64_t runTextureMipSubresourceSmoke(
     processor.record(makeStream(dispatchAndCopyTransitions), commands.Get(), states);
 
     for (UINT mip = 0; mip < MipCount; ++mip) {
+        if (states.state(texture.Get(), mip) != D3D12_RESOURCE_STATE_COPY_SOURCE) {
+            throw std::runtime_error(
+                "NVC1 did not transition every mip to COPY_SOURCE before readback.");
+        }
         D3D12_TEXTURE_COPY_LOCATION destination{};
         destination.pResource = readback.Get();
         destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
