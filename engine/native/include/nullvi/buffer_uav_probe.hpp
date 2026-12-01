@@ -6,8 +6,8 @@
 
 namespace nullvi {
 
-// Executes one NVC1 Dispatch writing two translated structured-buffer UAVs,
-// reads back both buffers, and returns the total verified uint32 value count.
+// Executes an NVC1 Dispatch that reads one structured-buffer SRV and writes two
+// structured-buffer UAVs, reads back both outputs, and returns verified values.
 std::uint64_t runBufferUavComputeSmoke(
     ID3D12Device* device,
     const std::filesystem::path& shaderSource);
