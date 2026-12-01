@@ -257,15 +257,23 @@ std::uint64_t runBufferUavComputeSmoke(
     const auto secondUavIdentity = decodeGuestBufferDescriptor(secondTableWire[1]);
     const std::array<GuestComputeDescriptorBinding, 2> firstPassDescriptors{{
         {firstSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead,
-            0, 0, GuestComputeDescriptorDimension::Buffer},
+            0, 0, GuestComputeDescriptorDimension::Buffer,
+            static_cast<std::uint32_t>(firstSrvIdentity.format),
+            firstSrvIdentity.format != GuestBufferFormat::Structured},
         {firstUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite,
-            0, 0, GuestComputeDescriptorDimension::Buffer},
+            0, 0, GuestComputeDescriptorDimension::Buffer,
+            static_cast<std::uint32_t>(firstUavIdentity.format),
+            firstUavIdentity.format != GuestBufferFormat::Structured},
     }};
     const std::array<GuestComputeDescriptorBinding, 2> secondPassDescriptors{{
         {secondSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead,
-            0, 0, GuestComputeDescriptorDimension::Buffer},
+            0, 0, GuestComputeDescriptorDimension::Buffer,
+            static_cast<std::uint32_t>(secondSrvIdentity.format),
+            secondSrvIdentity.format != GuestBufferFormat::Structured},
         {secondUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite,
-            0, 0, GuestComputeDescriptorDimension::Buffer},
+            0, 0, GuestComputeDescriptorDimension::Buffer,
+            static_cast<std::uint32_t>(secondUavIdentity.format),
+            secondUavIdentity.format != GuestBufferFormat::Structured},
     }};
     const std::array<GuestComputeDescriptorBinding, 2> mismatchedDescriptors{{
         {OutputAId, GuestComputeAccessKind::ShaderRead},
