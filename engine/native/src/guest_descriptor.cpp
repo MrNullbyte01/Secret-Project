@@ -2,6 +2,7 @@
 #include <limits>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace nullvi {
 namespace {
@@ -365,6 +366,106 @@ DescriptorAllocation GuestDescriptorTable::createTexture2DUav(
     uav.Texture2D.PlaneSlice = guest.planeSlice;
     destinationHeap.writeUnorderedAccessView(allocation, entry.resource.Get(), &uav);
     return allocation;
+}
+
+
+std::vector<DescriptorAllocation> GuestDescriptorTable::createTexture2DUavTable(
+    std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
+    DescriptorHeapArena& destinationHeap) const {
+    if (wireDescriptors.empty() || wireDescriptors.size() > 64) {
+        throw std::invalid_argument(
+            "Texture2D UAV table must contain between 1 and 64 descriptors.");
+    }
+    if (destinationHeap.heap() == nullptr ||
+        destinationHeap.heap()->GetDesc().Type !=
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+        destinationHeap.heap()->GetDesc().Flags !=
+            D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) {
+        throw std::invalid_argument(
+            "Texture2D UAV tables require a shader-visible CBV/SRV/UAV heap.");
+    }
+
+    std::vector<GuestTexture2DDescriptor> guestDescriptors;
+    std::vector<ResourceEntry> entries;
+    guestDescriptors.reserve(wireDescriptors.size());
+    entries.reserve(wireDescriptors.size());
+
+    // Validate every guest descriptor and backing resource before reserving heap slots.
+    for (const auto& wire : wireDescriptors) {
+        const auto guest = decodeGuestTexture2DDescriptor(wire);
+        if (guest.kind != GuestDescriptorKind::UavTexture2D) {
+            throw std::invalid_argument(
+                "Texture2D UAV table contains a non-UAV descriptor.");
+        }
+
+        ResourceEntry entry{};
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = resources_.find(guest.resourceId);
+            if (it == resources_.end()) {
+                throw std::invalid_argument(
+                    "Texture2D UAV table references an unregistered resource ID.");
+            }
+            entry = it->second;
+        }
+
+        if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+            entry.desc.DepthOrArraySize != 1 ||
+            entry.desc.SampleDesc.Count != 1) {
+            throw std::invalid_argument(
+                "Texture2D UAV table references an unsupported texture resource.");
+        }
+        if ((entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
+            throw std::invalid_argument(
+                "Texture2D UAV table resource lacks ALLOW_UNORDERED_ACCESS.");
+        }
+        if (guest.format != entry.desc.Format) {
+            throw std::invalid_argument(
+                "Texture2D UAV table format does not match its resource.");
+        }
+        if (guest.mostDetailedMip >= entry.desc.MipLevels) {
+            throw std::out_of_range(
+                "Texture2D UAV table mip slice exceeds its resource.");
+        }
+
+        Microsoft::WRL::ComPtr<ID3D12Device> device;
+        const HRESULT deviceResult =
+            entry.resource->GetDevice(IID_PPV_ARGS(&device));
+        if (FAILED(deviceResult) || !device) {
+            throw std::runtime_error(
+                "Could not retrieve the D3D12 device for UAV table validation.");
+        }
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{};
+        formatSupport.Format = guest.format;
+        const HRESULT supportResult = device->CheckFeatureSupport(
+            D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport,
+            sizeof(formatSupport));
+        if (FAILED(supportResult) ||
+            (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D) == 0 ||
+            (formatSupport.Support1 &
+                D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
+            (formatSupport.Support2 &
+                D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == 0) {
+            throw std::invalid_argument(
+                "Texture2D UAV table format does not support typed stores on this adapter.");
+        }
+
+        guestDescriptors.push_back(guest);
+        entries.push_back(std::move(entry));
+    }
+
+    auto allocations = destinationHeap.allocateContiguous(
+        static_cast<std::uint32_t>(guestDescriptors.size()));
+    for (std::size_t i = 0; i < guestDescriptors.size(); ++i) {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+        uav.Format = guestDescriptors[i].format;
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        uav.Texture2D.MipSlice = guestDescriptors[i].mostDetailedMip;
+        uav.Texture2D.PlaneSlice = guestDescriptors[i].planeSlice;
+        destinationHeap.writeUnorderedAccessView(
+            allocations[i], entries[i].resource.Get(), &uav);
+    }
+    return allocations;
 }
 
 std::size_t GuestDescriptorTable::resourceCount() const noexcept {
