@@ -279,6 +279,101 @@ TileMappingResult TiledResourceManager::mapTile(
     return TileMappingResult{physicalTile, fenceValue};
 }
 
+TileBatchMappingResult TiledResourceManager::mapTileRect(
+    std::uint64_t textureId, std::uint32_t startX, std::uint32_t startY,
+    std::uint32_t width, std::uint32_t height) {
+    if (width == 0 || height == 0) {
+        throw std::invalid_argument("Tiled rectangle dimensions must be non-zero.");
+    }
+    const std::uint64_t tileCount64 =
+        static_cast<std::uint64_t>(width) * height;
+    if (tileCount64 > std::numeric_limits<UINT>::max()) {
+        throw std::overflow_error("Tiled rectangle contains too many tiles for one D3D12 mapping update.");
+    }
+    const auto tileCount = static_cast<UINT>(tileCount64);
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
+        width > entry.info.tilesWide - startX ||
+        height > entry.info.tilesHigh - startY) {
+        throw std::out_of_range("Tiled mapping rectangle exceeds the standard mip tile grid.");
+    }
+    if (freeTiles_.size() < tileCount) {
+        throw std::runtime_error("Tiled-resource physical tile heap does not have enough free slots for this rectangle.");
+    }
+
+    std::vector<std::uint64_t> keys;
+    std::vector<std::uint32_t> physicalTiles;
+    std::vector<UINT> heapOffsets;
+    std::vector<UINT> rangeCounts(tileCount, 1u);
+    std::vector<D3D12_TILE_RANGE_FLAGS> rangeFlags(
+        tileCount, D3D12_TILE_RANGE_FLAG_NONE);
+    keys.reserve(tileCount);
+    physicalTiles.reserve(tileCount);
+    heapOffsets.reserve(tileCount);
+
+    for (UINT i = 0; i < tileCount; ++i) {
+        const auto x = startX + (i % width);
+        const auto y = startY + (i / width);
+        const auto key = tileKey(x, y);
+        if (entry.mappings.find(key) != entry.mappings.end()) {
+            throw std::runtime_error("Tiled mapping rectangle overlaps an already mapped logical tile.");
+        }
+        keys.push_back(key);
+        const auto physical = freeTiles_[freeTiles_.size() - 1u - i];
+        physicalTiles.push_back(physical);
+        heapOffsets.push_back(physical);
+    }
+
+    std::size_t inserted = 0;
+    try {
+        for (UINT i = 0; i < tileCount; ++i) {
+            const auto x = startX + (i % width);
+            const auto y = startY + (i / width);
+            const auto result = entry.mappings.emplace(
+                keys[i], TileBinding{x, y, physicalTiles[i]});
+            if (!result.second) {
+                throw std::runtime_error("Failed to reserve a logical tile in the batch mapping.");
+            }
+            ++inserted;
+        }
+    } catch (...) {
+        for (std::size_t i = 0; i < inserted; ++i) {
+            entry.mappings.erase(keys[i]);
+        }
+        throw;
+    }
+
+    for (UINT i = 0; i < tileCount; ++i) {
+        freeTiles_.pop_back();
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = startX;
+    coordinate.Y = startY;
+    coordinate.Z = 0;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = tileCount;
+    region.UseBox = TRUE;
+    region.Width = width;
+    region.Height = height;
+    region.Depth = 1;
+
+    queue_->UpdateTileMappings(
+        entry.resource.Get(), 1, &coordinate, &region, tileHeap_.Get(),
+        tileCount, rangeFlags.data(), heapOffsets.data(), rangeCounts.data(),
+        D3D12_TILE_MAPPING_FLAG_NONE);
+    const auto fenceValue = signalQueueLocked();
+
+    TileBatchMappingResult result{};
+    result.physicalTiles = std::move(physicalTiles);
+    result.mappingFenceValue = fenceValue;
+    return result;
+}
+
 std::uint64_t TiledResourceManager::unmapTile(
     std::uint64_t textureId, std::uint32_t tileX, std::uint32_t tileY) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -414,10 +509,197 @@ void TiledResourceManager::copyTileToBuffer(
         D3D12_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER);
 }
 
+void TiledResourceManager::copyTileRectFromBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t startX, std::uint32_t startY,
+    std::uint32_t width, std::uint32_t height,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument("CopyTiles rectangle upload requires a command list and buffer.");
+    }
+    if (bufferOffsetBytes % TileBytes != 0 || width == 0 || height == 0) {
+        throw std::invalid_argument("CopyTiles rectangle upload requires non-zero dimensions and a 64 KiB aligned buffer offset.");
+    }
+    const std::uint64_t tileCount =
+        static_cast<std::uint64_t>(width) * height;
+    if (tileCount > std::numeric_limits<std::uint64_t>::max() / TileBytes) {
+        throw std::overflow_error("CopyTiles rectangle upload byte count overflows.");
+    }
+    const std::uint64_t requiredBytes = tileCount * TileBytes;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
+        width > entry.info.tilesWide - startX ||
+        height > entry.info.tilesHigh - startY) {
+        throw std::out_of_range("CopyTiles rectangle upload exceeds the tiled texture grid.");
+    }
+    for (std::uint32_t y = startY; y < startY + height; ++y) {
+        for (std::uint32_t x = startX; x < startX + width; ++x) {
+            if (entry.mappings.find(tileKey(x, y)) == entry.mappings.end()) {
+                throw std::out_of_range("CopyTiles rectangle upload includes an unmapped logical tile.");
+            }
+        }
+    }
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        requiredBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range("CopyTiles rectangle upload buffer does not contain the requested tile region.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument("CopyTiles source buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = startX;
+    coordinate.Y = startY;
+    coordinate.Z = 0;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = static_cast<UINT>(tileCount);
+    region.UseBox = TRUE;
+    region.Width = width;
+    region.Height = height;
+    region.Depth = 1;
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
+}
+
+void TiledResourceManager::copyTileRectToBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t startX, std::uint32_t startY,
+    std::uint32_t width, std::uint32_t height,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument("CopyTiles rectangle readback requires a command list and buffer.");
+    }
+    if (bufferOffsetBytes % TileBytes != 0 || width == 0 || height == 0) {
+        throw std::invalid_argument("CopyTiles rectangle readback requires non-zero dimensions and a 64 KiB aligned buffer offset.");
+    }
+    const std::uint64_t tileCount =
+        static_cast<std::uint64_t>(width) * height;
+    if (tileCount > std::numeric_limits<std::uint64_t>::max() / TileBytes) {
+        throw std::overflow_error("CopyTiles rectangle readback byte count overflows.");
+    }
+    const std::uint64_t requiredBytes = tileCount * TileBytes;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
+        width > entry.info.tilesWide - startX ||
+        height > entry.info.tilesHigh - startY) {
+        throw std::out_of_range("CopyTiles rectangle readback exceeds the tiled texture grid.");
+    }
+    for (std::uint32_t y = startY; y < startY + height; ++y) {
+        for (std::uint32_t x = startX; x < startX + width; ++x) {
+            if (entry.mappings.find(tileKey(x, y)) == entry.mappings.end()) {
+                throw std::out_of_range("CopyTiles rectangle readback includes an unmapped logical tile.");
+            }
+        }
+    }
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        requiredBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range("CopyTiles rectangle readback buffer does not contain the requested tile region.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument("CopyTiles destination buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = startX;
+    coordinate.Y = startY;
+    coordinate.Z = 0;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = static_cast<UINT>(tileCount);
+    region.UseBox = TRUE;
+    region.Width = width;
+    region.Height = height;
+    region.Depth = 1;
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER);
+}
+
 std::uint64_t TiledResourceManager::signalQueueWork() {
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     return signalQueueLocked();
+}
+
+std::uint64_t TiledResourceManager::unmapTileRect(
+    std::uint64_t textureId, std::uint32_t startX, std::uint32_t startY,
+    std::uint32_t width, std::uint32_t height) {
+    if (width == 0 || height == 0) {
+        throw std::invalid_argument("Tiled unmap rectangle dimensions must be non-zero.");
+    }
+    const std::uint64_t tileCount64 =
+        static_cast<std::uint64_t>(width) * height;
+    if (tileCount64 > std::numeric_limits<UINT>::max()) {
+        throw std::overflow_error("Tiled unmap rectangle contains too many tiles for one D3D12 mapping update.");
+    }
+    const auto tileCount = static_cast<UINT>(tileCount64);
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
+        width > entry.info.tilesWide - startX ||
+        height > entry.info.tilesHigh - startY) {
+        throw std::out_of_range("Tiled unmap rectangle exceeds the standard mip tile grid.");
+    }
+
+    std::vector<std::uint64_t> keys;
+    std::vector<std::uint32_t> physicalTiles;
+    keys.reserve(tileCount);
+    physicalTiles.reserve(tileCount);
+    for (UINT i = 0; i < tileCount; ++i) {
+        const auto x = startX + (i % width);
+        const auto y = startY + (i / width);
+        const auto key = tileKey(x, y);
+        const auto it = entry.mappings.find(key);
+        if (it == entry.mappings.end()) {
+            throw std::out_of_range("Tiled unmap rectangle contains a logical tile that is not mapped.");
+        }
+        keys.push_back(key);
+        physicalTiles.push_back(it->second.physicalTile);
+    }
+    pendingTileReleases_.reserve(pendingTileReleases_.size() + tileCount);
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = startX;
+    coordinate.Y = startY;
+    coordinate.Z = 0;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = tileCount;
+    region.UseBox = TRUE;
+    region.Width = width;
+    region.Height = height;
+    region.Depth = 1;
+
+    const D3D12_TILE_RANGE_FLAGS rangeFlag = D3D12_TILE_RANGE_FLAG_NULL;
+    const UINT ignoredHeapOffset = 0;
+    const UINT nullTileCount = tileCount;
+    queue_->UpdateTileMappings(
+        entry.resource.Get(), 1, &coordinate, &region, nullptr,
+        1, &rangeFlag, &ignoredHeapOffset, &nullTileCount,
+        D3D12_TILE_MAPPING_FLAG_NONE);
+
+    const auto resource = entry.resource;
+    const auto fenceValue = signalQueueLocked();
+    for (UINT i = 0; i < tileCount; ++i) {
+        entry.mappings.erase(keys[i]);
+        pendingTileReleases_.push_back(
+            PendingTileRelease{physicalTiles[i], fenceValue, resource});
+    }
+    return fenceValue;
 }
 
 std::uint64_t TiledResourceManager::destroyTexture(std::uint64_t textureId) {
