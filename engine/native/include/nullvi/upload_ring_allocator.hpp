@@ -5,6 +5,7 @@
 #include <deque>
 #include <mutex>
 #include <span>
+#include <unordered_map>
 
 namespace nullvi {
 
@@ -64,6 +65,8 @@ private:
     const std::uint64_t capacityBytes_;
     mutable std::mutex mutex_;
     std::deque<Record> records_;
+    // Pointers remain stable as deque elements are added/removed at either end.
+    std::unordered_map<std::uint64_t, Record*> recordsByToken_;
     std::uint64_t headAbsolute_{};
     std::uint64_t tailAbsolute_{};
     std::uint64_t nextToken_{1};
