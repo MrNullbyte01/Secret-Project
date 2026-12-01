@@ -26,6 +26,6 @@ MemoryPlan makeMemoryPlan(const GpuMemorySnapshot& snapshot) noexcept;
 // Subtraction-based comparisons avoid unsigned overflow.
 bool fitsAllocationBudget(std::uint64_t liveBytes,
                           std::uint64_t requestBytes,
-                          std::uint64_t dynamicCeilingBytes,
+                          std::uint64_t dynamicAvailableBytes,
                           std::uint64_t hardCeilingBytes) noexcept;
 }
