@@ -1,5 +1,6 @@
 #include "nullvi/descriptor_heap.hpp"
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -177,7 +178,7 @@ std::uint32_t DescriptorHeapArena::collectCompleted() {
     while (it != state_->pendingReleases.end()) {
         const UINT64 completed = it->fence->GetCompletedValue();
         // UINT64_MAX indicates device removal; never recycle on ambiguous completion.
-        if (completed != UINT64_MAX && completed >= it->fenceValue) {
+        if (completed != std::numeric_limits<UINT64>::max() && completed >= it->fenceValue) {
             const auto index = it->index;
             if (index < state_->generations.size() &&
                 state_->generations[index] == it->generation) {
