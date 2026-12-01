@@ -24,7 +24,7 @@ bool parseUnsigned(const std::string& text, std::uint32_t& value) {
     return result.ec == std::errc{} && result.ptr == last;
 }
 
-bool parseRegister(const std::string& token, ShaderRegisterBinding& binding) {
+bool parseRegister(const std::string& token, ShaderResourceBinding& binding) {
     static const std::regex pattern(R"(^([tubs])([0-9]+)(?:,space([0-9]+))?$)",
                                     std::regex::ECMAScript | std::regex::icase);
     std::smatch match;
