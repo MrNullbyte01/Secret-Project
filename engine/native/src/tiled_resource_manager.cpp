@@ -752,9 +752,7 @@ void TiledResourceManager::setTilePriority(
     if (it == entry.mappings.end()) {
         throw std::out_of_range("Cannot set priority for an unmapped logical tile.");
     }
-    const auto touch = nextTouchLocked();
     it->second.priority = priority;
-    it->second.lastTouch = touch;
 }
 
 TileEvictionResult TiledResourceManager::evictLeastRecentlyUsed(
