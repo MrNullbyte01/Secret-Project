@@ -282,8 +282,8 @@ TileMappingResult TiledResourceManager::mapTile(
 TileBatchMappingResult TiledResourceManager::mapTileRect(
     std::uint64_t textureId, std::uint32_t startX, std::uint32_t startY,
     std::uint32_t width, std::uint32_t height) {
-    if (width == 0 || height == 0) {
-        throw std::invalid_argument("Tiled rectangle dimensions must be non-zero.");
+    if (width == 0 || height == 0 || height > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::invalid_argument("Tiled rectangle dimensions must be non-zero and fit D3D12 tile-region limits.");
     }
     const std::uint64_t tileCount64 =
         static_cast<std::uint64_t>(width) * height;
@@ -359,7 +359,7 @@ TileBatchMappingResult TiledResourceManager::mapTileRect(
     region.NumTiles = tileCount;
     region.UseBox = TRUE;
     region.Width = width;
-    region.Height = height;
+    region.Height = static_cast<UINT16>(height);
     region.Depth = 1;
 
     queue_->UpdateTileMappings(
@@ -517,7 +517,8 @@ void TiledResourceManager::copyTileRectFromBuffer(
     if (!commandList || !buffer) {
         throw std::invalid_argument("CopyTiles rectangle upload requires a command list and buffer.");
     }
-    if (bufferOffsetBytes % TileBytes != 0 || width == 0 || height == 0) {
+    if (bufferOffsetBytes % TileBytes != 0 || width == 0 || height == 0 ||
+        height > std::numeric_limits<std::uint16_t>::max()) {
         throw std::invalid_argument("CopyTiles rectangle upload requires non-zero dimensions and a 64 KiB aligned buffer offset.");
     }
     const std::uint64_t tileCount =
@@ -642,8 +643,8 @@ std::uint64_t TiledResourceManager::signalQueueWork() {
 std::uint64_t TiledResourceManager::unmapTileRect(
     std::uint64_t textureId, std::uint32_t startX, std::uint32_t startY,
     std::uint32_t width, std::uint32_t height) {
-    if (width == 0 || height == 0) {
-        throw std::invalid_argument("Tiled unmap rectangle dimensions must be non-zero.");
+    if (width == 0 || height == 0 || height > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::invalid_argument("Tiled unmap rectangle dimensions must be non-zero and fit D3D12 tile-region limits.");
     }
     const std::uint64_t tileCount64 =
         static_cast<std::uint64_t>(width) * height;
