@@ -14,7 +14,7 @@ namespace nullvi {
 constexpr std::uint32_t GuestDescriptorMagic = 0x3144564Eu; // "NVD1" little-endian
 constexpr std::size_t GuestDescriptorBytes = 32;
 
-enum class GuestDescriptorKind : std::uint8_t { SrvBuffer = 1, UavBuffer = 2 };
+enum class GuestDescriptorKind : std::uint8_t { SrvBuffer = 1, UavBuffer = 2, SrvTexture2D = 3 };
 enum class GuestBufferFormat : std::uint32_t {
     Structured = 0, R32Float = 1, R32Uint = 2, R32Sint = 3,
     R16Float = 4, R16Uint = 5, R8Uint = 6
@@ -31,11 +31,26 @@ struct GuestBufferDescriptor {
 
 GuestBufferDescriptor decodeGuestBufferDescriptor(std::span<const std::byte> bytes);
 
+struct GuestTexture2DDescriptor {
+    std::uint32_t resourceId{};
+    DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
+    std::uint32_t mostDetailedMip{};
+    std::uint32_t mipLevels{};
+    std::uint32_t planeSlice{};
+};
+
+GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
+    std::span<const std::byte> bytes);
+
 class GuestDescriptorTable {
 public:
     void registerBuffer(std::uint32_t resourceId, ID3D12Resource* resource);
+    void registerTexture2D(std::uint32_t resourceId, ID3D12Resource* resource);
     bool unregisterResource(std::uint32_t resourceId) noexcept;
     DescriptorAllocation createBufferView(
+        std::span<const std::byte> wireDescriptor,
+        DescriptorHeapArena& destinationHeap) const;
+    DescriptorAllocation createTexture2DSrv(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
     std::size_t resourceCount() const noexcept;
@@ -45,6 +60,7 @@ private:
         Microsoft::WRL::ComPtr<ID3D12Resource> resource;
         std::uint64_t byteWidth{};
         D3D12_RESOURCE_FLAGS flags{D3D12_RESOURCE_FLAG_NONE};
+        D3D12_RESOURCE_DESC desc{};
     };
     mutable std::mutex mutex_;
     std::map<std::uint32_t, ResourceEntry> resources_;
