@@ -556,6 +556,7 @@ int main(int argc, char** argv) {
             std::cout << "NVC1 64-bit guest VA copy -> D3D12 CopyBufferRegion -> GPU readback: "
                       << CopyBytes << " bytes verified\n";
         } else if (tiledVolumeLayoutMode) {
+            HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
             tiledContext.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
             Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue =
