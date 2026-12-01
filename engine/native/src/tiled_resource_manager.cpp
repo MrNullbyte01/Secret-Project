@@ -129,6 +129,14 @@ TiledResourceManager::requireTextureLocked(std::uint64_t id) const {
     return it->second;
 }
 
+void TiledResourceManager::ensureTexture2DLocked(
+    const TextureEntry& entry) const {
+    if (entry.info.dimension != TiledTextureDimension::Texture2D) {
+        throw std::invalid_argument(
+            "This tile coordinate API currently supports Texture2D resources only; Texture3D XYZ mapping is not implemented.");
+    }
+}
+
 std::uint64_t TiledResourceManager::signalQueueLocked() {
     if (nextFenceValue_ == std::numeric_limits<std::uint64_t>::max()) {
         poisoned_ = true;
@@ -228,18 +236,125 @@ TiledTextureInfo TiledResourceManager::createTexture2D(
     TextureEntry entry{};
     entry.resource = resource;
     entry.info.id = id;
+    entry.info.dimension = TiledTextureDimension::Texture2D;
     entry.info.width = width;
     entry.info.height = height;
+    entry.info.depth = 1;
     entry.info.format = format;
     entry.info.tileWidthTexels = tileShape.WidthInTexels;
     entry.info.tileHeightTexels = tileShape.HeightInTexels;
+    entry.info.tileDepthTexels = tileShape.DepthInTexels;
     entry.info.tilesWide = subresourceTiling.WidthInTiles;
     entry.info.tilesHigh = subresourceTiling.HeightInTiles;
+    entry.info.tilesDeep = subresourceTiling.DepthInTiles;
     entry.info.totalTiles = totalTiles;
 
     const auto result = entry.info;
     if (!textures_.emplace(id, std::move(entry)).second) {
         throw std::runtime_error("Failed to register reserved tiled texture.");
+    }
+    return result;
+}
+
+TiledTextureInfo TiledResourceManager::createTexture3D(
+    std::uint64_t id, std::uint64_t width, std::uint32_t height,
+    std::uint32_t depth, DXGI_FORMAT format) {
+    if (id == 0 || width == 0 || height == 0 || depth == 0 ||
+        format == DXGI_FORMAT_UNKNOWN ||
+        width > D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION ||
+        height > D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION ||
+        depth > D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION ||
+        depth > std::numeric_limits<UINT16>::max()) {
+        throw std::invalid_argument(
+            "Tiled Texture3D ID, dimensions and format must be valid.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    if (textures_.find(id) != textures_.end()) {
+        throw std::runtime_error(
+            "Tiled texture manager rejected a duplicate texture ID.");
+    }
+
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{};
+    formatSupport.Format = format;
+    HRESULT hr = device_->CheckFeatureSupport(
+        D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
+    if (FAILED(hr)) fail("CheckFeatureSupport(Texture3D tiled format)", hr);
+    if ((formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE3D) == 0 ||
+        (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_TILED) == 0) {
+        throw std::invalid_argument(
+            "Requested DXGI format does not support D3D12 tiled Texture3D resources on this adapter.");
+    }
+
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    desc.Alignment = 0;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = static_cast<UINT16>(depth);
+    desc.MipLevels = 1;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.SampleDesc.Quality = 0;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+    desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    hr = device_->CreateReservedResource(
+        &desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+        IID_PPV_ARGS(&resource));
+    if (FAILED(hr)) fail("CreateReservedResource for tiled Texture3D", hr);
+
+    UINT totalTiles = 0;
+    D3D12_PACKED_MIP_INFO packedMipInfo{};
+    D3D12_TILE_SHAPE tileShape{};
+    UINT subresourceTilingCount = 1;
+    D3D12_SUBRESOURCE_TILING subresourceTiling{};
+    device_->GetResourceTiling(
+        resource.Get(), &totalTiles, &packedMipInfo, &tileShape,
+        &subresourceTilingCount, 0, &subresourceTiling);
+
+    if (subresourceTilingCount != 1 || packedMipInfo.NumPackedMips != 0 ||
+        subresourceTiling.StartTileIndexInOverallResource != 0 ||
+        subresourceTiling.WidthInTiles == 0 ||
+        subresourceTiling.HeightInTiles == 0 ||
+        subresourceTiling.DepthInTiles == 0 ||
+        tileShape.WidthInTexels == 0 || tileShape.HeightInTexels == 0 ||
+        tileShape.DepthInTexels == 0) {
+        throw std::runtime_error(
+            "Adapter returned an unsupported tiled Texture3D layout; one standard non-packed mip is required.");
+    }
+
+    const std::uint64_t expectedTiles =
+        static_cast<std::uint64_t>(subresourceTiling.WidthInTiles) *
+        subresourceTiling.HeightInTiles *
+        subresourceTiling.DepthInTiles;
+    if (expectedTiles != totalTiles) {
+        throw std::runtime_error(
+            "D3D12 tiling metadata does not match the Texture3D tile grid.");
+    }
+
+    TextureEntry entry{};
+    entry.resource = resource;
+    entry.info.id = id;
+    entry.info.dimension = TiledTextureDimension::Texture3D;
+    entry.info.width = width;
+    entry.info.height = height;
+    entry.info.depth = depth;
+    entry.info.format = format;
+    entry.info.tileWidthTexels = tileShape.WidthInTexels;
+    entry.info.tileHeightTexels = tileShape.HeightInTexels;
+    entry.info.tileDepthTexels = tileShape.DepthInTexels;
+    entry.info.tilesWide = subresourceTiling.WidthInTiles;
+    entry.info.tilesHigh = subresourceTiling.HeightInTiles;
+    entry.info.tilesDeep = subresourceTiling.DepthInTiles;
+    entry.info.totalTiles = totalTiles;
+
+    const auto result = entry.info;
+    if (!textures_.emplace(id, std::move(entry)).second) {
+        throw std::runtime_error(
+            "Failed to register reserved tiled Texture3D resource.");
     }
     return result;
 }
@@ -262,6 +377,7 @@ TileMappingResult TiledResourceManager::mapTile(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     if (tileX >= entry.info.tilesWide || tileY >= entry.info.tilesHigh) {
         throw std::out_of_range("Tiled texture coordinate is outside the standard mip tile grid.");
     }
@@ -322,6 +438,7 @@ TileBatchMappingResult TiledResourceManager::mapTileRect(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
         width > entry.info.tilesWide - startX ||
         height > entry.info.tilesHigh - startY) {
@@ -407,6 +524,7 @@ std::uint64_t TiledResourceManager::unmapTile(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     const auto it = entry.mappings.find(tileKey(tileX, tileY));
     if (it == entry.mappings.end()) {
         throw std::out_of_range("Tiled texture coordinate is not mapped.");
@@ -457,6 +575,7 @@ void TiledResourceManager::copyTileFromBuffer(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     const auto mapping = entry.mappings.find(tileKey(tileX, tileY));
     if (mapping == entry.mappings.end()) {
         throw std::out_of_range("Cannot upload to a tiled texture coordinate that is not mapped.");
@@ -504,6 +623,7 @@ void TiledResourceManager::copyTileToBuffer(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     const auto mapping = entry.mappings.find(tileKey(tileX, tileY));
     if (mapping == entry.mappings.end()) {
         throw std::out_of_range("Cannot read back a tiled texture coordinate that is not mapped.");
@@ -562,6 +682,7 @@ void TiledResourceManager::copyTileRectFromBuffer(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
         width > entry.info.tilesWide - startX ||
         height > entry.info.tilesHigh - startY) {
@@ -624,6 +745,7 @@ void TiledResourceManager::copyTileRectToBuffer(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
         width > entry.info.tilesWide - startX ||
         height > entry.info.tilesHigh - startY) {
@@ -684,6 +806,7 @@ std::uint64_t TiledResourceManager::unmapTileRect(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     if (startX >= entry.info.tilesWide || startY >= entry.info.tilesHigh ||
         width > entry.info.tilesWide - startX ||
         height > entry.info.tilesHigh - startY) {
@@ -750,6 +873,7 @@ void TiledResourceManager::markTileUsed(
         throw std::invalid_argument("Tile usage fence value has not been signaled by this manager's DIRECT queue.");
     }
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     const auto it = entry.mappings.find(tileKey(tileX, tileY));
     if (it == entry.mappings.end()) {
         throw std::out_of_range("Cannot mark an unmapped logical tile as used.");
@@ -768,6 +892,7 @@ void TiledResourceManager::setTilePriority(
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
     auto& entry = requireTextureLocked(textureId);
+    ensureTexture2DLocked(entry);
     const auto it = entry.mappings.find(tileKey(tileX, tileY));
     if (it == entry.mappings.end()) {
         throw std::out_of_range("Cannot set priority for an unmapped logical tile.");
