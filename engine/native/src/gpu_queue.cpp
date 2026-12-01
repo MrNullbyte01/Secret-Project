@@ -80,7 +80,7 @@ std::uint64_t GpuQueue::submit(ID3D12CommandList* const* commandLists,
     return value;
 }
 
-void GpuQueue::wait(std::uint64_t fenceValue) {
+void GpuQueue::wait(std::uint64_t fenceValue, std::uint32_t timeoutMs) {
     if (!queue_ || !fence_ || !event_) {
         throw std::logic_error("GpuQueue is not initialized");
     }
@@ -105,7 +105,10 @@ void GpuQueue::wait(std::uint64_t fenceValue) {
         fenceValue, static_cast<HANDLE>(event_));
     if (FAILED(hr)) fail("ID3D12Fence::SetEventOnCompletion", hr);
 
-    const DWORD result = WaitForSingleObject(static_cast<HANDLE>(event_), INFINITE);
+    const DWORD result = WaitForSingleObject(static_cast<HANDLE>(event_), timeoutMs);
+    if (result == WAIT_TIMEOUT) {
+        throw std::runtime_error("Timed out waiting for D3D12 queue fence");
+    }
     if (result != WAIT_OBJECT_0) {
         const DWORD error = GetLastError();
         throw std::runtime_error("WaitForSingleObject failed for D3D12 fence (Win32 error " +
