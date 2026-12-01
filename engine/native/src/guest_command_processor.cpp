@@ -456,6 +456,7 @@ void GuestCommandProcessor::record(
         Microsoft::WRL::ComPtr<ID3D12Resource> resource;
         Microsoft::WRL::ComPtr<ID3D12Resource> source;
         D3D12_RESOURCE_STATES after{};
+        UINT subresource{};
         UINT64 sourceOffset{}, destinationOffset{}, byteCount{};
         GuestComputePipelineBinding compute;
         UINT x{}, y{}, z{};
@@ -465,6 +466,8 @@ void GuestCommandProcessor::record(
 
     std::lock_guard lock(mutex_);
     std::unordered_map<ID3D12Resource*, D3D12_RESOURCE_STATES> simulatedStates;
+    std::unordered_map<ID3D12Resource*,
+        std::unordered_map<UINT, D3D12_RESOURCE_STATES>> simulatedSubresourceStates;
 
     // Full preflight: no native command is emitted until every packet is valid.
     for (const auto& command : commands) {
@@ -478,19 +481,74 @@ void GuestCommandProcessor::record(
                 throw std::invalid_argument("NVC1 barrier references an unregistered resource ID.");
 
             auto* resource = it->second.Get();
+            const auto desc = resource->GetDesc();
+            const UINT subresourceCount = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                ? static_cast<UINT>(desc.MipLevels) * desc.DepthOrArraySize
+                : 1u;
             const auto stateIt = simulatedStates.find(resource);
-            const auto before = stateIt == simulatedStates.end()
-                ? states.state(resource) : stateIt->second;
-            if (static_cast<std::uint32_t>(before) != command.arg0)
-                throw std::invalid_argument("NVC1 barrier before-state mismatches ResourceStateTracker.");
+            const auto overridesIt = simulatedSubresourceStates.find(resource);
+            for (UINT subresource = 0; subresource < subresourceCount; ++subresource) {
+                D3D12_RESOURCE_STATES before{};
+                if (overridesIt != simulatedSubresourceStates.end() &&
+                    overridesIt->second.contains(subresource)) {
+                    before = overridesIt->second.at(subresource);
+                } else if (stateIt != simulatedStates.end()) {
+                    before = stateIt->second;
+                } else {
+                    before = states.state(resource, subresource);
+                }
+                if (static_cast<std::uint32_t>(before) != command.arg0)
+                    throw std::invalid_argument(
+                        "NVC1 all-subresource barrier before-state mismatches a tracked mip.");
+            }
             if (!isValidD3D12TransitionState(command.arg1))
                 throw std::invalid_argument("NVC1 barrier requests an invalid D3D12 resource-state combination.");
 
             const auto after = static_cast<D3D12_RESOURCE_STATES>(command.arg1);
             simulatedStates[resource] = after;
+            simulatedSubresourceStates.erase(resource);
             Operation op{};
             op.opcode = GuestCommandOpcode::BarrierAll;
             op.resource = it->second;
+            op.after = after;
+            operations.push_back(std::move(op));
+            continue;
+        }
+        if (command.opcode == GuestCommandOpcode::BarrierSubresource) {
+            const auto it = resources_.find(command.objectId);
+            if (it == resources_.end())
+                throw std::invalid_argument(
+                    "NVC1 subresource barrier references an unregistered resource ID.");
+            auto* resource = it->second.Get();
+            const auto desc = resource->GetDesc();
+            const UINT subresourceCount = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                ? static_cast<UINT>(desc.MipLevels) * desc.DepthOrArraySize
+                : 1u;
+            if (command.arg0 >= subresourceCount)
+                throw std::out_of_range(
+                    "NVC1 subresource barrier index exceeds the registered resource.");
+            D3D12_RESOURCE_STATES before{};
+            const auto overridesIt = simulatedSubresourceStates.find(resource);
+            if (overridesIt != simulatedSubresourceStates.end() &&
+                overridesIt->second.contains(command.arg0)) {
+                before = overridesIt->second.at(command.arg0);
+            } else {
+                const auto allIt = simulatedStates.find(resource);
+                before = allIt == simulatedStates.end()
+                    ? states.state(resource, command.arg0) : allIt->second;
+            }
+            if (static_cast<std::uint32_t>(before) != command.arg1)
+                throw std::invalid_argument(
+                    "NVC1 subresource barrier before-state mismatches ResourceStateTracker.");
+            if (!isValidD3D12TransitionState(command.arg2))
+                throw std::invalid_argument(
+                    "NVC1 subresource barrier requests an invalid D3D12 resource state.");
+            const auto after = static_cast<D3D12_RESOURCE_STATES>(command.arg2);
+            simulatedSubresourceStates[resource][command.arg0] = after;
+            Operation op{};
+            op.opcode = GuestCommandOpcode::BarrierSubresource;
+            op.resource = it->second;
+            op.subresource = command.arg0;
             op.after = after;
             operations.push_back(std::move(op));
             continue;
@@ -598,8 +656,15 @@ void GuestCommandProcessor::record(
                         ? descriptor.mipLevels : 1;
                 for (UINT mip = 0; mip < subresourceCount; ++mip) {
                     const UINT subresource = firstSubresource + mip;
-                    const auto currentState = stateIt == simulatedStates.end()
-                        ? states.state(resource, subresource) : allState;
+                    D3D12_RESOURCE_STATES currentState{};
+                    const auto overridesIt = simulatedSubresourceStates.find(resource);
+                    if (overridesIt != simulatedSubresourceStates.end() &&
+                        overridesIt->second.contains(subresource)) {
+                        currentState = overridesIt->second.at(subresource);
+                    } else {
+                        currentState = stateIt == simulatedStates.end()
+                            ? states.state(resource, subresource) : allState;
+                    }
                     if (access.kind == GuestComputeAccessKind::ShaderRead) {
                         if ((static_cast<std::uint32_t>(currentState) &
                              static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) == 0) {
@@ -631,6 +696,10 @@ void GuestCommandProcessor::record(
             break;
         case GuestCommandOpcode::BarrierAll:
             states.transitionAll(commandList, op.resource.Get(), op.after);
+            break;
+        case GuestCommandOpcode::BarrierSubresource:
+            states.transitionSubresource(
+                commandList, op.resource.Get(), op.subresource, op.after);
             break;
         case GuestCommandOpcode::CopyBuffer:
         case GuestCommandOpcode::CopyBufferVa:
