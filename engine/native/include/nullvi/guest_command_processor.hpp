@@ -2,6 +2,7 @@
 
 #include "nullvi/guest_command_stream.hpp"
 #include "nullvi/gpu_va_space.hpp"
+#include "nullvi/gpu_queue.hpp"
 #include "nullvi/resource_state_tracker.hpp"
 
 #include <cstdint>
@@ -34,7 +35,7 @@ public:
     bool unmapGuestBufferAddress(std::uint64_t guestBase) noexcept;
     void unmapGuestBufferAddressAndRetire(std::uint64_t guestBase,
                                           PlacedAllocation& allocation,
-                                          ID3D12Fence* fence,
+                                          const GpuQueue& queue,
                                           std::uint64_t fenceValue);
     GpuVaTranslation resolveGuestAddress(std::uint64_t guestAddress,
                                          std::uint64_t accessBytes) const;
