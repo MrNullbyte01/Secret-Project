@@ -64,6 +64,79 @@ void initializeDepthStencil(D3D12_DEPTH_STENCIL_DESC& depth) {
 }
 }
 
+UavComputePipeline createUavComputePipeline(
+    ID3D12Device* device,
+    const ShaderCompiler& compiler,
+    const std::filesystem::path& source,
+    const std::wstring& entryPoint,
+    const std::wstring& targetProfile) {
+    if (!device) {
+        throw std::invalid_argument("D3D12 device pointer is null");
+    }
+
+    const auto compiled = compiler.compile(source, entryPoint, targetProfile);
+    const auto shaderBytes = readBinary(compiled.bytecode);
+
+    D3D12_DESCRIPTOR_RANGE uavRange{};
+    uavRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    uavRange.NumDescriptors = 1;
+    uavRange.BaseShaderRegister = 0;
+    uavRange.RegisterSpace = 0;
+    uavRange.OffsetInDescriptorsFromTableStart =
+        D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+    D3D12_ROOT_PARAMETER rootParameter{};
+    rootParameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    rootParameter.DescriptorTable.NumDescriptorRanges = 1;
+    rootParameter.DescriptorTable.pDescriptorRanges = &uavRange;
+    rootParameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.NumParameters = 1;
+    rootDesc.pParameters = &rootParameter;
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+    Microsoft::WRL::ComPtr<ID3DBlob> serializedRoot;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+    HRESULT hr = D3D12SerializeRootSignature(
+        &rootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
+        &serializedRoot, &errors);
+    if (FAILED(hr)) {
+        const std::string detail = errors
+            ? std::string(static_cast<const char*>(errors->GetBufferPointer()),
+                          errors->GetBufferSize())
+            : std::string("no serializer diagnostics");
+        throw std::runtime_error(
+            "D3D12SerializeRootSignature(compute UAV) failed: " + detail);
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
+    hr = device->CreateRootSignature(
+        0, serializedRoot->GetBufferPointer(),
+        serializedRoot->GetBufferSize(), IID_PPV_ARGS(&root));
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "CreateRootSignature(compute UAV) failed (HRESULT " +
+            std::to_string(static_cast<unsigned long>(hr)) + ")");
+    }
+
+    D3D12_COMPUTE_PIPELINE_STATE_DESC description{};
+    description.pRootSignature = root.Get();
+    description.CS = {shaderBytes.data(), shaderBytes.size()};
+    description.NodeMask = 0;
+    description.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
+    hr = device->CreateComputePipelineState(
+        &description, IID_PPV_ARGS(&state));
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "CreateComputePipelineState failed (HRESULT " +
+            std::to_string(static_cast<unsigned long>(hr)) + ")");
+    }
+    return {root, state};
+}
+
 DiagnosticPipeline createDiagnosticPipeline(
     ID3D12Device* device,
     const ShaderCompiler& compiler,
