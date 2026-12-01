@@ -1,25 +1,28 @@
 # NULL-VI Engine
 
-NULL-VI is an experimental Windows host and Xbox Series compatibility project. It has two distinct layers:
+NULL-VI is an experimental Windows native D3D12 host and compatibility-research project. The active branch focuses on independently authored host infrastructure and does not provide a complete Xbox emulator or a GTA VI launcher.
 
-1. **Our native D3D12 host (engine/native)** — independently authored C++20 code for DXGI adapter selection, D3D12 device creation, Shader Model/Mesh Shader capability probes, live VRAM-budget inspection, a 4 GB-class memory policy, DXC HLSL-to-DXIL compilation with SHA-256 cache, diagnostic graphics PSO creation, and an off-screen draw/readback test.
-2. **Xbox compatibility runtime (engine/vendor/vice-tay)** — a recursive submodule pinned to Vice-Tay commit cf15675e544645fe566e57f946ae4771a6378755. Its Xbox title loader, HLE, D3D12 compatibility path and proprietary game-shader translation are upstream components based on VIctory. The Rust supervisor profiles the laptop, builds both layers, prepares shaders/pipelines, records memory telemetry and starts the runtime.
+1. **Native D3D12 host (engine/native)** — C++20 DXGI/D3D12 device and queue code, Shader Model/Mesh Shader capability probes, local VRAM-budget inspection, low-memory policy, resource/residency management, DXC HLSL-to-DXIL compilation and reflection, pipeline validation, guest GPU-VA mapping, and internal NVC1 host command processing.
+2. **Runtime supervisor (engine/nullvi)** — Rust command-line tooling for host profile and runtime-policy checks.
 
-The C++ host is our own source. We use public Vice-Tay and AnyXboxX repositories as architecture references; notices are in engine/native/THIRD_PARTY_NOTICES.md. The Vice-Tay submodule keeps its own license and history.
+The historical Vice-Tay submodule is not checked out, built, or bundled by the active GitHub Actions workflow (`submodules: false`). It must not be described as a currently working integrated Xbox runtime. The native host source is independently authored; third-party notices are in engine/native/THIRD_PARTY_NOTICES.md.
 
 ## Build on Windows 10/11
 
 Install Visual Studio 2022 with the Desktop development with C++ workload, CMake, Rust stable/MSVC and Git.
 
 ~~~powershell
-git clone --recurse-submodules -b null-vi-engine-3050ti https://github.com/MrNullbyte01/Secret-Project.git NULL-VI
+git clone --branch null-vi-engine-3050ti https://github.com/MrNullbyte01/Secret-Project.git NULL-VI
 Set-Location NULL-VI
-cargo build --release --manifest-path .\engine\nullvi\Cargo.toml
-.\engine\nullvi\target\release\nullvi.exe probe
-.\engine\nullvi\target\release\nullvi.exe build
+cmake -S engine/native -B engine/native/build -A x64
+cmake --build engine/native/build --config Release --parallel
+ctest --test-dir engine/native/build -C Release --output-on-failure
+cargo fmt --manifest-path engine/nullvi/Cargo.toml
+cargo test --manifest-path engine/nullvi/Cargo.toml
+cargo build --release --manifest-path engine/nullvi/Cargo.toml
 ~~~
 
-nullvi build compiles our native C++/D3D12 host first, then compiles the full pinned Vice-Tay runtime. The GitHub Actions workflow also uploads the built Windows x64 executables as an artifact when all tests/builds pass.
+The active GitHub Actions workflow builds the native D3D12 host, runs native tests, formats/tests/builds the Rust supervisor, and packages the native host plus supervisor as a Windows x64 artifact. It explicitly disables submodule checkout and does not build or bundle an Xbox runtime.
 
 ## Native shader compile, pipeline and render smoke tests
 
@@ -33,16 +36,17 @@ Microsoft DirectX Shader Compiler (DXC) must be installed and available as dxc.e
 
 The render smoke test submits a real off-screen D3D12 triangle draw, waits on a GPU fence and checks the CPU readback for non-clear pixels. This validates our native shader and command-submission path on the active adapter. It does not render GTA VI and does not translate proprietary Xbox shader containers or RDNA 2 game machine code. GTA VI's Xbox-specific shader translation is still handled by the pinned compatibility runtime.
 
-## Prepare and run the game
+## Current execution status
+
+The native host is not a title loader. The NVC1 command stream is an internal NULL-VI host ABI used to exercise resource mapping, command preflight, D3D12 copies/dispatches, and queue-fence lifetime. It is not Xbox packet decoding or proof of game compatibility.
+
+A D3D12 GPU smoke can be run locally after building the host:
 
 ~~~powershell
-.\engine\nullvi\target\release\nullvi.exe profile
-.\engine\nullvi\target\release\nullvi.exe shaders --game "C:\path\to\game_scarlett_master.exe"
-.\engine\nullvi\target\release\nullvi.exe preload --game "C:\path\to\game_scarlett_master.exe"
-.\engine\nullvi\target\release\nullvi.exe run --game "C:\path\to\game_scarlett_master.exe"
+.\engine\native\build\Release\nullvi-host.exe --nvc1-upload-ring-smoke
 ~~~
 
-run executes our native DXGI/D3D12 preflight before starting the Xbox compatibility runtime. It reports shader model and mesh-shader capability and stops if the active adapter/driver does not report required functionality. run --preload-shaders invokes upstream shader translation and warms previously observed pipelines. New pipelines can still be compiled at runtime. Frame generation is disabled for the first real-render-FPS test; use rendered-FPS and frametime overlay rather than interpolated FPS.
+GitHub Actions compiles this code but does not execute GPU smoke tests on the user's RTX 3050 Ti. Record an actual local GPU run before marking hardware execution as verified.
 
 ## RTX 3050 Ti 4 GB limitations
 
@@ -52,8 +56,8 @@ A larger page file may increase Windows commit limit but does not create physica
 
 ## Current scope
 
-**Implemented:** unified GPU command context (queue + resource-state tracker), fence-linked residency marks and a native queue smoke command.  native DXGI/D3D12 host bootstrap, adapter and VRAM telemetry, shader model/mesh shader capability queries, low-memory budget policy, HLSL-to-DXIL compiler/cache, diagnostic D3D12 graphics PSO creation, an off-screen draw/fence/readback test, Rust supervisor, upstream runtime build integration, memory CSV telemetry and shader/pipeline preparation commands.
+**Implemented host-side components:** native DXGI/D3D12 bootstrap, adapter and VRAM-budget telemetry, low-memory policy, resource allocator and deferred release, queue/fence abstractions, resource-state tracking, fence-retired upload ring with atomic batch retirement, internal NVC1 command parsing/preflight/copy/dispatch paths, guest GPU-VA mapping, descriptor and pipeline validation, DXC shader compilation/reflection, and Rust profile/runtime-policy checks.
 
-**Still required for a standalone clean-room Xbox emulator:** Xbox kernel/GDK import compatibility, title image loading, Xbox GPU virtual-address/resource virtualization, proprietary Xbox/RDNA2 shader decoding and translation, command-list/descriptor/fence semantics, audio/input/storage/platform services, and full title-level compatibility validation.
+**Not implemented as a standalone runtime:** Xbox kernel/GDK import compatibility, proprietary title image loading, complete Xbox GPU virtual-address/resource semantics, Xbox shader-container/RDNA2 shader decoding and translation, Xbox command-list/descriptor/fence semantics, audio/input/storage/platform services, and full title-level compatibility validation.
 
-The native C++ source is independently authored in this repository; the Xbox compatibility runtime remains the pinned upstream Vice-Tay implementation.
+The current CI proves Windows-hosted compilation and the configured CPU/Rust tests only. It does not prove execution on the RTX 3050 Ti or compatibility with GTA VI.
