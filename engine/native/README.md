@@ -177,3 +177,6 @@ Buffer descriptor tables: `GuestDescriptorTable::createBufferViewTable()` transl
 
 
 The buffer UAV smoke binds two independently registered structured buffers through one physically contiguous two-entry NVD1 descriptor table. It checks invalid-table rejection before allocation, validates adjacent GPU handles, dispatches both UAV writes through NVC1, and verifies all 2,048 values through readback. A separate guest-VA view and out-of-range rejection check remain included.
+
+
+The buffer compute smoke now reads a 1,024-element structured SRV from an upload buffer and writes transformed values to two independent structured UAV buffers in one NVC1 dispatch. The descriptor table order is SRV t0, then UAV u0 and u1, matching the mixed root signature. Both 1,024-element outputs are copied to readback and checked against the CPU formula. This exercises a buffer SRV-to-two-UAV data path, not Xbox GPU packet semantics.
