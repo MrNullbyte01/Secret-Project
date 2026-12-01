@@ -9,6 +9,7 @@ class ResidencyManager;
 class DescriptorAllocation;
 class TiledResourceManager;
 class PlacedAllocation;
+class GpuVirtualAddressSpace;
 
 // First unified host-side command context: one queue timeline and one
 // subresource-state tracker. Residency use marks are tied to this queue's fence.
@@ -36,6 +37,11 @@ public:
     // Defers placed-resource and heap-range reuse on this context's queue.
     void retirePlacedAllocation(PlacedAllocation&& allocation,
                                 std::uint64_t submissionFenceValue);
+    // Removes guest VA visibility and defers the matching heap range on this queue.
+    void unmapGpuVaAndRetire(GpuVirtualAddressSpace& addressSpace,
+                             std::uint64_t guestBase,
+                             PlacedAllocation& allocation,
+                             std::uint64_t submissionFenceValue);
 
     GpuQueue& queue() noexcept { return queue_; }
     const GpuQueue& queue() const noexcept { return queue_; }
