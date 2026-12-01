@@ -41,6 +41,10 @@ struct GuestComputeDescriptorBinding {
     GuestComputeDescriptorDimension dimension{GuestComputeDescriptorDimension::Buffer};
     std::uint32_t wireFormat{};
     bool typedBufferFormat{};
+    // Texture2D view range. Buffers use the canonical {mip=0,count=1,plane=0}.
+    std::uint32_t mostDetailedMip{};
+    std::uint32_t mipLevels{1};
+    std::uint32_t planeSlice{};
 };
 
 struct GuestComputePipelineBinding {
