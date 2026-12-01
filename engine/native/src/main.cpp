@@ -318,14 +318,18 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Tiled texture returned invalid tile-grid metadata.");
             }
 
-            const auto first = tiled.mapTile(1001, 0, 0);
-            const auto second = tiled.mapTile(1001, 1, 0);
-            tileResidency.markUsed(9001, tiled.mappingFence(), second.mappingFenceValue);
+            const auto batchMap = tiled.mapTileRect(1001, 0, 0, 2, 1);
+            if (batchMap.physicalTiles.size() != 2 ||
+                batchMap.physicalTiles[0] == batchMap.physicalTiles[1]) {
+                throw std::runtime_error("Tile rectangle mapping did not return two unique physical slots.");
+            }
+            tileResidency.markUsed(9001, tiled.mappingFence(), batchMap.mappingFenceValue);
 
             constexpr UINT64 TileBytes = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
+            constexpr UINT64 TileRegionBytes = TileBytes * 2;
             D3D12_RESOURCE_DESC tileBufferDesc{};
             tileBufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            tileBufferDesc.Width = TileBytes;
+            tileBufferDesc.Width = TileRegionBytes;
             tileBufferDesc.Height = 1;
             tileBufferDesc.DepthOrArraySize = 1;
             tileBufferDesc.MipLevels = 1;
@@ -370,10 +374,10 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Map failed for tile upload buffer.");
             }
             auto* uploadBytes = static_cast<std::uint8_t*>(uploadMemory);
-            for (UINT64 i = 0; i < TileBytes; ++i) {
+            for (UINT64 i = 0; i < TileRegionBytes; ++i) {
                 uploadBytes[i] = static_cast<std::uint8_t>((i * 37u + 11u) & 0xffu);
             }
-            const D3D12_RANGE uploadWritten{0, static_cast<SIZE_T>(TileBytes)};
+            const D3D12_RANGE uploadWritten{0, static_cast<SIZE_T>(TileRegionBytes)};
             uploadBuffer->Unmap(0, &uploadWritten);
 
             Microsoft::WRL::ComPtr<ID3D12CommandAllocator> tileAllocator;
@@ -400,12 +404,18 @@ int main(int argc, char** argv) {
             tileCommandList->ResourceBarrier(1, &textureBarrier);
             tiled.copyTileFromBuffer(
                 tileCommandList.Get(), 1001, 0, 0, uploadBuffer.Get(), 0);
+            tiled.copyTileRectFromBuffer(
+                tileCommandList.Get(), 1001, 0, 0, 2, 1,
+                uploadBuffer.Get(), 0);
 
             textureBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
             textureBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
             tileCommandList->ResourceBarrier(1, &textureBarrier);
             tiled.copyTileToBuffer(
                 tileCommandList.Get(), 1001, 0, 0, readbackBuffer.Get(), 0);
+            tiled.copyTileRectToBuffer(
+                tileCommandList.Get(), 1001, 0, 0, 2, 1,
+                readbackBuffer.Get(), 0);
 
             hr = tileCommandList->Close();
             if (FAILED(hr)) {
@@ -420,13 +430,13 @@ int main(int argc, char** argv) {
             }
 
             void* readbackMemory = nullptr;
-            const D3D12_RANGE readbackRange{0, static_cast<SIZE_T>(TileBytes)};
+            const D3D12_RANGE readbackRange{0, static_cast<SIZE_T>(TileRegionBytes)};
             hr = readbackBuffer->Map(0, &readbackRange, &readbackMemory);
             if (FAILED(hr) || !readbackMemory) {
                 throw std::runtime_error("Map failed for tile readback buffer.");
             }
             const auto* readbackBytes = static_cast<const std::uint8_t*>(readbackMemory);
-            for (UINT64 i = 0; i < TileBytes; ++i) {
+            for (UINT64 i = 0; i < TileRegionBytes; ++i) {
                 const auto expected = static_cast<std::uint8_t>((i * 37u + 11u) & 0xffu);
                 if (readbackBytes[i] != expected) {
                     const D3D12_RANGE noReadbackWrite{0, 0};
@@ -437,9 +447,6 @@ int main(int argc, char** argv) {
             const D3D12_RANGE noReadbackWrite{0, 0};
             readbackBuffer->Unmap(0, &noReadbackWrite);
 
-            if (first.physicalTile == second.physicalTile) {
-                throw std::runtime_error("Tile allocator returned the same physical tile twice.");
-            }
             bool duplicateRejected = false;
             try {
                 (void)tiled.mapTile(1001, 0, 0);
@@ -467,7 +474,7 @@ int main(int argc, char** argv) {
 
             const auto reused = tiled.mapTile(1001, 2, 0);
             tileResidency.markUsed(9001, tiled.mappingFence(), reused.mappingFenceValue);
-            if (reused.physicalTile != first.physicalTile) {
+            if (reused.physicalTile != batchMap.physicalTiles[0]) {
                 throw std::runtime_error("Completed tiled-resource tile slot was not reused.");
             }
 
@@ -499,7 +506,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Tiled-resource heap could not be evicted and made resident again.");
             }
             tileResidency.unregisterPageable(9001);
-            std::cout << "D3D12 reserved 2D texture, 64 KiB tile mapping, CopyTiles round-trip, deferred unmap and tile-slot reuse: OK\n";
+            std::cout << "D3D12 reserved 2D texture, batched 64 KiB tile mapping, single/batch CopyTiles round-trip, deferred unmap and tile-slot reuse: OK\n";
         } else if (residencyMode) {
             constexpr std::uint64_t MiBBytes = 1024ull * 1024ull;
             constexpr std::uint64_t HeapBytes = 8ull * MiBBytes;
