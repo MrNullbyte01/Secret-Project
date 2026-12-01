@@ -83,6 +83,12 @@ bool GuestCommandProcessor::unmapGuestBufferAddress(std::uint64_t guestBase) noe
     return guestAddressSpace_.unmap(guestBase);
 }
 
+void GuestCommandProcessor::unmapGuestBufferAddressAndRetire(
+    std::uint64_t guestBase, PlacedAllocation& allocation,
+    ID3D12Fence* fence, std::uint64_t fenceValue) {
+    guestAddressSpace_.unmapAndRetire(guestBase, allocation, fence, fenceValue);
+}
+
 GpuVaTranslation GuestCommandProcessor::resolveGuestAddress(
     std::uint64_t guestAddress, std::uint64_t accessBytes) const {
     return guestAddressSpace_.resolve(guestAddress, accessBytes);
