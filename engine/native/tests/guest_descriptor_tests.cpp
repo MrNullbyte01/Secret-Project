@@ -165,7 +165,7 @@ int main() {
     const auto goodTexture3D = validTexture3DDescriptor();
     const auto decodedTexture3D =
         nullvi::decodeGuestTexture3DDescriptor(goodTexture3D);
-    require(decodedTexture3D.kind == nullvi::GuestDescriptorKind::SrvTexture2D &&
+    require(decodedTexture3D.kind == nullvi::GuestDescriptorKind::SrvTexture3D &&
             decodedTexture3D.resourceId == 29 &&
             decodedTexture3D.format == DXGI_FORMAT_R8G8B8A8_UNORM &&
             decodedTexture3D.mostDetailedMip == 1 &&
