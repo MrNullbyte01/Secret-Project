@@ -1,4 +1,5 @@
 #include "nullvi/resource_state_tracker.hpp"
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <string>
