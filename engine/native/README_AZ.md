@@ -125,3 +125,8 @@ Hazırda oyun üçün upstream compatibility runtime istifadə olunur; öz D3D12
 ### D3D12 queue submission timeline
 
 `GpuQueue` command queue, fence və auto-reset event-i idarə edir. `submit()` boş olmayan command-list batch-ini yoxlayır, `ExecuteCommandLists` və `Signal` əməliyyatlarını eyni queue sırası ilə qoruyur və həmin submission üçün artan fence dəyəri qaytarır. `wait()`, `completedValue()` və `isComplete()` tamamlanmanı yoxlayır, D3D12 device-removed fence sentinel vəziyyətini aşkarlayır. Queue submission və event wait ayrıca mutex ilə qorunur. Bu, host queue primitividir; Xbox queue packet-lərini çevirmir, multi-queue ownership transfer-i və upstream runtime synchronization modelini əvəz etmir.
+
+
+### Məhdud vaxtlı queue fence gözləməsi
+
+`GpuQueue::wait(value, timeoutMs)` standart olaraq maksimum 30 saniyə gözləyir; istəyə görə `INFINITE` verilə bilər. Hər event siqnalından sonra faktiki fence dəyərini yenidən yoxlayır və lazım gələrsə event qeydiyyatını təzələyir. Bu, əvvəlki timeout-dan sonra gecikmiş auto-reset event siqnalının növbəti fence tamamlanması kimi səhv qəbul edilməsinin qarşısını alır. Funksiya yalnız tələb olunan fence dəyəri tamamlandıqda qayıdır; timeout, device removal və ya Win32 xətasında exception verir.
