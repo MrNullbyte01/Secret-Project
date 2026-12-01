@@ -67,6 +67,10 @@ public:
     std::vector<DescriptorAllocation> createTexture2DUavTable(
         std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
         DescriptorHeapArena& destinationHeap) const;
+    // Translates a mixed SRV/UAV table into one contiguous shader-visible range.
+    std::vector<DescriptorAllocation> createTexture2DViewTable(
+        std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
+        DescriptorHeapArena& destinationHeap) const;
     std::size_t resourceCount() const noexcept;
 
 private:
