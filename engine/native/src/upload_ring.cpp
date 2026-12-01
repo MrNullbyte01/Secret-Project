@@ -79,9 +79,10 @@ void UploadRing::retire(const UploadRingSlice& slice,
     if (!allocator_.matches(slice.token, slice.offsetBytes, slice.sizeBytes)) {
         throw std::invalid_argument("Upload ring slice does not match an active reservation.");
     }
-    if (!queue_->isSubmitted(fenceValue)) {
+    const auto latestSubmitted = queue_->lastSubmittedValue();
+    if (fenceValue == 0 || fenceValue != latestSubmitted) {
         throw std::invalid_argument(
-            "Upload ring slice fence was not submitted by its owning GpuQueue.");
+            "Upload ring slice must retire against the latest submitted fence of its owning GpuQueue.");
     }
     allocator_.retire(slice.token, fenceValue);
     if (fenceValue > lastFenceValue_) lastFenceValue_ = fenceValue;
