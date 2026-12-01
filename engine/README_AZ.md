@@ -1,25 +1,28 @@
 # NULL-VI Engine — quraşdırma və istifadə
 
-NULL-VI iki ayrı qatdan ibarətdir:
+NULL-VI hazırda Windows üçün native D3D12 host və uyğunluq araşdırması layihəsidir. Aktiv branch əsasən özümüz yazdığımız host infrastrukturu üzərində işləyir. Bu, tam Xbox emulatoru və ya GTA VI launcher-i deyil.
 
-1. **Öz native D3D12 host-umuz (engine/native)** — C++20 ilə yazılmış DXGI adapter seçimi, D3D12 device yaradılması, Shader Model/Mesh Shader capability probe, dinamik VRAM budget monitorinqi, 4 GB sinif kartlar üçün yaddaş siyasəti, SHA-256 cache-li DXC HLSL→DXIL compiler, Graphics PSO və off-screen draw/readback testi.
-2. **Xbox uyğunluq runtime-ı (engine/vendor/vice-tay)** — Vice-Tay-ın cf15675e544645fe566e57f946ae4771a6378755 commit-inə bağlanmış recursive submodule. Xbox title loader, HLE, D3D12 uyğunluq qatı və oyuna məxsus shader translation hələ upstream VIctory/Vice-Tay kodudur. Rust supervisor iki hissəni build edir, GPU profilini seçir, shader/pipeline hazırlayır və RAM/VRAM telemetry yazır.
+1. **Native D3D12 host (engine/native)** — C++20 DXGI/D3D12 device və queue kodu, Shader Model/Mesh Shader yoxlamaları, VRAM budget monitorinqi, low-memory siyasəti, resource/residency idarəetməsi, DXC HLSL→DXIL compiler/reflection, pipeline validation, guest GPU-VA mapping və daxili NVC1 host command processor.
+2. **Runtime supervisor (engine/nullvi)** — Rust CLI, hardware profile və runtime-policy yoxlamaları.
 
-C++ host-un source-u bu repoda özümüz yazdığımız koddur. Vice-Tay və AnyXboxX yalnız açıq arxitektura nümunəsi kimi istifadə olunub. Third-party qeydləri engine/native/THIRD_PARTY_NOTICES.md faylındadır; submodule öz GPL lisenziyasını və tarixçəsini saxlayır.
+Vice-Tay submodule-u aktiv GitHub Actions workflow-da checkout, build və ya bundle edilmir (`submodules: false`). Onu hazırda işlək Xbox runtime kimi təqdim etmək düzgün deyil. Native host-un C++ source-u bu repoda müstəqil yazılıb; third-party qeydləri engine/native/THIRD_PARTY_NOTICES.md faylındadır.
 
 ## Windows 10/11 build
 
 Visual Studio 2022 (Desktop development with C++ workload), CMake, Rust stable/MSVC və Git lazımdır.
 
 ~~~powershell
-git clone --recurse-submodules -b null-vi-engine-3050ti https://github.com/MrNullbyte01/Secret-Project.git NULL-VI
+git clone --branch null-vi-engine-3050ti https://github.com/MrNullbyte01/Secret-Project.git NULL-VI
 Set-Location NULL-VI
-cargo build --release --manifest-path .\engine\nullvi\Cargo.toml
-.\engine\nullvi\target\release\nullvi.exe probe
-.\engine\nullvi\target\release\nullvi.exe build
+cmake -S engine/native -B engine/native/build -A x64
+cmake --build engine/native/build --config Release --parallel
+ctest --test-dir engine/native/build -C Release --output-on-failure
+cargo fmt --manifest-path engine/nullvi/Cargo.toml
+cargo test --manifest-path engine/nullvi/Cargo.toml
+cargo build --release --manifest-path engine/nullvi/Cargo.toml
 ~~~
 
-nullvi build əvvəlcə öz native C++/D3D12 host-umuzu, sonra tam pinned Vice-Tay Rust runtime-ını compile edir. Bütün GitHub Actions build/test addımları keçəndə Windows x64 executable-ləri artifact kimi yüklənir.
+Aktiv GitHub Actions workflow native D3D12 host-u build edir, native testləri işlədir, Rust supervisor-u formatlayır/test edir/build edir və Windows x64 artifact hazırlayır. Workflow submodule checkout-u söndürür; Xbox runtime build etmir və bundle-ə daxil etmir.
 
 ## Native shader compile, pipeline və render testləri
 
@@ -33,16 +36,17 @@ Microsoft DXC (DirectX Shader Compiler) PATH-də olmalıdır və ya NULLVI_DXC_P
 
 Render testi real D3D12 draw əmri göndərir, GPU fence-i gözləyir və readback texture-də clear olmayan pikselləri yoxlayır. Bu, öz shader və command submission zəncirimizin aktiv GPU-da işlədiyini yoxlayır; GTA VI render-i deyil və Xbox proprietary shader-lərini çevirmir.
 
-## Oyunu hazırlamaq və başlatmaq
+## Hazırkı icra vəziyyəti
+
+Native host oyun title loader-i deyil. NVC1 command stream resource mapping, command preflight, D3D12 copy/dispatch və queue-fence lifetime yoxlamaları üçün NULL-VI daxilində yaradılmış formatdır; Xbox packet decoder və ya oyunun uyğunluq sübutu deyil.
+
+Build uğurla tamamlandıqdan sonra real D3D12 GPU-da aşağıdakı smoke test-i ayrıca işlətmək olar:
 
 ~~~powershell
-.\engine\nullvi\target\release\nullvi.exe profile
-.\engine\nullvi\target\release\nullvi.exe shaders --game "C:\path\to\game_scarlett_master.exe"
-.\engine\nullvi\target\release\nullvi.exe preload --game "C:\path\to\game_scarlett_master.exe"
-.\engine\nullvi\target\release\nullvi.exe run --game "C:\path\to\game_scarlett_master.exe"
+.\engine\native\build\Release\nullvi-host.exe --nvc1-upload-ring-smoke
 ~~~
 
-run oyunu açmazdan əvvəl öz native DXGI/D3D12 preflight yoxlamamızı işlədir, aktiv GPU-nun Shader Model və Mesh Shader imkanlarını ölçür. Tələb olunan capability yoxdursa runtime başlamır. run --preload-shaders upstream shader translation və əvvəlki pipeline-ların warm-up prosesini əvvəlcədən edir. İlk real FPS ölçümündə frame generation söndürülür; runtime overlay-ində Render FPS və frametime-a baxmaq lazımdır.
+GitHub Actions GPU smoke testini RTX 3050 Ti-də icra etmir. Hardware testini yalnız real lokal nəticə alındıqdan sonra tamamlanmış saymaq olar.
 
 ## RTX 3050 Ti 4 GB limitləri
 
@@ -52,8 +56,8 @@ Pagefile Windows commit limitini artıra bilər, amma fiziki RAM/VRAM yaratmır;
 
 ## Hazırkı əhatə dairəsi
 
-**Hazırdır:** vahid GPU command context (queue + resource-state tracker), fence ilə bağlı residency mark-ları və native queue smoke əmri.  native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, Shader Model/Mesh Shader capability probe, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, diagnostic Graphics PSO, off-screen draw/fence/readback testi, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
+**Host tərəfində hazır olanlar:** native DXGI/D3D12 bootstrap, adapter və VRAM budget telemetriyası, low-memory siyasəti, resource allocator və deferred release, queue/fence abstraksiyaları, resource-state tracking, fence ilə idarə olunan upload ring və atomik batch retirement, daxili NVC1 command parser/preflight/copy/dispatch, guest GPU-VA mapping, descriptor/pipeline validation, DXC shader compile/reflection və Rust profile/runtime-policy testləri.
 
-**Tam clean-room Xbox emulatoru üçün hələ lazımdır:** Xbox kernel/GDK import uyğunluğu, title image loader, Xbox GPU virtual address/resource virtualizasiyası, Xbox/RDNA2 shader decoder və translator, command-list/descriptor/fence semantikası, audio/input/storage/platform servisləri və oyunun tam uyğunluq testi.
+**Müstəqil Xbox runtime kimi hələ hazır deyil:** Xbox kernel/GDK import uyğunluğu, proprietary title image loader, tam Xbox GPU-VA/resource semantikası, Xbox shader-container/RDNA2 shader decoder və translator, Xbox command-list/descriptor/fence semantikası, audio/input/storage/platform servisləri və title səviyyəli uyğunluq testləri.
 
-Native C++ source bu repoda özümüz yazılıb; Xbox uyğunluq runtime-ı isə pinned upstream Vice-Tay olaraq qalır.
+Hazırkı CI Windows runner-də compilation və konfiqurasiya edilmiş CPU/Rust testlərini təsdiqləyir. RTX 3050 Ti-də real icranı və GTA VI uyğunluğunu sübut etmir.
