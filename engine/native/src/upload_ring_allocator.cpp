@@ -134,6 +134,48 @@ void UploadRingAllocator::retire(std::uint64_t token, std::uint64_t fenceValue) 
     record.retired = true;
 }
 
+void UploadRingAllocator::retireBatch(
+    std::span<const std::uint64_t> tokens, std::uint64_t fenceValue) {
+    if (tokens.empty()) {
+        throw std::invalid_argument(
+            "Upload ring batch retirement requires at least one reservation.");
+    }
+    if (fenceValue == 0) {
+        throw std::invalid_argument(
+            "Upload ring batch retirement requires a non-zero fence value.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    // Validate the complete token set before mutating any reservation.
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i] == 0) {
+            throw std::invalid_argument(
+                "Upload ring batch contains a zero reservation token.");
+        }
+        for (std::size_t previous = 0; previous < i; ++previous) {
+            if (tokens[previous] == tokens[i]) {
+                throw std::invalid_argument(
+                    "Upload ring batch contains a duplicate reservation token.");
+            }
+        }
+        const auto& record = requireRecordLocked(tokens[i]);
+        if (record.cancelled) {
+            throw std::logic_error(
+                "A cancelled upload ring reservation cannot be retired.");
+        }
+        if (record.retired) {
+            throw std::logic_error(
+                "Upload ring batch contains an already retired reservation.");
+        }
+    }
+
+    for (const auto token : tokens) {
+        auto& record = requireRecordLocked(token);
+        record.fenceValue = fenceValue;
+        record.retired = true;
+    }
+}
+
 void UploadRingAllocator::cancel(std::uint64_t token) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto& record = requireRecordLocked(token);
