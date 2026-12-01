@@ -22,8 +22,8 @@ struct ResidencyStats {
 };
 
 // Host-side D3D12 residency coordinator. Lower numeric priority values are
-// evicted first. A pageable with a marked in-flight fence cannot be evicted
-// until that fence completes. Callers must mark every submitted GPU use.
+// evicted first. Every independent queue fence marked for a pageable must
+// complete before eviction. Callers must mark every submitted GPU use.
 class ResidencyManager {
 public:
     ResidencyManager(ID3D12Device* device, IDXGIAdapter3* adapter,
