@@ -97,7 +97,7 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
         throw std::runtime_error(
             "Queue-owned signal did not advance the shared monotonic fence timeline");
     }
-    context.retireDescriptor(std::move(descriptor), submitted);
+    context.retireDescriptor(std::move(descriptor), signaled);
     if (descriptors.pendingReleaseCount() != 1 || descriptors.liveCount() != 1) {
         throw std::runtime_error(
             "Descriptor was not retained pending the command context fence");
