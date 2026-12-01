@@ -19,6 +19,7 @@ enum class GuestCommandOpcode : std::uint16_t {
     Dispatch = 2,
     CopyBuffer = 3,
     CopyBufferVa = 4,
+    BarrierSubresource = 5,
 };
 
 struct GuestCommand {
