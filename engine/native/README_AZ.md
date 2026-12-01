@@ -39,6 +39,10 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 ~~~
 
 
+### Guest GPU VA və fence ilə gecikdirilmiş resurs boşaltma
+
+`GpuVirtualAddressSpace::unmapAndRetire()` guest mapping-in verilən placed allocation-a aid olduğunu yoxlayır, mapping-i silir və allocation-u fence tamamlanana qədər saxlanmağa göndərir. Caller həmin mapping üçün yeni GPU submission-ları dayandırmalı, fence-i isə son GPU istifadəsindən sonra siqnallaşdırmalıdır. `--va-deferred-release-smoke` testi unmap-dən sonra ünvanın resolve edilmədiyini, fence tamamlanana qədər heap sahəsinin ayrılmadığını və tamamlandıqdan sonra qaytarıldığını yoxlayır. Bu, CPU ilə siqnallaşdırılan fence lifecycle testidir, real guest GPU workload deyil.
+
 ### Fence ilə gecikdirilmiş resurs boşaltma
 
 `PlacedAllocation::retireAfter(fence, value)` D3D12 resursunu və heap sahəsini fence tamamlanana qədər saxlayır. Tamamlanmış sahələri qaytarmaq üçün vaxtaşırı `PlacedHeapArena::collectCompleted()` çağırılmalıdır. Son GPU istifadəsindən sonra fence siqnalını vermək caller-in məsuliyyətidir. `reset()` dərhal boşaldır və yalnız GPU artıq resursa müraciət etməyəndə təhlükəsizdir. Device-removed sentinel alınarsa, sahə təkrar istifadəyə verilmir.
