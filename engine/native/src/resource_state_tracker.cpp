@@ -1,8 +1,10 @@
 #include "nullvi/resource_state_tracker.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace nullvi {
 
