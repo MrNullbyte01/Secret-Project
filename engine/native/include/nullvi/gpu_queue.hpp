@@ -22,6 +22,9 @@ public:
                     D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT);
     std::uint64_t submit(ID3D12CommandList* const* commandLists,
                          std::uint32_t count);
+    // Adds a fence point after all work already enqueued on this queue.
+    // Used by queue-owned subsystems such as tiled-resource mapping.
+    std::uint64_t signal();
     void wait(std::uint64_t fenceValue, std::uint32_t timeoutMs = 30000);
     std::uint64_t completedValue() const;
     bool isComplete(std::uint64_t fenceValue) const;
