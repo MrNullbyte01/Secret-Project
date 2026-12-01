@@ -700,7 +700,8 @@ void GuestCommandProcessor::record(
                     ? D3D12_RESOURCE_STATE_COMMON : stateIt->second;
                 const bool textureBinding =
                     descriptor.dimension == GuestComputeDescriptorDimension::Texture2D ||
-                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2DArray;
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture2DArray ||
+                    descriptor.dimension == GuestComputeDescriptorDimension::Texture3D;
                 const auto hostDesc = resource->GetDesc();
                 const UINT mipCount = textureBinding ? descriptor.mipLevels : 1;
                 const UINT sliceCount =
