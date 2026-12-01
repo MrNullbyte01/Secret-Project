@@ -468,6 +468,131 @@ std::vector<DescriptorAllocation> GuestDescriptorTable::createTexture2DUavTable(
     return allocations;
 }
 
+
+std::vector<DescriptorAllocation> GuestDescriptorTable::createTexture2DViewTable(
+    std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
+    DescriptorHeapArena& destinationHeap) const {
+    if (wireDescriptors.empty() || wireDescriptors.size() > 64) {
+        throw std::invalid_argument(
+            "Texture2D view table must contain between 1 and 64 descriptors.");
+    }
+    if (destinationHeap.heap() == nullptr ||
+        destinationHeap.heap()->GetDesc().Type !=
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+        destinationHeap.heap()->GetDesc().Flags !=
+            D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) {
+        throw std::invalid_argument(
+            "Texture2D view tables require a shader-visible CBV/SRV/UAV heap.");
+    }
+
+    std::vector<GuestTexture2DDescriptor> guestDescriptors;
+    std::vector<ResourceEntry> entries;
+    guestDescriptors.reserve(wireDescriptors.size());
+    entries.reserve(wireDescriptors.size());
+
+    // Validate the complete batch before reserving any descriptor slots.
+    for (const auto& wire : wireDescriptors) {
+        const auto guest = decodeGuestTexture2DDescriptor(wire);
+        ResourceEntry entry{};
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = resources_.find(guest.resourceId);
+            if (it == resources_.end()) {
+                throw std::invalid_argument(
+                    "Texture2D view table references an unregistered resource ID.");
+            }
+            entry = it->second;
+        }
+
+        if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+            entry.desc.DepthOrArraySize != 1 ||
+            entry.desc.SampleDesc.Count != 1) {
+            throw std::invalid_argument(
+                "Texture2D view table references an unsupported texture resource.");
+        }
+        if (guest.format != entry.desc.Format) {
+            throw std::invalid_argument(
+                "Texture2D view table format does not match its resource.");
+        }
+        if (guest.kind == GuestDescriptorKind::SrvTexture2D) {
+            if ((entry.flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) != 0) {
+                throw std::invalid_argument(
+                    "Texture2D SRV table entry references DENY_SHADER_RESOURCE texture.");
+            }
+            if (guest.mostDetailedMip >= entry.desc.MipLevels ||
+                guest.mipLevels > entry.desc.MipLevels - guest.mostDetailedMip) {
+                throw std::out_of_range(
+                    "Texture2D SRV table mip range exceeds its resource.");
+            }
+        } else if (guest.kind == GuestDescriptorKind::UavTexture2D) {
+            if ((entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
+                throw std::invalid_argument(
+                    "Texture2D UAV table entry lacks ALLOW_UNORDERED_ACCESS.");
+            }
+            if (guest.mostDetailedMip >= entry.desc.MipLevels) {
+                throw std::out_of_range(
+                    "Texture2D UAV table mip slice exceeds its resource.");
+            }
+
+            Microsoft::WRL::ComPtr<ID3D12Device> device;
+            const HRESULT deviceResult =
+                entry.resource->GetDevice(IID_PPV_ARGS(&device));
+            if (FAILED(deviceResult) || !device) {
+                throw std::runtime_error(
+                    "Could not retrieve the D3D12 device for mixed view validation.");
+            }
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{};
+            formatSupport.Format = guest.format;
+            const HRESULT supportResult = device->CheckFeatureSupport(
+                D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport,
+                sizeof(formatSupport));
+            if (FAILED(supportResult) ||
+                (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D) == 0 ||
+                (formatSupport.Support1 &
+                    D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
+                (formatSupport.Support2 &
+                    D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == 0) {
+                throw std::invalid_argument(
+                    "Texture2D UAV table format does not support typed stores on this adapter.");
+            }
+        } else {
+            throw std::invalid_argument(
+                "Texture2D view table contains an unsupported descriptor kind.");
+        }
+
+        guestDescriptors.push_back(guest);
+        entries.push_back(std::move(entry));
+    }
+
+    auto allocations = destinationHeap.allocateContiguous(
+        static_cast<std::uint32_t>(guestDescriptors.size()));
+    for (std::size_t i = 0; i < guestDescriptors.size(); ++i) {
+        const auto& guest = guestDescriptors[i];
+        if (guest.kind == GuestDescriptorKind::SrvTexture2D) {
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+            srv.Shader4ComponentMapping =
+                D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srv.Format = guest.format;
+            srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srv.Texture2D.MostDetailedMip = guest.mostDetailedMip;
+            srv.Texture2D.MipLevels = guest.mipLevels;
+            srv.Texture2D.PlaneSlice = guest.planeSlice;
+            srv.Texture2D.ResourceMinLODClamp = 0.0f;
+            destinationHeap.writeShaderResourceView(
+                allocations[i], entries[i].resource.Get(), &srv);
+        } else {
+            D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+            uav.Format = guest.format;
+            uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            uav.Texture2D.MipSlice = guest.mostDetailedMip;
+            uav.Texture2D.PlaneSlice = guest.planeSlice;
+            destinationHeap.writeUnorderedAccessView(
+                allocations[i], entries[i].resource.Get(), &uav);
+        }
+    }
+    return allocations;
+}
+
 std::size_t GuestDescriptorTable::resourceCount() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     return resources_.size();
