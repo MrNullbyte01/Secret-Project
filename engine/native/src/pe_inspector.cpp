@@ -175,6 +175,63 @@ ImageInfo inspect(std::span<const std::uint8_t>b) {
     else im.warnings.emplace_back("Subsystem is not marked Xbox; verify the selected executable.");
     if(im.sectionAlignment==0||im.fileAlignment==0) im.warnings.emplace_back("SectionAlignment or FileAlignment is zero.");
 
+    // IMAGE_DIRECTORY_ENTRY_EXPORT is data-directory index 0.
+    if (dirCount > 0) {
+        const auto exportRva=u32(b,opt+dirOff,"export directory RVA");
+        const auto exportSize=u32(b,opt+dirOff+4,"export directory size");
+        if (exportRva || exportSize) {
+            if (!exportRva || exportSize < 40) throw ParseError("invalid export directory RVA/size");
+            const auto dm=map_rva(im,b,exportRva,40,"export directory");
+            const auto dllNameRva=u32(b,dm.offset+12,"export DLL name RVA");
+            const auto ordinalBase=u32(b,dm.offset+16,"export ordinal base");
+            const auto functionCount=u32(b,dm.offset+20,"export function count");
+            const auto nameCount=u32(b,dm.offset+24,"export name count");
+            const auto functionsRva=u32(b,dm.offset+28,"export address table RVA");
+            const auto namesRva=u32(b,dm.offset+32,"export name pointer table RVA");
+            const auto ordinalsRva=u32(b,dm.offset+36,"export ordinal table RVA");
+            constexpr std::uint32_t kMaxExports=65536;
+            if (functionCount>kMaxExports || nameCount>functionCount)
+                throw ParseError("export table count exceeds safety limits or is inconsistent");
+            if (functionCount && !functionsRva) throw ParseError("export address table RVA is zero");
+            if (nameCount && (!namesRva || !ordinalsRva))
+                throw ParseError("export name/ordinal table RVA is zero");
+            if (dllNameRva) (void)rva_string(im,b,dllNameRva,"export DLL name");
+            std::vector<std::string> exportNames(functionCount);
+            for (std::uint32_t i=0;i<nameCount;++i) {
+                const auto nameSlot=std::uint64_t(namesRva)+std::uint64_t(i)*4;
+                const auto ordinalSlot=std::uint64_t(ordinalsRva)+std::uint64_t(i)*2;
+                if (nameSlot>std::numeric_limits<std::uint32_t>::max() ||
+                    ordinalSlot>std::numeric_limits<std::uint32_t>::max())
+                    throw ParseError("export name/ordinal table RVA overflow");
+                const auto nm=map_rva(im,b,std::uint32_t(nameSlot),4,"export name pointer");
+                const auto om=map_rva(im,b,std::uint32_t(ordinalSlot),2,"export ordinal index");
+                const auto index=u16(b,om.offset,"export ordinal index");
+                if (index>=functionCount) throw ParseError("export ordinal index exceeds address table");
+                const auto name=u32(b,nm.offset,"export name RVA");
+                if (!name) throw ParseError("export name RVA is zero");
+                exportNames[index]=rva_string(im,b,name,"export symbol name");
+            }
+            for (std::uint32_t i=0;i<functionCount;++i) {
+                const auto slot=std::uint64_t(functionsRva)+std::uint64_t(i)*4;
+                if (slot>std::numeric_limits<std::uint32_t>::max())
+                    throw ParseError("export address table RVA overflow");
+                const auto fm=map_rva(im,b,std::uint32_t(slot),4,"export address entry");
+                const auto target=u32(b,fm.offset,"export target RVA");
+                if (!target) continue;
+                if (ordinalBase>std::numeric_limits<std::uint32_t>::max()-i)
+                    throw ParseError("export ordinal overflow");
+                ExportSymbol symbol;
+                symbol.ordinal=ordinalBase+i;
+                symbol.rva=target;
+                symbol.name=std::move(exportNames[i]);
+                const auto exportEnd=std::uint64_t(exportRva)+exportSize;
+                if (target>=exportRva && std::uint64_t(target)<exportEnd)
+                    symbol.forwarder=rva_string(im,b,target,"export forwarder string");
+                im.exports.push_back(std::move(symbol));
+            }
+        }
+    }
+
     // IMAGE_DIRECTORY_ENTRY_BASERELOC is data-directory index 5.
     if (dirCount > 5) {
         const auto relocRva=u32(b,opt+dirOff+5*8,"base-relocation directory RVA");
@@ -319,6 +376,15 @@ std::string to_json(const ImageInfo& im) {
             << "\", \"type\": " << r.type << "}";
     }
     if (!im.relocations.empty()) out << "\n  ";
+    out << "],\n  \"exports\": [";
+    for (std::size_t i=0;i<im.exports.size();++i) {
+        const auto& e=im.exports[i];
+        out << (i==0 ? "\n" : ",\n")
+            << "    {\\"ordinal\\": " << e.ordinal
+            << ", \\"rva\\": \\"" << hex(e.rva) << "\\", \\"name\\": \\"" << escape(e.name)
+            << "\\", \\"forwarder\\": \\"" << escape(e.forwarder) << "\\"}";
+    }
+    if (!im.exports.empty()) out << "\n  ";
     out << "],\n  \"sections\": [";
     for (std::size_t i = 0; i < im.sections.size(); ++i) {
         const auto& section = im.sections[i];

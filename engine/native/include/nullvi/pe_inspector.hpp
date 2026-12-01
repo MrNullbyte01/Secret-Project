@@ -35,6 +35,11 @@ struct DataDirectory {
     std::uint32_t address{}, size{};
     bool fileOffset{};
 };
+struct ExportSymbol {
+    std::uint32_t ordinal{}, rva{};
+    std::string name;
+    std::string forwarder;
+};
 struct RelocationEntry {
     std::uint32_t pageRva{}, targetRva{};
     std::uint16_t type{};
@@ -45,7 +50,7 @@ struct ImageInfo {
     std::uint64_t imageBase{};
     std::uint32_t entryPointRva{}, sectionAlignment{}, fileAlignment{}, imageSize{}, headersSize{};
     std::vector<DataDirectory> directories;
-    std::vector<RelocationEntry> relocations;
+    std::vector<RelocationEntry> relocations;\n    std::vector<ExportSymbol> exports;
     std::vector<Section> sections;
     std::vector<ImportLibrary> imports;
     std::vector<std::string> warnings;
