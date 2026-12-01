@@ -39,6 +39,8 @@ struct GuestComputeDescriptorBinding {
     std::uint32_t shaderRegister{};
     std::uint32_t registerSpace{};
     GuestComputeDescriptorDimension dimension{GuestComputeDescriptorDimension::Buffer};
+    std::uint32_t wireFormat{};
+    bool typedBufferFormat{};
 };
 
 struct GuestComputePipelineBinding {
