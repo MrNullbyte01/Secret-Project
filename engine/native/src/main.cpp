@@ -13,6 +13,7 @@
 #include "nullvi/shader_compiler.hpp"
 #include "nullvi/tiled_resource_manager.hpp"
 #include "nullvi/upload_ring.hpp"
+#include "nullvi/upload_ring_probe.hpp"
 #include "nullvi/texture_uav_probe.hpp"
 #include "nullvi/texture_mip_probe.hpp"
 #include "nullvi/texture_3d_probe.hpp"
@@ -122,6 +123,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--nvc1-va-smoke";
         const bool nvc1CopyMode =
             argc >= 2 && std::string(argv[1]) == "--nvc1-copy-smoke";
+        const bool nvc1UploadRingMode =
+            argc >= 2 && std::string(argv[1]) == "--nvc1-upload-ring-smoke";
         const bool vaDeferredMode =
             argc >= 2 && std::string(argv[1]) == "--va-deferred-release-smoke";
         const bool residencyMode =
@@ -539,6 +542,11 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("NVC1 guest VA placed allocation was not reclaimed after its queue fence.");
             }
             std::cout << "NVC1 resource ID -> guest GPU VA translation, lifetime guard and fence-deferred release: OK\n";
+        } else if (nvc1UploadRingMode) {
+            const auto verifiedBytes = nullvi::runNvc1UploadRingSmoke(
+                gpu.device(), gpu.adapter(), gpu.plan());
+            std::cout << "NVC1 guest VA -> upload ring -> D3D12 CopyBufferVa -> readback: "
+                      << verifiedBytes << " bytes verified\n";
         } else if (nvc1CopyMode) {
             constexpr std::uint32_t CopyBytes = 4096;
             constexpr std::uint32_t SourceId = 8101;
