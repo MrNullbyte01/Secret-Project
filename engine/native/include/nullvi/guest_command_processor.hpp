@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nullvi/guest_command_stream.hpp"
+#include "nullvi/dxil_reflection.hpp"
 #include "nullvi/gpu_va_space.hpp"
 #include "nullvi/gpu_queue.hpp"
 #include "nullvi/resource_state_tracker.hpp"
@@ -41,6 +42,7 @@ struct GuestComputePipelineBinding {
     D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable{};
     std::vector<GuestComputeResourceAccess> resourceAccesses;
     std::vector<GuestComputeDescriptorBinding> descriptorBindings;
+    std::vector<ShaderResourceBinding> reflectedBindings;
     std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> retainedResources;
 };
 
@@ -74,7 +76,7 @@ public:
                                  ID3D12DescriptorHeap* descriptorHeap,
                                  D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable,
                                  std::span<const GuestComputeResourceAccess> resourceAccesses = {},
-                                 std::span<const GuestComputeDescriptorBinding> descriptorBindings = {});
+                                 std::span<const GuestComputeDescriptorBinding> descriptorBindings,\n                                 std::span<const ShaderResourceBinding> reflectedBindings);
     bool unregisterComputePipeline(std::uint32_t pipelineId) noexcept;
 
     // Preflights all packet IDs and barrier before-states before recording.
