@@ -31,7 +31,13 @@ struct ImportLibrary {
 };
 struct DataDirectory {
     std::string name;
-    std::uint32_t rva{}, size{};
+    // Most directories use an RVA; IMAGE_DIRECTORY_ENTRY_SECURITY uses a file offset.
+    std::uint32_t address{}, size{};
+    bool fileOffset{};
+};
+struct RelocationEntry {
+    std::uint32_t pageRva{}, targetRva{};
+    std::uint16_t type{};
 };
 struct ImageInfo {
     bool pe32Plus{}, isDll{}, isExecutable{};
@@ -39,6 +45,7 @@ struct ImageInfo {
     std::uint64_t imageBase{};
     std::uint32_t entryPointRva{}, sectionAlignment{}, fileAlignment{}, imageSize{}, headersSize{};
     std::vector<DataDirectory> directories;
+    std::vector<RelocationEntry> relocations;
     std::vector<Section> sections;
     std::vector<ImportLibrary> imports;
     std::vector<std::string> warnings;

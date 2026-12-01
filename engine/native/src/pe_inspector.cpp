@@ -144,7 +144,9 @@ ImageInfo inspect(std::span<const std::uint8_t>b) {
         const auto size=u32(b,entry+4,"data-directory size");
         if (!rva && !size) continue;
         if (!rva || !size) throw ParseError(std::string("incomplete ")+directoryNames[i]+" data directory");
-        im.directories.push_back({directoryNames[i],rva,size});
+        const bool fileOffset = i == 4; // Security directory is a file range, not an RVA.
+        if (fileOffset) bounds(b, rva, size, "certificate table");
+        im.directories.push_back({directoryNames[i],rva,size,fileOffset});
     }
     const std::uint64_t sectionTable=opt+optSize;
     bounds(b,sectionTable,std::uint64_t(im.sectionCount)*40,"section table");
@@ -172,6 +174,39 @@ ImageInfo inspect(std::span<const std::uint8_t>b) {
     if(im.subsystem==14) im.warnings.emplace_back("Xbox subsystem marker does not imply Xbox kernel/import compatibility.");
     else im.warnings.emplace_back("Subsystem is not marked Xbox; verify the selected executable.");
     if(im.sectionAlignment==0||im.fileAlignment==0) im.warnings.emplace_back("SectionAlignment or FileAlignment is zero.");
+
+    // IMAGE_DIRECTORY_ENTRY_BASERELOC is data-directory index 5.
+    if (dirCount > 5) {
+        const auto relocRva=u32(b,opt+dirOff+5*8,"base-relocation directory RVA");
+        const auto relocSize=u32(b,opt+dirOff+5*8+4,"base-relocation directory size");
+        if (relocRva || relocSize) {
+            if (!relocRva || relocSize < 8) throw ParseError("invalid base-relocation directory RVA/size");
+            std::uint64_t consumed=0;
+            while (consumed < relocSize) {
+                if (relocSize-consumed < 8) throw ParseError("truncated base-relocation block header");
+                const auto blockRva64=std::uint64_t(relocRva)+consumed;
+                if (blockRva64 > std::numeric_limits<std::uint32_t>::max())
+                    throw ParseError("base-relocation block RVA overflow");
+                const auto block=map_rva(im,b,std::uint32_t(blockRva64),8,"base-relocation block");
+                const auto pageRva=u32(b,block.offset,"base-relocation page RVA");
+                const auto blockSize=u32(b,block.offset+4,"base-relocation block size");
+                if (blockSize < 8 || (blockSize & 1u) != 0 || blockSize > relocSize-consumed)
+                    throw ParseError("invalid base-relocation block size");
+                const auto entries=(blockSize-8)/2;
+                const auto full=map_rva(im,b,std::uint32_t(blockRva64),blockSize,"base-relocation block");
+                for (std::uint32_t j=0;j<entries;++j) {
+                    const auto item=u16(b,full.offset+8+std::uint64_t(j)*2,"base-relocation entry");
+                    const auto type=std::uint16_t(item>>12);
+                    const auto offset=std::uint32_t(item&0x0fffu);
+                    if (type==0) continue; // IMAGE_REL_BASED_ABSOLUTE is padding.
+                    if (std::uint64_t(pageRva)+offset>std::numeric_limits<std::uint32_t>::max())
+                        throw ParseError("base-relocation target RVA overflow");
+                    im.relocations.push_back({pageRva,pageRva+offset,type});
+                }
+                consumed+=blockSize;
+            }
+        }
+    }
 
     // IMAGE_DIRECTORY_ENTRY_IMPORT is data-directory index 1.
     if(dirCount>1) {
@@ -270,10 +305,20 @@ std::string to_json(const ImageInfo& im) {
         const auto& d=im.directories[i];
         out << (i==0 ? "\n" : ",\n")
             << "    {\"name\": \"" << escape(d.name)
-            << "\", \"rva\": \"" << hex(d.rva)
+            << "\", \"address\": \"" << hex(d.address)
+            << "\", \"address_kind\": \"" << (d.fileOffset ? "file_offset" : "rva")
             << "\", \"size\": " << d.size << "}";
     }
     if (!im.directories.empty()) out << "\n  ";
+    out << "],\n  \"base_relocations\": [";
+    for (std::size_t i=0; i<im.relocations.size(); ++i) {
+        const auto& r=im.relocations[i];
+        out << (i==0 ? "\n" : ",\n")
+            << "    {\"page_rva\": \"" << hex(r.pageRva)
+            << "\", \"target_rva\": \"" << hex(r.targetRva)
+            << "\", \"type\": " << r.type << "}";
+    }
+    if (!im.relocations.empty()) out << "\n  ";
     out << "],\n  \"sections\": [";
     for (std::size_t i = 0; i < im.sections.size(); ++i) {
         const auto& section = im.sections[i];
