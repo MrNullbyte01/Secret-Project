@@ -522,6 +522,9 @@ void TiledResourceManager::copyTileRectFromBuffer(
     }
     const std::uint64_t tileCount =
         static_cast<std::uint64_t>(width) * height;
+    if (tileCount > std::numeric_limits<UINT>::max()) {
+        throw std::overflow_error("CopyTiles rectangle upload exceeds the D3D12 tile-count limit.");
+    }
     if (tileCount > std::numeric_limits<std::uint64_t>::max() / TileBytes) {
         throw std::overflow_error("CopyTiles rectangle upload byte count overflows.");
     }
@@ -581,6 +584,9 @@ void TiledResourceManager::copyTileRectToBuffer(
     }
     const std::uint64_t tileCount =
         static_cast<std::uint64_t>(width) * height;
+    if (tileCount > std::numeric_limits<UINT>::max()) {
+        throw std::overflow_error("CopyTiles rectangle readback exceeds the D3D12 tile-count limit.");
+    }
     if (tileCount > std::numeric_limits<std::uint64_t>::max() / TileBytes) {
         throw std::overflow_error("CopyTiles rectangle readback byte count overflows.");
     }
