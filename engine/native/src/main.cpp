@@ -126,6 +126,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--residency-smoke";
         const bool tiledResourceMode =
             argc >= 2 && std::string(argv[1]) == "--tiled-resource-smoke";
+        const bool tiledVolumeLayoutMode =
+            argc >= 2 && std::string(argv[1]) == "--tiled-volume-layout-smoke";
         const bool descriptorMode =
             argc >= 2 && std::string(argv[1]) == "--descriptor-smoke";
         const bool guestDescriptorMode =
@@ -553,6 +555,83 @@ int main(int argc, char** argv) {
 
             std::cout << "NVC1 64-bit guest VA copy -> D3D12 CopyBufferRegion -> GPU readback: "
                       << CopyBytes << " bytes verified\n";
+        } else if (tiledVolumeLayoutMode) {
+            nullvi::GpuCommandContext tiledContext;
+            tiledContext.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+            auto queue = tiledContext.queue().queue();
+
+            constexpr std::uint32_t TileCapacity = 8;
+            nullvi::TiledResourceManager tiled(
+                gpu.device(), gpu.adapter(), queue.Get(), TileCapacity,
+                &tiledContext.queue());
+            constexpr std::uint64_t TextureId = 2001;
+            constexpr std::uint32_t Width = 128;
+            constexpr std::uint32_t Height = 128;
+            constexpr std::uint32_t Depth = 64;
+            const auto info = tiled.createTexture3D(
+                TextureId, Width, Height, Depth,
+                DXGI_FORMAT_R8G8B8A8_UNORM);
+            const std::uint64_t gridTiles =
+                static_cast<std::uint64_t>(info.tilesWide) *
+                info.tilesHigh * info.tilesDeep;
+            if (info.dimension != nullvi::TiledTextureDimension::Texture3D ||
+                info.width != Width || info.height != Height ||
+                info.depth != Depth || info.tileWidthTexels == 0 ||
+                info.tileHeightTexels == 0 || info.tileDepthTexels == 0 ||
+                info.tilesWide == 0 || info.tilesHigh == 0 ||
+                info.tilesDeep == 0 || gridTiles != info.totalTiles) {
+                throw std::runtime_error(
+                    "D3D12 returned inconsistent volume tiled-resource layout metadata.");
+            }
+
+            const auto volume = tiled.texture(TextureId);
+            const auto volumeDesc = volume->GetDesc();
+            if (volumeDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE3D ||
+                volumeDesc.Width != Width || volumeDesc.Height != Height ||
+                volumeDesc.DepthOrArraySize != Depth ||
+                volumeDesc.MipLevels != 1 ||
+                volumeDesc.Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE) {
+                throw std::runtime_error(
+                    "Reserved Texture3D resource descriptor differs from the requested volume.");
+            }
+
+            // The current public map/copy API is deliberately XY-only. A 3D
+            // volume must not silently alias every Z tile onto the same plane.
+            bool xyOnlyMappingRejected = false;
+            try {
+                (void)tiled.mapTile(TextureId, 0, 0);
+            } catch (const std::invalid_argument&) {
+                xyOnlyMappingRejected = true;
+            }
+            if (!xyOnlyMappingRejected || tiled.stats().mappedTiles != 0 ||
+                tiled.stats().freeTiles != TileCapacity) {
+                throw std::runtime_error(
+                    "The 2D tile mapping API accepted a Texture3D resource or changed pool accounting.");
+            }
+
+            const auto destroyFence = tiled.destroyTexture(TextureId);
+            if (!tiled.waitForFence(destroyFence, 30000)) {
+                throw std::runtime_error(
+                    "Timed out retiring the reserved Texture3D layout probe.");
+            }
+            (void)tiled.collectCompleted();
+            const auto finalStats = tiled.stats();
+            if (finalStats.liveTextures != 0 ||
+                finalStats.mappedTiles != 0 ||
+                finalStats.pendingTileReleases != 0 ||
+                finalStats.freeTiles != TileCapacity) {
+                throw std::runtime_error(
+                    "Texture3D layout probe did not return the tile manager to its initial state.");
+            }
+
+            std::cout << "D3D12 Tier 3 volume tiled-resource layout: "
+                      << Width << "x" << Height << "x" << Depth
+                      << "; tile shape " << info.tileWidthTexels << "x"
+                      << info.tileHeightTexels << "x" << info.tileDepthTexels
+                      << "; tile grid " << info.tilesWide << "x"
+                      << info.tilesHigh << "x" << info.tilesDeep
+                      << "; " << info.totalTiles
+                      << " logical tiles; 2D-only mapping guard: OK\\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
