@@ -21,7 +21,9 @@ enum class GuestDescriptorKind : std::uint8_t {
     SrvBuffer = 1,
     UavBuffer = 2,
     SrvTexture2D = 3,
-    UavTexture2D = 4
+    UavTexture2D = 4,
+    SrvTexture3D = 5,
+    UavTexture3D = 6
 };
 enum class GuestBufferFormat : std::uint32_t {
     Structured = 0, R32Float = 1, R32Uint = 2, R32Sint = 3,
