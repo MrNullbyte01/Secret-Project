@@ -68,6 +68,13 @@ void ResidencyManager::markUsed(
         throw std::out_of_range("Cannot mark an unregistered pageable as used.");
     }
     auto& entry = it->second;
+    if (!entry.resident) {
+        throw std::logic_error("Cannot mark a non-resident pageable as used by a new GPU submission.");
+    }
+    if (entry.lastUseFence && entry.lastUseFence.Get() != fence &&
+        !canEvictLocked(entry)) {
+        throw std::logic_error("Previous queue fence must complete before changing the tracked residency fence.");
+    }
     if (entry.lastUseFence.Get() == fence &&
         fenceValue < entry.lastUseFenceValue) {
         throw std::invalid_argument("Residency fence value cannot move backwards for the same fence.");
