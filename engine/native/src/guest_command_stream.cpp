@@ -103,7 +103,7 @@ std::vector<GuestCommand> parseGuestCommandStream(
             if (sourceVa == 0 || destinationVa == 0 || arg3 == 0)
                 throw std::invalid_argument("NVC1 VA-copy packet has a zero address or byte count");
             if (sourceVa > std::numeric_limits<std::uint64_t>::max() - arg3 ||
-                destinationVa > std::numeric_limits<std::uint64_t>::max() - reserved)
+                destinationVa > std::numeric_limits<std::uint64_t>::max() - arg3)
                 throw std::invalid_argument("NVC1 VA-copy range overflows the 64-bit guest address space");
             commands.push_back({GuestCommandOpcode::CopyBufferVa,
                                 objectId, arg0, arg1, arg2, arg3});
