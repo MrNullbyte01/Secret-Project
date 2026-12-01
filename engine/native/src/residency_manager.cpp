@@ -86,7 +86,10 @@ void ResidencyManager::markUsed(
         // Retain a COM reference to every distinct queue fence used by this
         // pageable. An unfinished fence from one queue must not block tracking
         // later work from a different queue; eviction checks the complete set.
-        entry.lastUseFences.push_back(QueueUseFence{fence, fenceValue});
+        QueueUseFence newUse{};
+        newUse.fence = fence;
+        newUse.value = fenceValue;
+        entry.lastUseFences.push_back(std::move(newUse));
     }
     entry.lastTouch = ++clock_;
 }
