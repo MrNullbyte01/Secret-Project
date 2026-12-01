@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <utility>
 #include <wrl/client.h>
 
 namespace nullvi {
