@@ -36,7 +36,7 @@ template<typename Fn> void expectReject(Fn&& fn,const char* label) {
 }
 int main() {
     using namespace nullvi;
-    auto valid=makeStream(3);
+    auto valid=makeStream(4);
     put16(valid,packet(0),static_cast<std::uint16_t>(GuestCommandOpcode::Nop));
     put16(valid,packet(1),static_cast<std::uint16_t>(GuestCommandOpcode::BarrierAll));
     put32(valid,packet(1)+4,17); put32(valid,packet(1)+8,0);
@@ -44,12 +44,19 @@ int main() {
     put16(valid,packet(2),static_cast<std::uint16_t>(GuestCommandOpcode::Dispatch));
     put32(valid,packet(2)+4,42); put32(valid,packet(2)+8,8);
     put32(valid,packet(2)+12,4); put32(valid,packet(2)+16,2);
+    put16(valid,packet(3),static_cast<std::uint16_t>(GuestCommandOpcode::CopyBuffer));
+    put32(valid,packet(3)+4,51); put32(valid,packet(3)+8,52);
+    put32(valid,packet(3)+12,64); put32(valid,packet(3)+16,128);
+    put32(valid,packet(3)+20,256);
     const auto parsed=parseGuestCommandStream(valid);
-    if(parsed.size()!=3 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
+    if(parsed.size()!=4 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
        parsed[1].objectId!=17 || parsed[1].arg1!=4 ||
        parsed[2].opcode!=GuestCommandOpcode::Dispatch ||
        parsed[2].objectId!=42 || parsed[2].arg0!=8 ||
-       parsed[2].arg1!=4 || parsed[2].arg2!=2)
+       parsed[2].arg1!=4 || parsed[2].arg2!=2 ||
+       parsed[3].opcode!=GuestCommandOpcode::CopyBuffer ||
+       parsed[3].objectId!=51 || parsed[3].arg0!=52 ||
+       parsed[3].arg1!=64 || parsed[3].arg2!=128 || parsed[3].arg3!=256)
         throw std::runtime_error("Valid NVC1 stream decoded incorrectly");
 
     auto bad=valid; bad[0]=std::byte{'X'};
