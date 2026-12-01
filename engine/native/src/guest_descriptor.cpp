@@ -48,6 +48,36 @@ std::uint32_t typedElementBytes(GuestBufferFormat format) {
     throw std::invalid_argument("Guest descriptor uses an unsupported buffer format.");
 }
 
+void validateTexture2DFormatSupport(
+    ID3D12Resource* resource, DXGI_FORMAT format, bool requireTypedUavStore) {
+    if (!resource || format == DXGI_FORMAT_UNKNOWN)
+        throw std::invalid_argument("Texture format validation requires a resource and typed format.");
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    const HRESULT deviceResult = resource->GetDevice(IID_PPV_ARGS(&device));
+    if (FAILED(deviceResult) || !device)
+        throw std::runtime_error("Could not retrieve the D3D12 device for texture format validation.");
+
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support{};
+    support.Format = format;
+    const HRESULT supportResult = device->CheckFeatureSupport(
+        D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+    if (FAILED(supportResult) ||
+        (support.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D) == 0) {
+        throw std::invalid_argument(
+            "Texture view format is not supported for 2D textures on this adapter.");
+    }
+    if (requireTypedUavStore) {
+        if ((support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
+            (support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == 0) {
+            throw std::invalid_argument(
+                "Texture UAV format does not support typed stores on this adapter.");
+        }
+    } else if ((support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD) == 0) {
+        throw std::invalid_argument(
+            "Texture SRV format does not support shader Load operations on this adapter.");
+    }
+}
+
 } // namespace
 
 GuestBufferDescriptor decodeGuestBufferDescriptor(
@@ -492,6 +522,7 @@ DescriptorAllocation GuestDescriptorTable::createTexture2DSrv(
         guest.mipLevels > entry.desc.MipLevels - guest.mostDetailedMip) {
         throw std::out_of_range("Guest texture SRV mip range exceeds the registered texture.");
     }
+    validateTexture2DFormatSupport(entry.resource.Get(), guest.format, false);
     if (destinationHeap.heap() == nullptr ||
         destinationHeap.heap()->GetDesc().Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
         throw std::invalid_argument("Texture SRV requires an initialized CBV/SRV/UAV descriptor heap.");
@@ -545,22 +576,7 @@ DescriptorAllocation GuestDescriptorTable::createTexture2DUav(
         throw std::invalid_argument("Texture UAV requires an initialized CBV/SRV/UAV descriptor heap.");
     }
 
-    Microsoft::WRL::ComPtr<ID3D12Device> device;
-    HRESULT hr = entry.resource->GetDevice(IID_PPV_ARGS(&device));
-    if (FAILED(hr) || !device) {
-        throw std::runtime_error("Could not retrieve the D3D12 device for guest texture UAV validation.");
-    }
-    D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{};
-    formatSupport.Format = guest.format;
-    hr = device->CheckFeatureSupport(
-        D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
-    if (FAILED(hr) ||
-        (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D) == 0 ||
-        (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
-        (formatSupport.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == 0) {
-        throw std::invalid_argument(
-            "Guest texture UAV format does not support typed 2D UAV stores on this adapter.");
-    }
+    validateTexture2DFormatSupport(entry.resource.Get(), guest.format, true);
 
     auto allocation = destinationHeap.allocate();
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
@@ -723,6 +739,7 @@ std::vector<DescriptorAllocation> GuestDescriptorTable::createTexture2DViewTable
                 throw std::invalid_argument(
                     "Texture2D SRV table entry references DENY_SHADER_RESOURCE texture.");
             }
+            validateTexture2DFormatSupport(entry.resource.Get(), guest.format, false);
             if (guest.mostDetailedMip >= entry.desc.MipLevels ||
                 guest.mipLevels > entry.desc.MipLevels - guest.mostDetailedMip) {
                 throw std::out_of_range(
@@ -738,27 +755,7 @@ std::vector<DescriptorAllocation> GuestDescriptorTable::createTexture2DViewTable
                     "Texture2D UAV table mip slice exceeds its resource.");
             }
 
-            Microsoft::WRL::ComPtr<ID3D12Device> device;
-            const HRESULT deviceResult =
-                entry.resource->GetDevice(IID_PPV_ARGS(&device));
-            if (FAILED(deviceResult) || !device) {
-                throw std::runtime_error(
-                    "Could not retrieve the D3D12 device for mixed view validation.");
-            }
-            D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{};
-            formatSupport.Format = guest.format;
-            const HRESULT supportResult = device->CheckFeatureSupport(
-                D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport,
-                sizeof(formatSupport));
-            if (FAILED(supportResult) ||
-                (formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D) == 0 ||
-                (formatSupport.Support1 &
-                    D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
-                (formatSupport.Support2 &
-                    D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == 0) {
-                throw std::invalid_argument(
-                    "Texture2D UAV table format does not support typed stores on this adapter.");
-            }
+            validateTexture2DFormatSupport(entry.resource.Get(), guest.format, true);
         } else {
             throw std::invalid_argument(
                 "Texture2D view table contains an unsupported descriptor kind.");
