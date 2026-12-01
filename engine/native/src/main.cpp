@@ -1,4 +1,5 @@
 #include "nullvi/gpu_context.hpp"
+#include "nullvi/gpu_command_context.hpp"
 #include "nullvi/gpu_queue_probe.hpp"
 #include "nullvi/guest_descriptor.hpp"
 #include "nullvi/descriptor_heap.hpp"
@@ -268,6 +269,7 @@ int main(int argc, char** argv) {
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
         } else if (tiledResourceMode) {
+            HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
             tiledContext.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
             Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue =
@@ -484,7 +486,10 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Close failed for tiled-resource copy command list.");
             }
             ID3D12CommandList* tileLists[] = {tileCommandList.Get()};
-            queue->ExecuteCommandLists(1, tileLists);
+            const auto submittedCopyFence = tiledContext.submit(tileLists, 1);
+            if (!tiledContext.queue().isSubmitted(submittedCopyFence)) {
+                throw std::runtime_error("Tiled copy submission was not recorded on the shared context queue.");
+            }
             const auto copyFence = tiled.signalQueueWork();
             tileResidency.markUsed(9001, tiled.mappingFence(), copyFence);
             if (!tiled.waitForFence(copyFence, 30000)) {
