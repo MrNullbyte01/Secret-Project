@@ -248,7 +248,7 @@ int main(int argc, char** argv) {
             bool unsubmittedFenceRejected = false;
             try {
                 ring.retire(
-                    slice, std::numeric_limits<std::uint64_t>::max());
+                    slice, (std::numeric_limits<std::uint64_t>::max)());
             } catch (const std::invalid_argument&) {
                 unsubmittedFenceRejected = true;
             }
