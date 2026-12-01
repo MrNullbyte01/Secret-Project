@@ -50,6 +50,8 @@ if(BUILD_TESTING)
     tests/guest_descriptor_tests.cpp
     src/guest_descriptor.cpp
     src/descriptor_heap.cpp
+    src/gpu_va_space.cpp
+    src/placed_heap.cpp
   )
   target_include_directories(nullvi-guest-descriptor-tests PRIVATE include)
   target_compile_features(nullvi-guest-descriptor-tests PRIVATE cxx_std_20)
