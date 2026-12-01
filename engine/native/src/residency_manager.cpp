@@ -78,6 +78,21 @@ void ResidencyManager::markUsed(
     if (!entry.resident) {
         throw std::logic_error("Cannot mark a non-resident pageable as used by a new GPU submission.");
     }
+
+    // Drop completed fences from other queue objects before retaining a new
+    // timeline. Keep this fence's prior high-water mark so stale submissions
+    // on the same queue are still rejected.
+    entry.lastUseFences.erase(
+        std::remove_if(
+            entry.lastUseFences.begin(), entry.lastUseFences.end(),
+            [fence](const QueueUseFence& use) {
+                if (!use.fence || use.fence.Get() == fence) return false;
+                const UINT64 completed = use.fence->GetCompletedValue();
+                return completed != std::numeric_limits<UINT64>::max() &&
+                       completed >= use.value;
+            }),
+        entry.lastUseFences.end());
+
     const auto existing = std::find_if(
         entry.lastUseFences.begin(), entry.lastUseFences.end(),
         [fence](const QueueUseFence& use) {
