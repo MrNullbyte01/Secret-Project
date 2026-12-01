@@ -70,7 +70,8 @@ void write32(std::array<std::byte, GuestDescriptorBytes>& bytes,
 
 std::array<std::byte, GuestDescriptorBytes> makeTexture3DWire(
     GuestDescriptorKind kind, std::uint32_t resourceId,
-    std::uint32_t firstWSlice = 0, std::uint32_t wSize = 0) {
+    std::uint32_t firstWSlice = 0, std::uint32_t wSize = 0,
+    std::uint32_t mostDetailedMip = 0, std::uint32_t mipLevels = 1) {
     std::array<std::byte, GuestDescriptorBytes> wire{};
     write32(wire, 0, GuestDescriptorMagic);
     wire[4] = std::byte{1};
@@ -80,8 +81,8 @@ std::array<std::byte, GuestDescriptorBytes> makeTexture3DWire(
         static_cast<std::uint8_t>(GuestTextureViewDimension::Texture3D));
     write32(wire, 8, static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM));
     write32(wire, 12, resourceId);
-    write32(wire, 16, 0);
-    write32(wire, 20, 1);
+    write32(wire, 16, mostDetailedMip);
+    write32(wire, 20, mipLevels);
     write32(wire, 24, firstWSlice);
     write32(wire, 28, wSize);
     return wire;
