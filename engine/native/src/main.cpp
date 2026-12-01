@@ -231,36 +231,20 @@ int main(int argc, char** argv) {
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
         } else if (residencyMode) {
             constexpr std::uint64_t MiBBytes = 1024ull * 1024ull;
-            constexpr std::uint64_t ResourceBytes = 8ull * MiBBytes;
-            D3D12_HEAP_PROPERTIES heapProperties{};
-            heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
-            heapProperties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
-            heapProperties.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
-            heapProperties.CreationNodeMask = 1;
-            heapProperties.VisibleNodeMask = 1;
-
-            D3D12_RESOURCE_DESC resourceDesc{};
-            resourceDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            resourceDesc.Width = ResourceBytes;
-            resourceDesc.Height = 1;
-            resourceDesc.DepthOrArraySize = 1;
-            resourceDesc.MipLevels = 1;
-            resourceDesc.Format = DXGI_FORMAT_UNKNOWN;
-            resourceDesc.SampleDesc.Count = 1;
-            resourceDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-
-            Microsoft::WRL::ComPtr<ID3D12Resource> resource;
-            HRESULT hr = gpu.device()->CreateCommittedResource(
-                &heapProperties, D3D12_HEAP_FLAG_NONE, &resourceDesc,
-                D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&resource));
-            if (FAILED(hr)) {
-                throw std::runtime_error("CreateCommittedResource failed in residency smoke test.");
+            constexpr std::uint64_t HeapBytes = 8ull * MiBBytes;
+            nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter(), HeapBytes);
+            auto backingBuffer = arena.allocateBuffer(
+                1ull * MiBBytes, D3D12_RESOURCE_STATE_COMMON);
+            ID3D12Heap* pageableHeap = arena.pageableHeap();
+            if (!backingBuffer || !pageableHeap) {
+                throw std::runtime_error("Placed heap did not expose a valid pageable residency object.");
             }
 
             nullvi::ResidencyManager residency(gpu.device(), gpu.adapter(), 75);
-            residency.registerPageable(1, resource.Get(), ResourceBytes, 1, true);
+            residency.registerPageable(
+                1, pageableHeap, arena.capacityBytes(), 1, true);
             Microsoft::WRL::ComPtr<ID3D12Fence> fence;
-            hr = gpu.device()->CreateFence(
+            HRESULT hr = gpu.device()->CreateFence(
                 0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
             if (FAILED(hr)) {
                 throw std::runtime_error("CreateFence failed in residency smoke test.");
@@ -268,7 +252,7 @@ int main(int argc, char** argv) {
 
             residency.markUsed(1, fence.Get(), 7);
             if (residency.evict(1) || !residency.isResident(1)) {
-                throw std::runtime_error("Residency manager evicted a pageable before its GPU-use fence completed.");
+                throw std::runtime_error("Residency manager evicted a placed heap before its GPU-use fence completed.");
             }
 
             hr = fence->Signal(7);
@@ -276,24 +260,24 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("ID3D12Fence::Signal failed in residency smoke test.");
             }
             if (!residency.evict(1) || residency.isResident(1)) {
-                throw std::runtime_error("Residency manager did not evict a pageable after fence completion.");
+                throw std::runtime_error("Residency manager did not evict the placed heap after fence completion.");
             }
             if (!residency.makeResident(1) || !residency.isResident(1)) {
-                throw std::runtime_error("Residency manager could not make the pageable resident again.");
+                throw std::runtime_error("Residency manager could not make the placed heap resident again.");
             }
 
             const auto stats = residency.stats();
             if (stats.pageableCount != 1 || stats.residentCount != 1 ||
-                stats.trackedBytes != ResourceBytes ||
-                stats.residentBytes != ResourceBytes ||
+                stats.trackedBytes != HeapBytes ||
+                stats.residentBytes != HeapBytes ||
                 stats.safeBudgetBytes == 0) {
                 throw std::runtime_error("Residency manager accounting returned inconsistent values.");
             }
             if (!residency.evict(1)) {
-                throw std::runtime_error("Residency manager failed final completed-fence eviction.");
+                throw std::runtime_error("Residency manager failed final completed-fence heap eviction.");
             }
             residency.unregisterPageable(1);
-            std::cout << "D3D12 budget-aware MakeResident/Evict + fence-safe LRU tracking: OK\n";
+            std::cout << "D3D12 placed-heap MakeResident/Evict + fence-safe LRU tracking: OK\\n";
         } else if (vaDeferredMode) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             auto allocation = arena.allocateBuffer(
