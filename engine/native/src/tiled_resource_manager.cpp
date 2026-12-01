@@ -1089,6 +1089,174 @@ void TiledResourceManager::copyTile3DToBuffer(
         D3D12_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER);
 }
 
+void TiledResourceManager::copyTileBox3DFromBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t startX, std::uint32_t startY, std::uint32_t startZ,
+    std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument(
+            "Texture3D box CopyTiles upload requires a command list and buffer.");
+    }
+    if (bufferOffsetBytes % TileBytes != 0 || width == 0 ||
+        height == 0 || depth == 0 ||
+        height > std::numeric_limits<std::uint16_t>::max() ||
+        depth > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::invalid_argument(
+            "Texture3D box CopyTiles upload requires non-zero dimensions, D3D12-sized height/depth and a 64 KiB aligned buffer offset.");
+    }
+
+    const std::uint64_t planeTileCount =
+        static_cast<std::uint64_t>(width) * height;
+    if (planeTileCount >
+        std::numeric_limits<UINT>::max() / depth) {
+        throw std::overflow_error(
+            "Texture3D box CopyTiles upload exceeds the D3D12 tile-count limit.");
+    }
+    const auto tileCount =
+        static_cast<UINT>(planeTileCount * depth);
+    const std::uint64_t requiredBytes =
+        static_cast<std::uint64_t>(tileCount) * TileBytes;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (startX >= entry.info.tilesWide ||
+        startY >= entry.info.tilesHigh ||
+        startZ >= entry.info.tilesDeep ||
+        width > entry.info.tilesWide - startX ||
+        height > entry.info.tilesHigh - startY ||
+        depth > entry.info.tilesDeep - startZ) {
+        throw std::out_of_range(
+            "Texture3D box CopyTiles upload exceeds the XYZ tile grid.");
+    }
+    for (std::uint32_t z = startZ; z < startZ + depth; ++z) {
+        for (std::uint32_t y = startY; y < startY + height; ++y) {
+            for (std::uint32_t x = startX; x < startX + width; ++x) {
+                const auto key = tileKey3D(
+                    x, y, z, entry.info.tilesWide, entry.info.tilesHigh);
+                if (entry.mappings.find(key) == entry.mappings.end()) {
+                    throw std::out_of_range(
+                        "Texture3D box CopyTiles upload includes an unmapped logical tile.");
+                }
+            }
+        }
+    }
+
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        requiredBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range(
+            "Texture3D box CopyTiles upload buffer does not contain the requested tile region.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument(
+            "Texture3D box CopyTiles source buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = startX;
+    coordinate.Y = startY;
+    coordinate.Z = startZ;
+    coordinate.Subresource = 0;
+
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = tileCount;
+    region.UseBox = TRUE;
+    region.Width = width;
+    region.Height = static_cast<UINT16>(height);
+    region.Depth = static_cast<UINT16>(depth);
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
+}
+
+void TiledResourceManager::copyTileBox3DToBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t startX, std::uint32_t startY, std::uint32_t startZ,
+    std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument(
+            "Texture3D box CopyTiles readback requires a command list and buffer.");
+    }
+    if (bufferOffsetBytes % TileBytes != 0 || width == 0 ||
+        height == 0 || depth == 0 ||
+        height > std::numeric_limits<std::uint16_t>::max() ||
+        depth > std::numeric_limits<std::uint16_t>::max()) {
+        throw std::invalid_argument(
+            "Texture3D box CopyTiles readback requires non-zero dimensions, D3D12-sized height/depth and a 64 KiB aligned buffer offset.");
+    }
+
+    const std::uint64_t planeTileCount =
+        static_cast<std::uint64_t>(width) * height;
+    if (planeTileCount >
+        std::numeric_limits<UINT>::max() / depth) {
+        throw std::overflow_error(
+            "Texture3D box CopyTiles readback exceeds the D3D12 tile-count limit.");
+    }
+    const auto tileCount =
+        static_cast<UINT>(planeTileCount * depth);
+    const std::uint64_t requiredBytes =
+        static_cast<std::uint64_t>(tileCount) * TileBytes;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    ensureTexture3DLocked(entry);
+    if (startX >= entry.info.tilesWide ||
+        startY >= entry.info.tilesHigh ||
+        startZ >= entry.info.tilesDeep ||
+        width > entry.info.tilesWide - startX ||
+        height > entry.info.tilesHigh - startY ||
+        depth > entry.info.tilesDeep - startZ) {
+        throw std::out_of_range(
+            "Texture3D box CopyTiles readback exceeds the XYZ tile grid.");
+    }
+    for (std::uint32_t z = startZ; z < startZ + depth; ++z) {
+        for (std::uint32_t y = startY; y < startY + height; ++y) {
+            for (std::uint32_t x = startX; x < startX + width; ++x) {
+                const auto key = tileKey3D(
+                    x, y, z, entry.info.tilesWide, entry.info.tilesHigh);
+                if (entry.mappings.find(key) == entry.mappings.end()) {
+                    throw std::out_of_range(
+                        "Texture3D box CopyTiles readback includes an unmapped logical tile.");
+                }
+            }
+        }
+    }
+
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        requiredBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range(
+            "Texture3D box CopyTiles readback buffer does not contain the requested tile region.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument(
+            "Texture3D box CopyTiles destination buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = startX;
+    coordinate.Y = startY;
+    coordinate.Z = startZ;
+    coordinate.Subresource = 0;
+
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = tileCount;
+    region.UseBox = TRUE;
+    region.Width = width;
+    region.Height = static_cast<UINT16>(height);
+    region.Depth = static_cast<UINT16>(depth);
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER);
+}
+
 void TiledResourceManager::copyTileRectFromBuffer(
     ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
     std::uint32_t startX, std::uint32_t startY,
