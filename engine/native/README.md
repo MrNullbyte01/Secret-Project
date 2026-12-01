@@ -52,6 +52,7 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --buffer-uav-compute-smoke
 .\engine\native\build\Release\nullvi-host.exe --tiled-volume-layout-smoke
 .\engine\native\build\Release\nullvi-host.exe --upload-ring-smoke
+.\engine\native\build\Release\nullvi-host.exe --nvc1-upload-ring-smoke
 ~~~
 
 
@@ -145,6 +146,10 @@ These are separate engineering milestones. The previously referenced external co
 ### Fence-retired D3D12 upload ring
 
 `UploadRing` owns one persistently mapped D3D12 UPLOAD buffer allocated through `ResourceAllocator`, so the whole staging buffer is charged to the configured upload-memory budget instead of creating a committed resource for every small copy. Each slice is aligned and contiguous within the physical ring; alignment and wrap padding count against capacity. A slice is not reusable until it is retired against a fence submitted by the ring's owning `GpuQueue` and that fence completes. Reservations are reclaimed in FIFO allocation order, even when callers retire them out of order. Unsubmitted reservations can be cancelled. The CPU pointer is valid only while the ring lives and must not be written after retirement; the GPU virtual address can be used as a COPY_SOURCE in the usual D3D12 command path. The queue must outlive the ring, and every submitted slice must be retired before destruction; the ring waits for its last retired fence before unmapping and releasing the upload resource. This is a host staging allocator, not Xbox upload-heap semantics or a GTA VI streaming implementation.
+
+### Upload ring integration with NVC1 and guest GPU virtual addresses
+
+`--nvc1-upload-ring-smoke` integrates the persistent upload ring with the command processor rather than issuing a direct host-side copy. The probe registers the upload-ring resource and destination as NVC1 resources, maps their ranges into the NULL-VI guest GPU virtual-address space, then records a `CopyBufferVa` packet that reads directly from the selected ring slice. The destination is transitioned and copied to a READBACK resource; every byte is compared after the same `GpuCommandContext` queue fence completes, and the ring slice must be reclaimed by that fence. A deliberate destination range overrun is rejected before command recording. Upload buffers remain in D3D12 `GENERIC_READ`; NVC1 copy-source validation therefore accepts any tracked read-only state that includes the `COPY_SOURCE` bit, while still requiring an exact `COPY_DEST` destination state. This is host-side NVC1 integration only, not Xbox guest VA semantics or title-loader support.
 
 The CPU-only allocator tests cover alignment, wrap padding, full-ring rejection, FIFO behavior under out-of-order retirement, early-reuse prevention, cancellation, stale tokens and input validation. They run as part of the normal CTest suite and do not require a GPU.
 
