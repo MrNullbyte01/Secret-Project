@@ -213,6 +213,37 @@ std::uint64_t runTextureMipSubresourceSmoke(
     }
 
     auto shaderViews = guestDescriptors.createTexture2DUavTable(wires, shaderHeap);
+
+    // Confirm that an SRV can select a bounded multi-mip window independently
+    // of the one-mip UAV descriptors used for dispatch.
+    DescriptorHeapArena srvValidationHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, false);
+    auto srvWindowWire = wires[0];
+    srvWindowWire[6] = static_cast<std::byte>(
+        static_cast<std::uint8_t>(GuestDescriptorKind::SrvTexture2D));
+    putWire32(srvWindowWire, 16, 1);
+    putWire32(srvWindowWire, 20, 3);
+    auto srvWindow = guestDescriptors.createTexture2DSrv(
+        srvWindowWire, srvValidationHeap);
+    if (!srvWindow.hasRetainedResource()) {
+        throw std::runtime_error(
+            "Multi-mip Texture2D SRV descriptor did not retain its resource.");
+    }
+    auto invalidSrvWindowWire = srvWindowWire;
+    putWire32(invalidSrvWindowWire, 16, 3);
+    putWire32(invalidSrvWindowWire, 20, 2);
+    bool rejectedOutOfRangeSrvWindow = false;
+    try {
+        (void)guestDescriptors.createTexture2DSrv(
+            invalidSrvWindowWire, srvValidationHeap);
+    } catch (const std::out_of_range&) {
+        rejectedOutOfRangeSrvWindow = true;
+    }
+    if (!rejectedOutOfRangeSrvWindow || srvValidationHeap.liveCount() != 1) {
+        throw std::runtime_error(
+            "Texture2D SRV translator accepted an out-of-range mip window or consumed a slot.");
+    }
+
     auto clearViews = clearHeap.allocateContiguous(MipCount);
     if (shaderViews.size() != MipCount || clearViews.size() != MipCount)
         throw std::runtime_error("Could not allocate one UAV view for each texture mip.");
