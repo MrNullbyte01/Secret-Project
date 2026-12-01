@@ -25,7 +25,8 @@ bool parseUnsigned(const std::string& text, std::uint32_t& value) {
 }
 
 bool parseRegister(const std::string& token, ShaderRegisterBinding& binding) {
-    static const std::regex pattern(R"(^([tubs])([0-9]+)(?:,space([0-9]+))?$)",\n                                    std::regex::ECMAScript | std::regex::icase);
+    static const std::regex pattern(R"(^([tubs])([0-9]+)(?:,space([0-9]+))?$)",
+                                    std::regex::ECMAScript | std::regex::icase);
     std::smatch match;
     if (!std::regex_match(token, match, pattern)) return false;
 
@@ -69,7 +70,8 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
             continue;
         }
 
-        if (lower(line).find("resource ") != std::string::npos &&\n            lower(line).find("bindings:") != std::string::npos) break;
+        if (lower(line).find("resource ") != std::string::npos &&
+            lower(line).find("bindings:") != std::string::npos) break;
 
         std::string rowText = line;
         const auto first = rowText.find_first_not_of(" \t");
