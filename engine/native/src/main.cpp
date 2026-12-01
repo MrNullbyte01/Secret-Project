@@ -324,6 +324,18 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Tile rectangle mapping did not return two unique physical slots.");
             }
             tileResidency.markUsed(9001, tiled.mappingFence(), batchMap.mappingFenceValue);
+            bool overlappingBatchRejected = false;
+            try {
+                (void)tiled.mapTileRect(1001, 1, 0, 2, 1);
+            } catch (const std::exception&) {
+                overlappingBatchRejected = true;
+            }
+            const auto afterOverlapCheck = tiled.stats();
+            if (!overlappingBatchRejected ||
+                afterOverlapCheck.freeTiles != TileCapacity - 2 ||
+                afterOverlapCheck.mappedTiles != 2) {
+                throw std::runtime_error("Overlapping batch tile mapping changed allocator state.");
+            }
 
             constexpr UINT64 TileBytes = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
             constexpr UINT64 TileRegionBytes = TileBytes * 2;
@@ -476,6 +488,19 @@ int main(int argc, char** argv) {
             tileResidency.markUsed(9001, tiled.mappingFence(), reused.mappingFenceValue);
             if (reused.physicalTile != batchMap.physicalTiles[0]) {
                 throw std::runtime_error("Completed tiled-resource tile slot was not reused.");
+            }
+
+            bool partialBatchUnmapRejected = false;
+            try {
+                (void)tiled.unmapTileRect(1001, 1, 0, 2, 1);
+            } catch (const std::exception&) {
+                partialBatchUnmapRejected = true;
+            }
+            const auto afterPartialUnmapCheck = tiled.stats();
+            if (!partialBatchUnmapRejected ||
+                afterPartialUnmapCheck.mappedTiles != 2 ||
+                afterPartialUnmapCheck.pendingTileReleases != 0) {
+                throw std::runtime_error("Incomplete batch tile unmap changed allocator state.");
             }
 
             const auto batchUnmapFence = tiled.unmapTileRect(1001, 1, 0, 2, 1);
