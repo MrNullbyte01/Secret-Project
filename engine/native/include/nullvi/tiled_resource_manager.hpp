@@ -55,6 +55,10 @@ struct TiledResourceStats {
     std::uint32_t mappedTiles{};
     std::uint32_t pendingTileReleases{};
     std::uint32_t liveTextures{};
+    std::uint32_t liveTexture2D{};
+    std::uint32_t liveTexture3D{};
+    std::uint32_t mappedTexture2DTiles{};
+    std::uint32_t mappedTexture3DTiles{};
     std::uint64_t tileBytes{};
     std::uint64_t heapBytes{};
     std::uint64_t lastMappingFenceValue{};
