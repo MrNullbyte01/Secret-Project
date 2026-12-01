@@ -1997,9 +1997,44 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("COMPUTE queue CPU gate signal failed.");
             }
             computeQueue.wait(computeFenceValue);
+
+            // A third queue arrives after DIRECT and COMPUTE have completed.
+            // The old fence references must be pruned, but this new in-flight
+            // COPY queue must still prevent eviction.
+            nullvi::GpuQueue copyQueue;
+            copyQueue.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_COPY);
+            Microsoft::WRL::ComPtr<ID3D12Fence> copyGate;
+            hr = gpu.device()->CreateFence(
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&copyGate));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateFence failed for COPY queue residency gate.");
+            }
+            hr = copyQueue.queue()->Wait(copyGate.Get(), 1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("COPY queue gate wait failed in residency smoke.");
+            }
+            [[maybe_unused]] CpuFenceGateGuard copyGateGuard{copyGate.Get(), 1};
+            const auto copyFenceValue = copyQueue.signal();
+            residency.markUsed(1, copyQueue.fence(), copyFenceValue);
+
+            const auto copyStats = residency.stats();
+            if (copyStats.trackedQueueFenceCount != 1) {
+                throw std::runtime_error(
+                    "Residency manager did not prune completed DIRECT/COMPUTE fence references.");
+            }
+            if (residency.evict(1) || !residency.isResident(1)) {
+                throw std::runtime_error(
+                    "Residency manager evicted a pageable while the new COPY queue fence was in flight.");
+            }
+
+            hr = copyGate->Signal(1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("COPY queue CPU gate signal failed.");
+            }
+            copyQueue.wait(copyFenceValue);
             if (!residency.evict(1) || residency.isResident(1)) {
                 throw std::runtime_error(
-                    "Residency manager did not evict after every real queue fence completed.");
+                    "Residency manager did not evict after the latest COPY queue fence completed.");
             }
             if (!residency.makeResident(1) || !residency.isResident(1)) {
                 throw std::runtime_error("Residency manager could not make the placed heap resident again.");
