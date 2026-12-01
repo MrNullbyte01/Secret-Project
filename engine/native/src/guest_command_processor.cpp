@@ -104,7 +104,8 @@ std::size_t GuestCommandProcessor::guestAddressMappingCount() const noexcept {
 void GuestCommandProcessor::registerComputePipeline(
     std::uint32_t pipelineId, ID3D12PipelineState* pipeline,
     ID3D12RootSignature* rootSignature, ID3D12DescriptorHeap* descriptorHeap,
-    D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable) {
+    D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable,
+    std::span<const GuestComputeResourceAccess> resourceAccesses) {
     if (pipelineId == 0 || !pipeline || !rootSignature || !descriptorHeap ||
         descriptorTable.ptr == 0)
         throw std::invalid_argument("Compute pipeline registration has a null or zero argument.");
@@ -119,8 +120,27 @@ void GuestCommandProcessor::registerComputePipeline(
     binding.rootSignature = rootSignature;
     binding.descriptorHeap = descriptorHeap;
     binding.descriptorTable = descriptorTable;
+    binding.resourceAccesses.assign(resourceAccesses.begin(), resourceAccesses.end());
 
     std::lock_guard lock(mutex_);
+    for (std::size_t i = 0; i < binding.resourceAccesses.size(); ++i) {
+        const auto& access = binding.resourceAccesses[i];
+        if (access.resourceId == 0 ||
+            (access.kind != GuestComputeAccessKind::ShaderRead &&
+             access.kind != GuestComputeAccessKind::UnorderedWrite)) {
+            throw std::invalid_argument("Compute pipeline declares an invalid resource access.");
+        }
+        const auto resourceIt = resources_.find(access.resourceId);
+        if (resourceIt == resources_.end()) {
+            throw std::invalid_argument("Compute pipeline access references an unregistered resource ID.");
+        }
+        for (std::size_t j = 0; j < i; ++j) {
+            if (binding.resourceAccesses[j].resourceId == access.resourceId) {
+                throw std::invalid_argument("Compute pipeline declares a resource more than once.");
+            }
+        }
+        binding.retainedResources.push_back(resourceIt->second);
+    }
     if (!pipelines_.emplace(pipelineId, std::move(binding)).second)
         throw std::invalid_argument("Guest compute pipeline ID is already registered.");
 }
@@ -266,6 +286,27 @@ void GuestCommandProcessor::record(
             const auto it = pipelines_.find(command.objectId);
             if (it == pipelines_.end())
                 throw std::invalid_argument("NVC1 dispatch references an unregistered compute pipeline ID.");
+            for (const auto& access : it->second.resourceAccesses) {
+                const auto resourceIt = resources_.find(access.resourceId);
+                if (resourceIt == resources_.end()) {
+                    throw std::invalid_argument("NVC1 dispatch resource is no longer registered.");
+                }
+                auto* resource = resourceIt->second.Get();
+                const auto stateIt = simulatedStates.find(resource);
+                const auto currentState = stateIt == simulatedStates.end()
+                    ? states.state(resource) : stateIt->second;
+                if (access.kind == GuestComputeAccessKind::ShaderRead) {
+                    if ((static_cast<std::uint32_t>(currentState) &
+                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) == 0) {
+                        throw std::invalid_argument(
+                            "NVC1 compute SRV resource is not in a non-pixel shader-readable state.");
+                    }
+                } else if (currentState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+                    throw std::invalid_argument(
+                        "NVC1 compute UAV resource is not in UNORDERED_ACCESS state.");
+                }
+            }
+
             Operation op{};
             op.opcode = GuestCommandOpcode::Dispatch;
             op.compute = it->second;
