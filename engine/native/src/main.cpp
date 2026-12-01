@@ -798,6 +798,68 @@ int main(int argc, char** argv) {
             }
             (void)tiled.collectCompleted();
 
+            const std::uint32_t boxWidth =
+                std::min<std::uint32_t>(2, info.tilesWide);
+            const std::uint32_t boxHeight =
+                std::min<std::uint32_t>(2, info.tilesHigh);
+            const std::uint32_t boxDepth =
+                std::min<std::uint32_t>(2, info.tilesDeep);
+            const std::uint32_t boxTileCount =
+                boxWidth * boxHeight * boxDepth;
+            const auto boxMap = tiled.mapTileBox3D(
+                TextureId, 0, 0, 0, boxWidth, boxHeight, boxDepth);
+            if (boxMap.physicalTiles.size() != boxTileCount) {
+                throw std::runtime_error(
+                    "Texture3D box mapping returned the wrong number of physical tile slots.");
+            }
+            for (std::size_t i = 0; i < boxMap.physicalTiles.size(); ++i) {
+                for (std::size_t j = i + 1;
+                     j < boxMap.physicalTiles.size(); ++j) {
+                    if (boxMap.physicalTiles[i] == boxMap.physicalTiles[j]) {
+                        throw std::runtime_error(
+                            "Texture3D box mapping assigned one physical slot to multiple logical tiles.");
+                    }
+                }
+            }
+            const auto boxStats = tiled.stats();
+            if (boxStats.mappedTiles != boxTileCount ||
+                boxStats.freeTiles != TileCapacity - boxTileCount) {
+                throw std::runtime_error(
+                    "Texture3D box mapping corrupted tile-pool accounting.");
+            }
+
+            bool boxOverlapRejected = false;
+            try {
+                (void)tiled.mapTile3D(TextureId, 0, 0, 0);
+            } catch (const std::exception&) {
+                boxOverlapRejected = true;
+            }
+            if (!boxOverlapRejected ||
+                tiled.stats().mappedTiles != boxTileCount ||
+                tiled.stats().freeTiles != TileCapacity - boxTileCount) {
+                throw std::runtime_error(
+                    "Texture3D individual mapping accepted a tile already owned by a mapped box.");
+            }
+
+            if (!tiled.waitForFence(boxMap.mappingFenceValue, 30000)) {
+                throw std::runtime_error(
+                    "Timed out waiting for the Texture3D box mapping update.");
+            }
+            const auto unmapBoxFence = tiled.unmapTileBox3D(
+                TextureId, 0, 0, 0, boxWidth, boxHeight, boxDepth);
+            if (!tiled.waitForFence(unmapBoxFence, 30000)) {
+                throw std::runtime_error(
+                    "Timed out waiting for the Texture3D box unmap update.");
+            }
+            (void)tiled.collectCompleted();
+            const auto postBoxStats = tiled.stats();
+            if (postBoxStats.mappedTiles != 0 ||
+                postBoxStats.freeTiles != TileCapacity ||
+                postBoxStats.pendingTileReleases != 0) {
+                throw std::runtime_error(
+                    "Texture3D box unmap did not restore the physical tile pool.");
+            }
+
             const auto destroyFence = tiled.destroyTexture(TextureId);
             if (!tiled.waitForFence(destroyFence, 30000)) {
                 throw std::runtime_error(
@@ -820,7 +882,7 @@ int main(int argc, char** argv) {
                       << "; tile grid " << info.tilesWide << "x"
                       << info.tilesHigh << "x" << info.tilesDeep
                       << "; " << info.totalTiles
-                      << " logical tiles; XYZ mapping + 64 KiB CopyTiles round-trip: OK\n";
+                      << " logical tiles; XYZ mapping, 64 KiB CopyTiles, and box map/unmap: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
