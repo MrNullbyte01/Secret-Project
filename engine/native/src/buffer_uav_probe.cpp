@@ -280,6 +280,21 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error(
             "Compute pipeline accepted descriptor metadata that disagrees with its resource accesses.");
     }
+    auto invalidRegisterLayout = firstPassDescriptors;
+    invalidRegisterLayout[0].shaderRegister = 1; // First SRV must be t0.
+    bool rejectedWrongShaderRegister = false;
+    try {
+        processor.registerComputePipeline(0x4e560209u, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
+            firstPassAccesses, invalidRegisterLayout);
+    } catch (const std::invalid_argument&) {
+        rejectedWrongShaderRegister = true;
+    }
+    if (!rejectedWrongShaderRegister ||
+        processor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "Compute pipeline accepted an SRV descriptor mapped to the wrong shader register.");
+    }
     D3D12_GPU_DESCRIPTOR_HANDLE outsideHeapTable{};
     outsideHeapTable.ptr =
         tableHeap.heap()->GetGPUDescriptorHandleForHeapStart().ptr +
