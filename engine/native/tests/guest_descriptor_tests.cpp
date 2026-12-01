@@ -34,6 +34,20 @@ Wire validTexture2DDescriptor(
     put32(b, 24, 0);  // plane slice
     return b;
 }
+Wire validTexture3DDescriptor(
+    nullvi::GuestDescriptorKind kind = nullvi::GuestDescriptorKind::SrvTexture2D) {
+    Wire b{};
+    put32(b, 0, nullvi::GuestDescriptorMagic);
+    put16(b, 4, 1);
+    b[6] = static_cast<std::byte>(static_cast<std::uint8_t>(kind));
+    b[7] = static_cast<std::byte>(
+        static_cast<std::uint8_t>(nullvi::GuestTextureViewDimension::Texture3D));
+    put32(b, 8, static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM));
+    put32(b, 12, 29);
+    put32(b, 16, 1);
+    put32(b, 20, 2);
+    return b;
+}
 Wire validDescriptor() {
     Wire b{};
     put32(b, 0, nullvi::GuestDescriptorMagic);
@@ -146,6 +160,54 @@ int main() {
     badTexture = goodTextureUav;
     put32(badTexture, 20, 2);
     mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+
+    // Texture3D SRVs use the normal mip window and reserve the final words.
+    const auto goodTexture3D = validTexture3DDescriptor();
+    const auto decodedTexture3D =
+        nullvi::decodeGuestTexture3DDescriptor(goodTexture3D);
+    require(decodedTexture3D.kind == nullvi::GuestDescriptorKind::SrvTexture2D &&
+            decodedTexture3D.resourceId == 29 &&
+            decodedTexture3D.format == DXGI_FORMAT_R8G8B8A8_UNORM &&
+            decodedTexture3D.mostDetailedMip == 1 &&
+            decodedTexture3D.mipLevels == 2 &&
+            decodedTexture3D.firstWSlice == 0 && decodedTexture3D.wSize == 0,
+            "Texture3D SRV descriptor fields were not decoded");
+
+    // A Texture3D UAV encodes the selected W-slice interval at the chosen mip.
+    auto goodTexture3DUav = validTexture3DDescriptor(
+        nullvi::GuestDescriptorKind::UavTexture2D);
+    put32(goodTexture3DUav, 16, 2);
+    put32(goodTexture3DUav, 20, 1);
+    put32(goodTexture3DUav, 24, 1);
+    put32(goodTexture3DUav, 28, 3);
+    const auto decodedTexture3DUav =
+        nullvi::decodeGuestTexture3DDescriptor(goodTexture3DUav);
+    require(decodedTexture3DUav.kind == nullvi::GuestDescriptorKind::UavTexture2D &&
+            decodedTexture3DUav.mostDetailedMip == 2 &&
+            decodedTexture3DUav.mipLevels == 1 &&
+            decodedTexture3DUav.firstWSlice == 1 &&
+            decodedTexture3DUav.wSize == 3,
+            "Texture3D UAV W-slice interval was not decoded");
+
+    auto invalidTexture3D = goodTexture3D;
+    put32(invalidTexture3D, 24, 1);
+    mustReject([&] { nullvi::decodeGuestTexture3DDescriptor(invalidTexture3D); });
+    invalidTexture3D = goodTexture3DUav;
+    put32(invalidTexture3D, 28, 0);
+    mustReject([&] { nullvi::decodeGuestTexture3DDescriptor(invalidTexture3D); });
+    invalidTexture3D = goodTexture3DUav;
+    put32(invalidTexture3D, 24, 0xfffffff0u);
+    put32(invalidTexture3D, 28, 32);
+    mustReject([&] { nullvi::decodeGuestTexture3DDescriptor(invalidTexture3D); });
+    invalidTexture3D = goodTexture3DUav;
+    put32(invalidTexture3D, 20, 2);
+    mustReject([&] { nullvi::decodeGuestTexture3DDescriptor(invalidTexture3D); });
+    invalidTexture3D = goodTexture3D;
+    put32(invalidTexture3D, 12, 0);
+    mustReject([&] { nullvi::decodeGuestTexture3DDescriptor(invalidTexture3D); });
+    invalidTexture3D = goodTexture3D;
+    invalidTexture3D[7] = static_cast<std::byte>(2);
+    mustReject([&] { nullvi::decodeGuestTexture3DDescriptor(invalidTexture3D); });
 
     const auto good = validDescriptor();
     const auto decoded = nullvi::decodeGuestBufferDescriptor(good);
