@@ -132,6 +132,11 @@ bool ResidencyManager::makeRoomLocked(
     const std::uint64_t safeBudget =
         percentage(memory.Budget, safeBudgetPercent_);
     if (requestedBytes > safeBudget) return false;
+    const auto requested = entries_.find(requestedId);
+    if (requested == entries_.end()) {
+        throw std::logic_error("Residency target disappeared during budget planning.");
+    }
+    const std::uint32_t requestedPriority = requested->second.priority;
 
     // DXGI CurrentUsage can lag just after MakeResident/Evict. Never budget
     // below the manager's own known resident allocations.
@@ -143,7 +148,9 @@ bool ResidencyManager::makeRoomLocked(
     std::vector<std::pair<std::uint64_t, std::uint64_t>> candidates;
     candidates.reserve(entries_.size());
     for (const auto& [id, entry] : entries_) {
-        if (id != requestedId && entry.resident && canEvictLocked(entry)) {
+        // Never evict a more important object to admit a lower-priority one.
+        if (id != requestedId && entry.resident &&
+            entry.priority <= requestedPriority && canEvictLocked(entry)) {
             candidates.emplace_back(id, entry.lastTouch);
         }
     }
