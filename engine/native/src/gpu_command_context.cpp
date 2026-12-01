@@ -1,6 +1,7 @@
 #include "nullvi/gpu_command_context.hpp"
 #include "nullvi/residency_manager.hpp"
 #include "nullvi/descriptor_heap.hpp"
+#include "nullvi/tiled_resource_manager.hpp"
 
 #include <stdexcept>
 
@@ -32,6 +33,17 @@ void GpuCommandContext::markResidencyUse(ResidencyManager& residency,
             "Residency use requires a fence value submitted by this command context");
     }
     residency.markUsed(pageableId, queue_.fence(), submissionFenceValue);
+}
+
+void GpuCommandContext::markTileUse(
+    TiledResourceManager& tiled, std::uint64_t textureId,
+    std::uint32_t tileX, std::uint32_t tileY,
+    std::uint64_t submissionFenceValue) {
+    if (!queue_.isSubmitted(submissionFenceValue)) {
+        throw std::invalid_argument(
+            "Cannot mark tiled-resource use with a fence not submitted by this command context.");
+    }
+    tiled.markTileUsed(textureId, tileX, tileY, submissionFenceValue);
 }
 
 void GpuCommandContext::retireDescriptor(
