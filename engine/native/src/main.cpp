@@ -524,7 +524,9 @@ int main(int argc, char** argv) {
 
             bool partialBatchUnmapRejected = false;
             try {
-                (void)tiled.unmapTileRect(1001, 1, 0, 2, 1);
+                // Tile (0,0) was already unmapped; (1,0) is still mapped.
+                // The batch must reject the full region without unmapping (1,0).
+                (void)tiled.unmapTileRect(1001, 0, 0, 2, 1);
             } catch (const std::exception&) {
                 partialBatchUnmapRejected = true;
             }
