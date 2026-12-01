@@ -52,7 +52,7 @@ Pagefile Windows commit limitini artıra bilər, amma fiziki RAM/VRAM yaratmır;
 
 ## Hazırkı əhatə dairəsi
 
-**Hazırdır:** native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, Shader Model/Mesh Shader capability probe, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, diagnostic Graphics PSO, off-screen draw/fence/readback testi, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
+**Hazırdır:** vahid GPU command context (queue + resource-state tracker), fence ilə bağlı residency mark-ları və native queue smoke əmri.  native DXGI/D3D12 host bootstrap, adapter/VRAM telemetriyası, Shader Model/Mesh Shader capability probe, low-memory büdcə siyasəti, HLSL→DXIL compiler/cache, diagnostic Graphics PSO, off-screen draw/fence/readback testi, Rust supervisor, upstream runtime build inteqrasiyası, yaddaş CSV telemetry və shader/pipeline hazırlıq əmrləri.
 
 **Tam clean-room Xbox emulatoru üçün hələ lazımdır:** Xbox kernel/GDK import uyğunluğu, title image loader, Xbox GPU virtual address/resource virtualizasiyası, Xbox/RDNA2 shader decoder və translator, command-list/descriptor/fence semantikası, audio/input/storage/platform servisləri və oyunun tam uyğunluq testi.
 
