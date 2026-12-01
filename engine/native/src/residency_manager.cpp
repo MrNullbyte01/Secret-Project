@@ -71,24 +71,36 @@ void ResidencyManager::markUsed(
     if (!entry.resident) {
         throw std::logic_error("Cannot mark a non-resident pageable as used by a new GPU submission.");
     }
-    if (entry.lastUseFence && entry.lastUseFence.Get() != fence &&
-        !canEvictLocked(entry)) {
-        throw std::logic_error("Previous queue fence must complete before changing the tracked residency fence.");
+    const auto existing = std::find_if(
+        entry.lastUseFences.begin(), entry.lastUseFences.end(),
+        [fence](const QueueUseFence& use) {
+            return use.fence.Get() == fence;
+        });
+    if (existing != entry.lastUseFences.end()) {
+        if (fenceValue < existing->value) {
+            throw std::invalid_argument(
+                "Residency fence value cannot move backwards for the same queue fence.");
+        }
+        existing->value = fenceValue;
+    } else {
+        // Retain a COM reference to every distinct queue fence used by this
+        // pageable. An unfinished fence from one queue must not block tracking
+        // later work from a different queue; eviction checks the complete set.
+        entry.lastUseFences.push_back(QueueUseFence{fence, fenceValue});
     }
-    if (entry.lastUseFence.Get() == fence &&
-        fenceValue < entry.lastUseFenceValue) {
-        throw std::invalid_argument("Residency fence value cannot move backwards for the same fence.");
-    }
-    entry.lastUseFence = fence;
-    entry.lastUseFenceValue = fenceValue;
     entry.lastTouch = ++clock_;
 }
 
 bool ResidencyManager::canEvictLocked(const Entry& entry) const noexcept {
-    if (!entry.lastUseFence || entry.lastUseFenceValue == 0) return true;
-    const UINT64 completed = entry.lastUseFence->GetCompletedValue();
-    return completed != std::numeric_limits<UINT64>::max() &&
-           completed >= entry.lastUseFenceValue;
+    for (const auto& use : entry.lastUseFences) {
+        if (!use.fence || use.value == 0) continue;
+        const UINT64 completed = use.fence->GetCompletedValue();
+        if (completed == std::numeric_limits<UINT64>::max() ||
+            completed < use.value) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool ResidencyManager::evictLocked(Entry& entry) {
