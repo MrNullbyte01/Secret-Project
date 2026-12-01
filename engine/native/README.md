@@ -148,11 +148,15 @@ TiledResourceManager now accepts an optional GpuQueue pointer in its constructor
 
 ### NVC1 guest command stream parser
 
-NULL-VI now defines its own internal NVC1 command-stream ABI; this is not an Xbox command-buffer format. Its 16-byte header carries magic/version/header-size/command-count/payload-size fields. Each 24-byte packet currently accepts NOP, BarrierAll, and Dispatch, a host-side compute dispatch description. The parser rejects unknown opcodes/flags, invalid sizes, trailing or truncated data, zero resource IDs, and no-op state transitions. A dedicated CTest target exercises the parser. This stage validates and decodes the byte stream only; it does not yet read Xbox commands or execute D3D12 command lists.
+NULL-VI now defines its own internal NVC1 command-stream ABI; this is not an Xbox command-buffer format. Its 16-byte header carries magic/version/header-size/command-count/payload-size fields. Each 24-byte packet accepts NOP, BarrierAll, Dispatch, and CopyBuffer. CopyBuffer uses the packet's final dword as a nonzero byte count; its source/destination resource IDs and 32-bit offsets are range-checked. The parser rejects unknown opcodes/flags, invalid sizes, trailing or truncated data, zero resource IDs, and no-op state transitions. A dedicated CTest target exercises the parser. This stage validates and decodes the byte stream only; it does not yet read Xbox commands or execute D3D12 command lists.
 
 ### NVC1 host command processor
 
 GuestCommandProcessor maps decoded NVC1 guest resource IDs to host ID3D12Resource objects. Before recording a BarrierAll, it preflights the entire stream: every resource ID must exist and each packet's before-state must match ResourceStateTracker. D3D12 transition barriers are recorded only after all commands pass validation, preventing a later invalid packet from leaving a partially recorded stream. Queue submission and command-list lifetime remain caller-owned. This executes only the internal NVC1 format; Xbox packet decoding and real game command semantics are not implemented. The processor also exposes explicit guest buffer-address mapping/resolution backed by `GpuVirtualAddressSpace`; resource unregistration is refused while mappings remain. Placed allocations can be unmapped with fence-deferred retirement. This is a host address-translation primitive only, not Xbox page-table semantics, and the current NVC1 packet ABI does not yet carry GPU addresses.
+
+### NVC1 CopyBuffer execution
+
+`CopyBuffer` identifies a source resource ID, destination resource ID, source offset, destination offset, and byte count. The parser rejects zero/equal resource IDs, zero byte counts, and 32-bit offset-range overflow. The command processor preflights both registered objects, requires buffer resources, checks both resource bounds, and requires the tracked states to be `COPY_SOURCE` and `COPY_DEST` before recording `ID3D12GraphicsCommandList::CopyBufferRegion`. `--nvc1-copy-smoke` uploads a deterministic 4 KiB pattern, records a copy through the NVC1 processor, reads the destination back, and compares every byte. This is a host D3D12 copy primitive, not Xbox packet semantics.
 
 ### NVC1 compute Dispatch
 
