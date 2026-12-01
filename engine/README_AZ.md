@@ -59,6 +59,8 @@ Debug Layer aktiv olanda D3D12 InfoQueue corruption və error səviyyəli mesajl
 
 `--resource-smoke` əmri committed default/upload/transient allocation-ların canlı ölçülərini və yenilənmiş local-memory planını göstərir. Həmçinin move-only allocation ownership və RAII-dən sonra ledger-in sıfırlanmasını yoxlayır.
 
+Allocator indi eyni dinamik DXGI büdcəsi və move-only lifetime ledger-i altında multi-mip Texture2DArray və Texture3D resurslarını da yaradır. `--resource-smoke` array/volume allocation, yanlış texture parametrlərinin rəddi, canlı class counter-ləri və RAII release-ni yoxlayır.
+
 ## Hazırkı icra vəziyyəti
 
 Native host oyun title loader-i deyil. NVC1 command stream resource mapping, command preflight, D3D12 copy/dispatch və queue-fence lifetime yoxlamaları üçün NULL-VI daxilində yaradılmış formatdır; Xbox packet decoder və ya oyunun uyğunluq sübutu deyil.
