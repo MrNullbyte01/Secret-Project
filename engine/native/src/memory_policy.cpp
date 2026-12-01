@@ -38,13 +38,13 @@ bool fitsAllocationBudget(std::uint64_t liveBytes,
                           std::uint64_t requestBytes,
                           std::uint64_t dynamicCeilingBytes,
                           std::uint64_t hardCeilingBytes) noexcept {
-    if (requestBytes == 0 ||
-        requestBytes > dynamicCeilingBytes ||
+    if (requestBytes == 0 || requestBytes > dynamicAvailableBytes ||
         requestBytes > hardCeilingBytes) {
         return false;
     }
-    return liveBytes <= dynamicCeilingBytes - requestBytes &&
-           liveBytes <= hardCeilingBytes - requestBytes;
+    // DXGI-derived dynamicAvailableBytes already describes remaining headroom.
+    // Only the hard process ceiling is an aggregate live+request limit.
+    return liveBytes <= hardCeilingBytes - requestBytes;
 }
 
 }
