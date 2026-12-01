@@ -24,26 +24,51 @@ std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
     return value + padding;
 }
 
-void insertFreeRangeLocked(PlacedHeapState& state,
-                            std::uint64_t offset, std::uint64_t size) {
-    if (size == 0) return;
-    state.liveBytes -= std::min(state.liveBytes, size);
-    state.freeRanges.push_back({offset, size});
+void coalesceFreeRangesLocked(PlacedHeapState& state) noexcept {
     std::sort(state.freeRanges.begin(), state.freeRanges.end(),
         [](const HeapFreeRange& a, const HeapFreeRange& b) {
             return a.offset < b.offset;
         });
-    std::vector<HeapFreeRange> merged;
-    merged.reserve(state.freeRanges.size());
-    for (const auto& range : state.freeRanges) {
-        if (!merged.empty() &&
-            merged.back().offset + merged.back().size == range.offset) {
-            merged.back().size += range.size;
-        } else {
-            merged.push_back(range);
+
+    // Compact in place. Freeing a placed allocation must not need a second
+    // temporary vector allocation, especially from a noexcept RAII destructor.
+    std::size_t writeIndex = 0;
+    for (std::size_t readIndex = 0;
+         readIndex < state.freeRanges.size(); ++readIndex) {
+        const auto range = state.freeRanges[readIndex];
+        if (writeIndex != 0) {
+            auto& previous = state.freeRanges[writeIndex - 1];
+            const auto previousEnd =
+                previous.offset <= std::numeric_limits<std::uint64_t>::max() -
+                    previous.size
+                ? previous.offset + previous.size
+                : std::numeric_limits<std::uint64_t>::max();
+            if (previousEnd >= range.offset) {
+                const auto rangeEnd =
+                    range.offset <= std::numeric_limits<std::uint64_t>::max() -
+                        range.size
+                    ? range.offset + range.size
+                    : std::numeric_limits<std::uint64_t>::max();
+                if (rangeEnd > previousEnd) {
+                    previous.size = rangeEnd - previous.offset;
+                }
+                continue;
+            }
         }
+        if (writeIndex != readIndex) {
+            state.freeRanges[writeIndex] = range;
+        }
+        ++writeIndex;
     }
-    state.freeRanges.swap(merged);
+    state.freeRanges.resize(writeIndex);
+}
+
+void insertFreeRangeLocked(PlacedHeapState& state,
+                           std::uint64_t offset, std::uint64_t size) {
+    if (size == 0) return;
+    state.liveBytes -= std::min(state.liveBytes, size);
+    state.freeRanges.push_back({offset, size});
+    coalesceFreeRangesLocked(state);
 }
 
 void returnRange(const std::shared_ptr<PlacedHeapState>& state,
@@ -132,6 +157,14 @@ PlacedHeapArena::PlacedHeapArena(ID3D12Device* device, IDXGIAdapter3* adapter,
     device_ = device;
     adapter_ = adapter;
     state_->capacityBytes = heapSizeBytes;
+
+    // A D3D12 placed allocation is at least 4 KiB aligned. Reserve enough
+    // bookkeeping slots for the arena's worst-case fragmentation up front so
+    // RAII release and fence collection do not grow these vectors.
+    const auto maximumAllocations = static_cast<std::size_t>(
+        heapSizeBytes / (4ull * 1024ull));
+    state_->freeRanges.reserve(maximumAllocations + 1u);
+    state_->pendingReleases.reserve(maximumAllocations);
 }
 
 void PlacedHeapArena::ensureHeapLocked() {
@@ -274,20 +307,7 @@ PlacedAllocation PlacedHeapArena::allocate(
             IID_PPV_ARGS(&resource));
         if (FAILED(hr)) {
             state_->freeRanges.push_back({alignedOffset, info.SizeInBytes});
-            std::sort(state_->freeRanges.begin(), state_->freeRanges.end(),
-                [](const HeapFreeRange& a, const HeapFreeRange& b) {
-                    return a.offset < b.offset;
-                });
-            std::vector<HeapFreeRange> merged;
-            for (const auto& item : state_->freeRanges) {
-                if (!merged.empty() &&
-                    merged.back().offset + merged.back().size == item.offset) {
-                    merged.back().size += item.size;
-                } else {
-                    merged.push_back(item);
-                }
-            }
-            state_->freeRanges.swap(merged);
+            coalesceFreeRangesLocked(*state_);
             fail("ID3D12Device::CreatePlacedResource", hr);
         }
         state_->liveBytes += info.SizeInBytes;
