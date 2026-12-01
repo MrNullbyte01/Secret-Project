@@ -249,6 +249,28 @@ std::uint64_t runBufferUavComputeSmoke(
     context.wait(fence);
     verifyReadback(readbackA.Get(), 0);
     verifyReadback(readbackB.Get(), 17);
+
+    // Descriptor slots and their retained resources are released only after
+    // the command context confirms completion of the final submission.
+    context.retireDescriptor(std::move(vaView), fence);
+    for (auto& allocation : table) {
+        context.retireDescriptor(std::move(allocation), fence);
+    }
+    if (vaHeap.pendingReleaseCount() != 1 ||
+        tableHeap.pendingReleaseCount() != validTable.size() ||
+        vaHeap.liveCount() != 1 ||
+        tableHeap.liveCount() != validTable.size()) {
+        throw std::runtime_error(
+            "Descriptor retirement did not preserve in-flight allocations.");
+    }
+    if (vaHeap.collectCompleted() != 1 ||
+        tableHeap.collectCompleted() != validTable.size() ||
+        vaHeap.liveCount() != 0 || tableHeap.liveCount() != 0 ||
+        vaHeap.freeCount() != vaHeap.capacity() ||
+        tableHeap.freeCount() != tableHeap.capacity()) {
+        throw std::runtime_error(
+            "Completed GPU descriptor allocations were not fully reclaimed.");
+    }
     return static_cast<std::uint64_t>(ElementCount) * 2;
 }
 } // namespace nullvi
