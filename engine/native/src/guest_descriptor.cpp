@@ -533,8 +533,18 @@ DescriptorAllocation GuestDescriptorTable::createTexture2DSrv(
     }
 
     if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
-        entry.desc.DepthOrArraySize != 1 || entry.desc.SampleDesc.Count != 1) {
-        throw std::invalid_argument("Guest texture SRV references a resource that is not a supported 2D texture.");
+        entry.desc.SampleDesc.Count != 1) {
+        throw std::invalid_argument("Guest texture SRV references a resource that is not a supported non-MSAA 2D texture.");
+    }
+    if (guest.dimension == GuestTextureViewDimension::Texture2D) {
+        if (entry.desc.DepthOrArraySize != 1) {
+            throw std::invalid_argument(
+                "A Texture2D view cannot target a multi-slice Texture2DArray resource.");
+        }
+    } else if (guest.firstArraySlice >= entry.desc.DepthOrArraySize ||
+               guest.arraySize > entry.desc.DepthOrArraySize - guest.firstArraySlice) {
+        throw std::out_of_range(
+            "Guest Texture2DArray SRV slice range exceeds the registered texture.");
     }
     if ((entry.flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) != 0) {
         throw std::invalid_argument("Guest texture SRV references a resource created with DENY_SHADER_RESOURCE.");
@@ -556,11 +566,21 @@ DescriptorAllocation GuestDescriptorTable::createTexture2DSrv(
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv.Format = guest.format;
-    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    srv.Texture2D.MostDetailedMip = guest.mostDetailedMip;
-    srv.Texture2D.MipLevels = guest.mipLevels;
-    srv.Texture2D.PlaneSlice = guest.planeSlice;
-    srv.Texture2D.ResourceMinLODClamp = 0.0f;
+    if (guest.dimension == GuestTextureViewDimension::Texture2D) {
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        srv.Texture2D.MostDetailedMip = guest.mostDetailedMip;
+        srv.Texture2D.MipLevels = guest.mipLevels;
+        srv.Texture2D.PlaneSlice = guest.planeSlice;
+        srv.Texture2D.ResourceMinLODClamp = 0.0f;
+    } else {
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        srv.Texture2DArray.MostDetailedMip = guest.mostDetailedMip;
+        srv.Texture2DArray.MipLevels = guest.mipLevels;
+        srv.Texture2DArray.FirstArraySlice = guest.firstArraySlice;
+        srv.Texture2DArray.ArraySize = guest.arraySize;
+        srv.Texture2DArray.PlaneSlice = guest.planeSlice;
+        srv.Texture2DArray.ResourceMinLODClamp = 0.0f;
+    }
     destinationHeap.writeShaderResourceView(allocation, entry.resource.Get(), &srv);
     return allocation;
 }
@@ -583,8 +603,18 @@ DescriptorAllocation GuestDescriptorTable::createTexture2DUav(
     }
 
     if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
-        entry.desc.DepthOrArraySize != 1 || entry.desc.SampleDesc.Count != 1) {
-        throw std::invalid_argument("Guest texture UAV references a resource that is not a supported 2D texture.");
+        entry.desc.SampleDesc.Count != 1) {
+        throw std::invalid_argument("Guest texture UAV references a resource that is not a supported non-MSAA 2D texture.");
+    }
+    if (guest.dimension == GuestTextureViewDimension::Texture2D) {
+        if (entry.desc.DepthOrArraySize != 1) {
+            throw std::invalid_argument(
+                "A Texture2D UAV view cannot target a multi-slice Texture2DArray resource.");
+        }
+    } else if (guest.firstArraySlice >= entry.desc.DepthOrArraySize ||
+               guest.arraySize > entry.desc.DepthOrArraySize - guest.firstArraySlice) {
+        throw std::out_of_range(
+            "Guest Texture2DArray UAV slice range exceeds the registered texture.");
     }
     if ((entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
         throw std::invalid_argument("Guest texture UAV references a resource not created with ALLOW_UNORDERED_ACCESS.");
@@ -605,9 +635,17 @@ DescriptorAllocation GuestDescriptorTable::createTexture2DUav(
     auto allocation = destinationHeap.allocate();
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
     uav.Format = guest.format;
-    uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-    uav.Texture2D.MipSlice = guest.mostDetailedMip;
-    uav.Texture2D.PlaneSlice = guest.planeSlice;
+    if (guest.dimension == GuestTextureViewDimension::Texture2D) {
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        uav.Texture2D.MipSlice = guest.mostDetailedMip;
+        uav.Texture2D.PlaneSlice = guest.planeSlice;
+    } else {
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+        uav.Texture2DArray.MipSlice = guest.mostDetailedMip;
+        uav.Texture2DArray.FirstArraySlice = guest.firstArraySlice;
+        uav.Texture2DArray.ArraySize = guest.arraySize;
+        uav.Texture2DArray.PlaneSlice = guest.planeSlice;
+    }
     destinationHeap.writeUnorderedAccessView(allocation, entry.resource.Get(), &uav);
     return allocation;
 }
