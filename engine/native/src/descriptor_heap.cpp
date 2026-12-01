@@ -29,6 +29,34 @@ DescriptorAllocation::~DescriptorAllocation() {
     reset();
 }
 
+void DescriptorAllocation::retireAfter(ID3D12Fence* fence, std::uint64_t fenceValue) {
+    if (!state_) {
+        throw std::logic_error("Cannot defer-release an empty descriptor allocation.");
+    }
+    if (!fence || fenceValue == 0) {
+        throw std::invalid_argument("Deferred descriptor release requires a fence and non-zero value.");
+    }
+
+    auto state = state_;
+    DescriptorHeapState::PendingRelease pending{};
+    pending.fence = fence;
+    pending.index = handle_.index;
+    pending.generation = handle_.generation;
+    pending.fenceValue = fenceValue;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (pending.index >= state->generations.size() ||
+            state->generations[pending.index] != pending.generation ||
+            std::find(state->freeSlots.begin(), state->freeSlots.end(), pending.index) !=
+                state->freeSlots.end()) {
+            throw std::logic_error("Cannot defer-release a stale descriptor allocation.");
+        }
+        state->pendingReleases.push_back(std::move(pending));
+    }
+    state_.reset();
+    handle_ = {};
+}
+
 void DescriptorAllocation::reset() noexcept {
     auto state = std::move(state_);
     if (!state) return;
@@ -135,6 +163,36 @@ std::uint32_t DescriptorHeapArena::liveCount() const noexcept {
 std::uint32_t DescriptorHeapArena::freeCount() const noexcept {
     std::lock_guard<std::mutex> lock(state_->mutex);
     return static_cast<std::uint32_t>(state_->freeSlots.size());
+}
+
+std::uint32_t DescriptorHeapArena::pendingReleaseCount() const noexcept {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return static_cast<std::uint32_t>(state_->pendingReleases.size());
+}
+
+std::uint32_t DescriptorHeapArena::collectCompleted() {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    std::uint32_t reclaimed = 0;
+    auto it = state_->pendingReleases.begin();
+    while (it != state_->pendingReleases.end()) {
+        const UINT64 completed = it->fence->GetCompletedValue();
+        // UINT64_MAX indicates device removal; never recycle on ambiguous completion.
+        if (completed != UINT64_MAX && completed >= it->fenceValue) {
+            const auto index = it->index;
+            if (index < state_->generations.size() &&
+                state_->generations[index] == it->generation) {
+                state_->freeSlots.push_back(index);
+                ++state_->generations[index];
+                if (state_->generations[index] == 0) ++state_->generations[index];
+                if (state_->liveCount != 0) --state_->liveCount;
+            }
+            it = state_->pendingReleases.erase(it);
+            ++reclaimed;
+        } else {
+            ++it;
+        }
+    }
+    return reclaimed;
 }
 
 void DescriptorHeapArena::validateAllocation(
