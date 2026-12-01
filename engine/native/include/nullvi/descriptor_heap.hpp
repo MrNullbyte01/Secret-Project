@@ -25,6 +25,7 @@ struct DescriptorHeapState {
     std::vector<std::uint32_t> generations;
     struct PendingRelease {
         Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+        Microsoft::WRL::ComPtr<ID3D12Resource> retainedResource;
         std::uint32_t index{};
         std::uint32_t generation{};
         std::uint64_t fenceValue{};
@@ -47,6 +48,7 @@ public:
 
     const DescriptorHandle& handle() const noexcept { return handle_; }
     explicit operator bool() const noexcept { return state_ != nullptr; }
+    bool hasRetainedResource() const noexcept { return retainedResource_ != nullptr; }
     // Delay slot reuse until the GPU fence reaches fenceValue.
     // The caller must signal the fence after the final GPU use of this descriptor.
     void retireAfter(ID3D12Fence* fence, std::uint64_t fenceValue);
@@ -58,6 +60,7 @@ private:
                          DescriptorHandle handle) noexcept;
     std::shared_ptr<DescriptorHeapState> state_;
     DescriptorHandle handle_{};
+    mutable Microsoft::WRL::ComPtr<ID3D12Resource> retainedResource_;
 };
 
 class DescriptorHeapArena {
