@@ -84,9 +84,19 @@ void ResourceAllocator::refreshPlanLocked() {
         0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local);
     if (FAILED(hr)) fail("QueryVideoMemoryInfo during allocation", hr);
 
+    // DXGI usage can lag an allocation by a short interval. Use the greater
+    // of DXGI's report and our live DEFAULT-heap ledger, not their sum, so
+    // known resources are not temporarily omitted or double-counted.
+    const auto trackedLocalBytes =
+        ledger_->transientBytes >
+            std::numeric_limits<std::uint64_t>::max() - ledger_->defaultBytes
+        ? std::numeric_limits<std::uint64_t>::max()
+        : ledger_->defaultBytes + ledger_->transientBytes;
+
     GpuMemorySnapshot snapshot{};
     snapshot.localBudgetBytes = local.Budget;
-    snapshot.localUsageBytes = local.CurrentUsage;
+    snapshot.localUsageBytes = std::max(
+        local.CurrentUsage, trackedLocalBytes);
     plan_ = makeMemoryPlan(snapshot);
 }
 
@@ -137,6 +147,11 @@ GpuAllocation ResourceAllocator::allocateTexture2D(
 GpuAllocation ResourceAllocator::create(
     const D3D12_RESOURCE_DESC& desc, ResourceClass resourceClass,
     D3D12_RESOURCE_STATES initialState) {
+    if (resourceClass != ResourceClass::Default &&
+        resourceClass != ResourceClass::Upload &&
+        resourceClass != ResourceClass::Transient) {
+        throw std::invalid_argument("Unknown NULL-VI resource allocation class.");
+    }
     std::lock_guard<std::mutex> lock(ledger_->mutex);
     refreshPlanLocked();
 
