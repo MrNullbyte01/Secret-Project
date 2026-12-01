@@ -4,13 +4,13 @@
 #include "nullvi/guest_command_processor.hpp"
 #include "nullvi/guest_command_stream.hpp"
 #include "nullvi/gpu_command_context.hpp"
+#include "nullvi/gpu_va_space.hpp"
 #include "nullvi/pipeline.hpp"
 #include "nullvi/shader_compiler.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,8 +21,10 @@ namespace {
 constexpr std::uint32_t ElementCount = 1024;
 constexpr std::uint32_t ElementBytes = sizeof(std::uint32_t);
 constexpr std::uint32_t BufferBytes = ElementCount * ElementBytes;
-constexpr std::uint32_t BufferResourceId = 0x4e560201u;
+constexpr std::uint32_t OutputAId = 0x4e560201u;
+constexpr std::uint32_t OutputBId = 0x4e560203u;
 constexpr std::uint32_t ComputePipelineId = 0x4e560202u;
+constexpr std::uint64_t GuestOutputABase = 0x400000000ull;
 
 D3D12_HEAP_PROPERTIES heapProperties(D3D12_HEAP_TYPE type) {
     D3D12_HEAP_PROPERTIES p{};
@@ -33,7 +35,6 @@ D3D12_HEAP_PROPERTIES heapProperties(D3D12_HEAP_TYPE type) {
     p.VisibleNodeMask = 1;
     return p;
 }
-
 D3D12_RESOURCE_DESC bufferDescription(std::uint64_t bytes, D3D12_RESOURCE_FLAGS flags) {
     D3D12_RESOURCE_DESC d{};
     d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -46,7 +47,6 @@ D3D12_RESOURCE_DESC bufferDescription(std::uint64_t bytes, D3D12_RESOURCE_FLAGS 
     d.Flags = flags;
     return d;
 }
-
 void put16(std::vector<std::byte>& b, std::size_t o, std::uint16_t v) {
     b[o] = static_cast<std::byte>(v & 0xffu);
     b[o + 1] = static_cast<std::byte>((v >> 8) & 0xffu);
@@ -55,8 +55,8 @@ void put32(std::vector<std::byte>& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i)
         b[o + i] = static_cast<std::byte>((v >> (i * 8)) & 0xffu);
 }
-
-std::array<std::byte, GuestDescriptorBytes> makeStructuredUavWire() {
+std::array<std::byte, GuestDescriptorBytes> makeStructuredUavWire(
+    std::uint32_t resourceId, std::uint32_t firstElement = 0) {
     std::array<std::byte, GuestDescriptorBytes> b{};
     auto write16 = [&](std::size_t o, std::uint16_t v) {
         b[o] = static_cast<std::byte>(v & 0xffu);
@@ -69,15 +69,14 @@ std::array<std::byte, GuestDescriptorBytes> makeStructuredUavWire() {
     write32(0, GuestDescriptorMagic);
     write16(4, 1);
     b[6] = static_cast<std::byte>(static_cast<std::uint8_t>(GuestDescriptorKind::UavBuffer));
-    b[7] = static_cast<std::byte>(1); // Buffer dimension
+    b[7] = static_cast<std::byte>(1);
     write32(8, static_cast<std::uint32_t>(GuestBufferFormat::Structured));
-    write32(12, BufferResourceId);
-    write32(16, 0);
+    write32(12, resourceId);
+    write32(16, firstElement);
     write32(20, ElementCount);
     write32(24, ElementBytes);
     return b;
 }
-
 std::vector<std::byte> makeDispatchStream() {
     std::vector<std::byte> b(GuestCommandStreamHeaderBytes + GuestCommandPacketBytes);
     b[0] = std::byte{'N'}; b[1] = std::byte{'V'};
@@ -94,112 +93,138 @@ std::vector<std::byte> makeDispatchStream() {
     put32(b, p + 16, 1);
     return b;
 }
+Microsoft::WRL::ComPtr<ID3D12Resource> createBuffer(
+    ID3D12Device* device, D3D12_HEAP_TYPE heapType,
+    D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES initialState) {
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    const auto heap = heapProperties(heapType);
+    const auto desc = bufferDescription(BufferBytes, flags);
+    const HRESULT hr = device->CreateCommittedResource(
+        &heap, D3D12_HEAP_FLAG_NONE, &desc, initialState, nullptr,
+        IID_PPV_ARGS(&resource));
+    if (FAILED(hr))
+        throw std::runtime_error("D3D12 buffer allocation failed (HRESULT " +
+            std::to_string(static_cast<unsigned long>(hr)) + ").");
+    return resource;
+}
+void verifyReadback(ID3D12Resource* readback, std::uint32_t salt) {
+    void* mapped = nullptr;
+    D3D12_RANGE readRange{0, BufferBytes};
+    const HRESULT hr = readback->Map(0, &readRange, &mapped);
+    if (FAILED(hr) || !mapped)
+        throw std::runtime_error("Buffer UAV readback map failed.");
+    bool matches = true;
+    const auto* values = static_cast<const std::uint32_t*>(mapped);
+    for (std::uint32_t i = 0; i < ElementCount; ++i) {
+        const std::uint32_t expected = i * 1664525u + 1013904223u + salt;
+        if (values[i] != expected) { matches = false; break; }
+    }
+    D3D12_RANGE noWrite{0, 0};
+    readback->Unmap(0, &noWrite);
+    if (!matches) throw std::runtime_error("Multi-UAV compute output mismatch.");
+}
 }
 
 std::uint64_t runBufferUavComputeSmoke(
     ID3D12Device* device, const std::filesystem::path& shaderSource) {
     if (!device) throw std::invalid_argument("D3D12 device pointer is null.");
-
     ShaderCompiler compiler("shader-cache");
     const auto pipeline = createUavComputePipeline(
-        device, compiler, shaderSource, L"cs_main", L"cs_6_0", 1);
+        device, compiler, shaderSource, L"cs_main", L"cs_6_0", 2);
 
-    const auto defaultHeap = heapProperties(D3D12_HEAP_TYPE_DEFAULT);
-    const auto readbackHeap = heapProperties(D3D12_HEAP_TYPE_READBACK);
-    const auto desc = bufferDescription(
-        BufferBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    Microsoft::WRL::ComPtr<ID3D12Resource> output;
-    HRESULT hr = device->CreateCommittedResource(
-        &defaultHeap, D3D12_HEAP_FLAG_NONE, &desc,
-        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&output));
-    if (FAILED(hr)) throw std::runtime_error("Buffer UAV output allocation failed.");
+    auto outputA = createBuffer(device, D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+    auto outputB = createBuffer(device, D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+    auto readbackA = createBuffer(device, D3D12_HEAP_TYPE_READBACK,
+        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    auto readbackB = createBuffer(device, D3D12_HEAP_TYPE_READBACK,
+        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
 
-    const auto readbackDesc = bufferDescription(BufferBytes, D3D12_RESOURCE_FLAG_NONE);
-    Microsoft::WRL::ComPtr<ID3D12Resource> readback;
-    hr = device->CreateCommittedResource(
-        &readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
-        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback));
-    if (FAILED(hr)) throw std::runtime_error("Buffer UAV readback allocation failed.");
-
-    DescriptorHeapArena descriptorHeap(
-        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
     GuestDescriptorTable guestDescriptors;
-    guestDescriptors.registerBuffer(BufferResourceId, output.Get());
-    constexpr std::uint64_t GuestOutputBase = 0x400000000ull;
+    guestDescriptors.registerBuffer(OutputAId, outputA.Get());
+    guestDescriptors.registerBuffer(OutputBId, outputB.Get());
+
+    DescriptorHeapArena vaHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
     GpuVirtualAddressSpace guestAddressSpace;
-    guestAddressSpace.mapBuffer(
-        GuestOutputBase, output.Get(), 0, BufferBytes);
-    const auto wire = makeStructuredUavWire();
-    const auto freeBeforeBoundaryCheck = descriptorHeap.freeCount();
+    guestAddressSpace.mapBuffer(GuestOutputABase, outputA.Get(), 0, BufferBytes);
+    const auto wireA = makeStructuredUavWire(OutputAId);
+    const auto freeBeforeBoundaryCheck = vaHeap.freeCount();
     bool rejectedGuestVaOverrun = false;
     try {
         (void)guestDescriptors.createBufferViewFromGuestAddress(
-            wire, descriptorHeap, guestAddressSpace,
-            GuestOutputBase + BufferBytes - ElementBytes);
-    } catch (const std::out_of_range&) {
-        rejectedGuestVaOverrun = true;
-    }
-    if (!rejectedGuestVaOverrun ||
-        descriptorHeap.freeCount() != freeBeforeBoundaryCheck) {
-        throw std::runtime_error(
-            "Guest VA descriptor boundary check failed or consumed a descriptor slot.");
-    }
-    auto uav = guestDescriptors.createBufferViewFromGuestAddress(
-        wire, descriptorHeap, guestAddressSpace, GuestOutputBase);
-    if (!uav.hasRetainedResource() || !uav.handle().shaderVisible ||
-        uav.handle().gpu.ptr == 0)
-        throw std::runtime_error("Structured-buffer UAV translation did not retain its resource or GPU handle.");
+            wireA, vaHeap, guestAddressSpace,
+            GuestOutputABase + BufferBytes - ElementBytes);
+    } catch (const std::out_of_range&) { rejectedGuestVaOverrun = true; }
+    if (!rejectedGuestVaOverrun || vaHeap.freeCount() != freeBeforeBoundaryCheck)
+        throw std::runtime_error("Guest VA boundary check failed or consumed a descriptor slot.");
+    auto vaView = guestDescriptors.createBufferViewFromGuestAddress(
+        wireA, vaHeap, guestAddressSpace, GuestOutputABase);
+    if (!vaView.hasRetainedResource() || vaView.handle().gpu.ptr == 0)
+        throw std::runtime_error("Guest VA buffer view translation failed.");
+
+    DescriptorHeapArena tableHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
+    std::array<std::array<std::byte, GuestDescriptorBytes>, 2> invalidTable{
+        wireA, makeStructuredUavWire(OutputBId, ElementCount)};
+    const auto freeBeforeTableValidation = tableHeap.freeCount();
+    bool rejectedInvalidTable = false;
+    try { (void)guestDescriptors.createBufferViewTable(invalidTable, tableHeap); }
+    catch (const std::out_of_range&) { rejectedInvalidTable = true; }
+    if (!rejectedInvalidTable || tableHeap.freeCount() != freeBeforeTableValidation)
+        throw std::runtime_error("Invalid buffer descriptor table was not rejected atomically.");
+
+    const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> validTable{
+        wireA, makeStructuredUavWire(OutputBId)};
+    auto table = guestDescriptors.createBufferViewTable(validTable, tableHeap);
+    if (table.size() != 2 || !table[0].hasRetainedResource() ||
+        !table[1].hasRetainedResource() || table[0].handle().gpu.ptr == 0 ||
+        table[1].handle().gpu.ptr == 0)
+        throw std::runtime_error("Two-entry contiguous UAV table creation failed.");
+    const auto increment = device->GetDescriptorHandleIncrementSize(
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    if (table[1].handle().gpu.ptr != table[0].handle().gpu.ptr + increment)
+        throw std::runtime_error("Buffer UAV descriptors are not physically contiguous.");
 
     GuestCommandProcessor processor;
-    processor.registerComputePipeline(
-        ComputePipelineId, pipeline.state.Get(), pipeline.rootSignature.Get(),
-        descriptorHeap.heap(), uav.handle().gpu);
-
+    processor.registerComputePipeline(ComputePipelineId, pipeline.state.Get(),
+        pipeline.rootSignature.Get(), tableHeap.heap(), table[0].handle().gpu);
     GpuCommandContext context;
     context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
-    context.states().registerResource(output.Get(), D3D12_RESOURCE_STATE_COMMON);
-    context.states().registerResource(readback.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+    context.states().registerResource(outputA.Get(), D3D12_RESOURCE_STATE_COMMON);
+    context.states().registerResource(outputB.Get(), D3D12_RESOURCE_STATE_COMMON);
+    context.states().registerResource(readbackA.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+    context.states().registerResource(readbackB.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
 
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
-    hr = device->CreateCommandAllocator(
+    HRESULT hr = device->CreateCommandAllocator(
         D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
-    if (FAILED(hr)) throw std::runtime_error("Buffer UAV command allocator creation failed.");
+    if (FAILED(hr)) throw std::runtime_error("Multi-UAV command allocator creation failed.");
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commands;
-    hr = device->CreateCommandList(
-        0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
-        IID_PPV_ARGS(&commands));
-    if (FAILED(hr)) throw std::runtime_error("Buffer UAV command-list creation failed.");
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+        allocator.Get(), nullptr, IID_PPV_ARGS(&commands));
+    if (FAILED(hr)) throw std::runtime_error("Multi-UAV command-list creation failed.");
 
-    context.states().transitionAll(
-        commands.Get(), output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    context.states().transitionAll(commands.Get(), outputA.Get(),
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    context.states().transitionAll(commands.Get(), outputB.Get(),
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const auto stream = makeDispatchStream();
     processor.record(stream, commands.Get(), context.states());
-    context.states().uavBarrier(commands.Get(), output.Get());
-    context.states().transitionAll(
-        commands.Get(), output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-    commands->CopyBufferRegion(readback.Get(), 0, output.Get(), 0, BufferBytes);
+    context.states().uavBarrier(commands.Get(), outputA.Get());
+    context.states().uavBarrier(commands.Get(), outputB.Get());
+    context.states().transitionAll(commands.Get(), outputA.Get(),
+        D3D12_RESOURCE_STATE_COPY_SOURCE);
+    context.states().transitionAll(commands.Get(), outputB.Get(),
+        D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commands->CopyBufferRegion(readbackA.Get(), 0, outputA.Get(), 0, BufferBytes);
+    commands->CopyBufferRegion(readbackB.Get(), 0, outputB.Get(), 0, BufferBytes);
     hr = commands->Close();
-    if (FAILED(hr)) throw std::runtime_error("Buffer UAV command-list close failed.");
-
+    if (FAILED(hr)) throw std::runtime_error("Multi-UAV command-list close failed.");
     ID3D12CommandList* lists[] = {commands.Get()};
     const auto fence = context.submit(lists, 1);
     context.wait(fence);
-
-    void* mapped = nullptr;
-    D3D12_RANGE readRange{0, BufferBytes};
-    hr = readback->Map(0, &readRange, &mapped);
-    if (FAILED(hr) || !mapped) throw std::runtime_error("Buffer UAV readback map failed.");
-    bool matches = true;
-    const auto* values = static_cast<const std::uint32_t*>(mapped);
-    for (std::uint32_t i = 0; i < ElementCount; ++i) {
-        const std::uint32_t expected = i * 1664525u + 1013904223u;
-        if (values[i] != expected) { matches = false; break; }
-    }
-    D3D12_RANGE noWrite{0, 0};
-    readback->Unmap(0, &noWrite);
-    if (!matches) throw std::runtime_error("NVC1 buffer UAV compute output did not match the expected pattern.");
-
-    return ElementCount;
+    verifyReadback(readbackA.Get(), 0);
+    verifyReadback(readbackB.Get(), 17);
+    return static_cast<std::uint64_t>(ElementCount) * 2;
 }
-
 } // namespace nullvi
