@@ -250,6 +250,35 @@ int main() {
               concurrentStats.availableBytes == ConcurrentRingBytes,
               "Concurrent allocation/retirement did not restore the entire ring.");
 
+
+        // A cancelled reservation in the middle of the FIFO cannot be
+        // reclaimed until every earlier reservation has reached the head.
+        nullvi::UploadRingAllocator cancellationHoleRing(128);
+        const auto cancellationBlocker = cancellationHoleRing.allocate(32, 16);
+        const auto cancelledMiddle = cancellationHoleRing.allocate(32, 16);
+        const auto cancellationTail = cancellationHoleRing.allocate(16, 16);
+        cancellationHoleRing.cancel(cancelledMiddle.token);
+        const auto beforeHeadCompletes = cancellationHoleRing.stats();
+        check(beforeHeadCompletes.occupiedBytes == 80 &&
+              beforeHeadCompletes.payloadBytes == 48 &&
+              cancellationHoleRing.collectCompleted(0) == 0,
+              "A cancelled middle reservation bypassed an in-flight FIFO head.");
+
+        cancellationHoleRing.retire(cancellationBlocker.token, 5);
+        check(cancellationHoleRing.collectCompleted(4) == 0,
+              "Cancellation hole was reclaimed before the head fence completed.");
+        check(cancellationHoleRing.collectCompleted(5) == 2,
+              "Completed head and following cancelled reservation were not reclaimed together.");
+        const auto afterHoleDrain = cancellationHoleRing.stats();
+        check(afterHoleDrain.activeReservations == 1 &&
+              afterHoleDrain.occupiedBytes == 16 &&
+              afterHoleDrain.payloadBytes == 16,
+              "Draining a cancellation hole corrupted the remaining FIFO tail.");
+        cancellationHoleRing.retire(cancellationTail.token, 6);
+        check(cancellationHoleRing.collectCompleted(6) == 1 &&
+              cancellationHoleRing.stats().availableBytes == 128,
+              "The reservation after a cancellation hole did not drain correctly.");
+
         std::cout << "Upload ring allocator tests: OK\n";
         return 0;
     } catch (const std::exception& error) {
