@@ -126,3 +126,8 @@ These are separate engineering milestones. The current compatibility path remain
 ### D3D12 queue submission timeline
 
 `GpuQueue` owns a command queue, fence and auto-reset event. `submit()` validates a non-empty command-list batch, serializes `ExecuteCommandLists` followed by `Signal`, and returns a monotonically increasing fence value for that exact queue order. `wait()`, `completedValue()` and `isComplete()` expose completion checks and detect the D3D12 device-removed fence sentinel. Queue submission and event waits are independently serialized. This is a host-side queue primitive; it does not yet translate Xbox queue packets, implement multi-queue ownership transfers, or replace the upstream runtime's synchronization model.
+
+
+### Unified GPU command context
+
+`GpuCommandContext` now groups the native queue timeline with the per-subresource `ResourceStateTracker`. Its residency-use helper records the command context's own queue fence in `ResidencyManager`, and rejects fence values that were not submitted by that context. The native host exposes `--queue-smoke` to submit an empty closed DIRECT command list and wait for its fence. This validates host queue submission and completion only; it does not execute Xbox guest command packets or implement guest queue semantics.
