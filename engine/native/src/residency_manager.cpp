@@ -271,6 +271,7 @@ ResidencyStats ResidencyManager::stats() const {
         (void)id;
         result.trackedBytes =
             saturatingAdd(result.trackedBytes, entry.allocationBytes);
+        result.trackedQueueFenceCount += entry.lastUseFences.size();
         if (entry.resident) {
             ++result.residentCount;
             result.residentBytes =
