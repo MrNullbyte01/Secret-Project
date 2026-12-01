@@ -144,7 +144,7 @@ void GuestDescriptorTable::registerBuffer(
     }
     const auto desc = resource->GetDesc();
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || desc.Width == 0) {
-        throw std::invalid_argument("Guest descriptor table currently registers buffer resources only.");
+        throw std::invalid_argument("Guest buffer registration requires a non-empty D3D12 buffer.");
     }
     ResourceEntry entry{};
     entry.resource = resource;
@@ -166,7 +166,8 @@ void GuestDescriptorTable::registerTexture2D(
     const auto desc = resource->GetDesc();
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
         desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 ||
-        desc.MipLevels == 0 || desc.Format == DXGI_FORMAT_UNKNOWN) {
+        desc.MipLevels == 0 || desc.Format == DXGI_FORMAT_UNKNOWN ||
+        (desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) != 0) {
         throw std::invalid_argument(
             "Guest texture registry currently supports single-slice, non-MSAA 2D textures only.");
     }
@@ -201,6 +202,9 @@ DescriptorAllocation GuestDescriptorTable::createBufferView(
         entry = it->second;
     }
 
+    if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
+        throw std::invalid_argument("Guest buffer descriptor references a non-buffer resource.");
+    }
     const std::uint64_t elementBytes = guest.format == GuestBufferFormat::Structured
         ? guest.structureStride : typedElementBytes(guest.format);
     const std::uint64_t first = guest.firstElement;
