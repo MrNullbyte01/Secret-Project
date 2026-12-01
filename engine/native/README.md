@@ -22,7 +22,7 @@ This is the independently authored Windows graphics/host subsystem of NULL-VI. I
 - Actual off-screen triangle draw, command-queue submission, fence synchronization and CPU readback validation.
 - Unit tests for memory policy and exhausted-budget behavior.
 
-The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. The guest GPU VA map currently supports buffer resources only; it is a translation primitive, not Xbox page-table or residency emulation. The descriptor arena allocates host D3D12 descriptor slots but does not yet decode Xbox descriptor formats or rewrite guest descriptor contents. The guest descriptor wire ABI is NULL-VI's own versioned buffer-view format and must not be mistaken for Xbox/XG descriptor bytes. The translator currently supports buffer SRV/UAV views only; texture, sampler, CBV, RTV/DSV guest formats and actual Xbox descriptor decoding remain future work. The residency manager is a host-side coordinator for explicitly registered objects, not Xbox guest paging or page-table emulation. It uses synchronous `MakeResident`/`Evict`; the caller must mark GPU submissions with a fence, and this initial implementation conservatively tracks one queue fence per object at a time. Aliasing barriers, multi-queue fence sets, multiple heap pools, automatic budget-change notifications, and Xbox-specific paging semantics are still missing. The tiled-resource manager currently supports only standard (non-packed) one-mip, single-slice 2D textures in formats that report tiled support. It does not yet handle mip tails, texture arrays, 3D textures, Xbox tile swizzles, game-specific page tables, or automatic texture streaming policy. All mapping updates and texture use must be ordered on the same DIRECT queue or externally synchronized. The caller must apply COPY_SOURCE/COPY_DEST barriers around CopyTiles. A NULL-mapped tile must not be accessed on Tier 1 hardware; newly mapped tiles have undefined contents until uploaded.
+The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. The guest GPU VA map currently supports buffer resources only; it is a translation primitive, not Xbox page-table or residency emulation. The descriptor arena allocates host D3D12 descriptor slots but does not yet decode Xbox descriptor formats or rewrite guest descriptor contents. The guest descriptor wire ABI is NULL-VI's own versioned buffer-view format and must not be mistaken for Xbox/XG descriptor bytes. The translator currently supports buffer SRV/UAV views and single-slice, non-MSAA 2D texture SRVs; texture, sampler, CBV, RTV/DSV guest formats and actual Xbox descriptor decoding remain future work. The residency manager is a host-side coordinator for explicitly registered objects, not Xbox guest paging or page-table emulation. It uses synchronous `MakeResident`/`Evict`; the caller must mark GPU submissions with a fence, and this initial implementation conservatively tracks one queue fence per object at a time. Aliasing barriers, multi-queue fence sets, multiple heap pools, automatic budget-change notifications, and Xbox-specific paging semantics are still missing. The tiled-resource manager currently supports only standard (non-packed) one-mip, single-slice 2D textures in formats that report tiled support. It does not yet handle mip tails, texture arrays, 3D textures, Xbox tile swizzles, game-specific page tables, or automatic texture streaming policy. All mapping updates and texture use must be ordered on the same DIRECT queue or externally synchronized. The caller must apply COPY_SOURCE/COPY_DEST barriers around CopyTiles. A NULL-mapped tile must not be accessed on Tier 1 hardware; newly mapped tiles have undefined contents until uploaded.
 
 ## Build and test (Windows 10/11, Visual Studio 2022)
 
@@ -42,6 +42,8 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 
 
 ### D3D12 tiled textures and 64 KiB tile streaming
+The tiled smoke test also registers its reserved texture with `GuestDescriptorTable` and creates a host D3D12 Texture2D SRV from the internal `NVD1` descriptor. It verifies that a mismatched DXGI format and an out-of-range mip selection are rejected before descriptor creation.
+
 
 `TiledResourceManager` queries `TiledResourcesTier` and per-format `D3D12_FORMAT_SUPPORT2_TILED` support before creating a reserved resource. Version 1 supports one-mip, single-slice 2D textures with standard (non-packed) tile grids. A bounded default-heap tile pool backs the virtual texture; `mapTile` and `unmapTile` issue one-tile `UpdateTileMappings` updates. Tile slots are held in a pending-release list and become reusable only after the manager's DIRECT-queue fence completes. `copyTileFromBuffer` and `copyTileToBuffer` wrap `CopyTiles` for one 64 KiB tile. The caller owns resource-state transitions: upload requires the tiled resource in COPY_DEST and the linear buffer in COPY_SOURCE; readback requires the tiled resource in COPY_SOURCE and the buffer in COPY_DEST. The queue supplied to the manager must also order all commands that use these textures, unless the caller supplies external synchronization.
 
@@ -80,16 +82,16 @@ The 32-byte little-endian record is an internal NULL-VI ABI, not Xbox/XG bytes:
 |---:|---:|---|
 | 0 | 4 | Magic `NVD1` |
 | 4 | 2 | Version (`1`) |
-| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer) |
-| 7 | 1 | Dimension (`1` buffer) |
-| 8 | 4 | Format (`0` structured, `1` R32 float, `2` R32 uint, `3` R32 sint, `4` R16 float, `5` R16 uint, `6` R8 uint) |
+| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer, `3` SRV 2D texture) |
+| 7 | 1 | Dimension (`1` buffer, `2` 2D texture) |
+| 8 | 4 | Buffer: format (`0` structured, `1` R32 float, `2` R32 uint, `3` R32 sint, `4` R16 float, `5` R16 uint, `6` R8 uint). Texture: exact typed `DXGI_FORMAT` matching the registered resource |
 | 12 | 4 | Registered resource ID |
-| 16 | 4 | First element |
-| 20 | 4 | Element count |
-| 24 | 4 | Structure stride (zero for typed formats) |
+| 16 | 4 | Buffer: first element. Texture: most detailed mip |
+| 20 | 4 | Buffer: element count. Texture: mip count |
+| 24 | 4 | Buffer: structure stride (zero for typed formats). Texture: plane slice (currently zero only) |
 | 28 | 4 | Reserved; must be zero |
 
-Only buffer SRV/UAV translation is implemented. Resource IDs must be registered first; views are range-checked against the actual D3D12 buffer size. UAV creation also requires `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`.
+Buffer SRV/UAV views are range-checked against the actual D3D12 buffer size; UAV creation requires `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`. Texture SRV registration currently accepts only single-slice, non-MSAA 2D textures without `DENY_SHADER_RESOURCE`. Mip ranges must fit the resource and the typed format must exactly match the resource format. This can create a host SRV for a reserved tiled texture, but it does not decode Xbox/XG texture descriptors or emulate Xbox tile swizzles.
 
 ## RTX 3050 Ti policy
 
