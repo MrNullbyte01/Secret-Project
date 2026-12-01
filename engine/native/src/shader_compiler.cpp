@@ -1,4 +1,5 @@
 #include "nullvi/shader_compiler.hpp"
+#include "nullvi/dxil_reflection.hpp"
 #include <windows.h>
 #include <bcrypt.h>
 #include <fstream>
@@ -87,14 +88,20 @@ ShaderCompileResult ShaderCompiler::compile(const std::filesystem::path& source,
     const auto input = readFile(absolute);
     const auto key = digest(input + "\n" +
         std::string(entryPoint.begin(), entryPoint.end()) + "\n" +
-        std::string(targetProfile.begin(), targetProfile.end()) + "\nNULLVI_DXC_V1");
-    const auto output = cacheDirectory_ / (std::filesystem::path(key) += L".dxil");
+        std::string(targetProfile.begin(), targetProfile.end()) + "\nNULLVI_DXC_V2_REFLECTION");
+    const auto stem = cacheDirectory_ / std::filesystem::path(key);
+    const auto output = stem.wstring() + L".dxil";
+    const auto assembly = stem.wstring() + L".asm";
     if (std::filesystem::is_regular_file(output) &&
-        std::filesystem::file_size(output) > 0) return {output, true};
+        std::filesystem::file_size(output) > 0 &&
+        std::filesystem::is_regular_file(assembly) &&
+        std::filesystem::file_size(assembly) > 0) {
+        return {output, true, parseDxcResourceBindings(readFile(assembly))};
+    }
 
     const std::wstring command = quote(dxcPath()) + L" -Ges -T " + targetProfile +
-        L" -E " + entryPoint + L" -Fo " + quote(output.wstring()) +
-        L" " + quote(absolute.wstring());
+        L" -E " + entryPoint + L" -Fc " + quote(assembly) +
+        L" -Fo " + quote(output) + L" " + quote(absolute.wstring());
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -113,9 +120,10 @@ ShaderCompileResult ShaderCompiler::compile(const std::filesystem::path& source,
         std::filesystem::file_size(output) == 0) {
         std::error_code ignored;
         std::filesystem::remove(output, ignored);
+        std::filesystem::remove(assembly, ignored);
         throw std::runtime_error("DXC shader compilation failed with exit code " +
                                  std::to_string(exitCode));
     }
-    return {output, false};
+    if (!std::filesystem::is_regular_file(assembly) || std::filesystem::file_size(assembly) == 0) {\n        std::error_code ignored;\n        std::filesystem::remove(output, ignored);\n        throw std::runtime_error("DXC did not produce the requested -Fc assembly listing");\n    }\n    return {output, false, parseDxcResourceBindings(readFile(assembly))};
 }
 }
