@@ -14,6 +14,7 @@
 #include "nullvi/tiled_resource_manager.hpp"
 #include "nullvi/texture_uav_probe.hpp"
 #include "nullvi/texture_mip_probe.hpp"
+#include "nullvi/texture_3d_probe.hpp"
 #include "nullvi/buffer_uav_probe.hpp"
 #include <iostream>
 #include <array>
@@ -139,6 +140,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--texture-mip-subresource-smoke";
         const bool texture2DArraySubresourceMode =
             argc >= 2 && std::string(argv[1]) == "--texture-array-subresource-smoke";
+        const bool texture3DMode =
+            argc >= 2 && std::string(argv[1]) == "--texture-3d-smoke";
         const bool bufferUavComputeMode =
             argc >= 2 && std::string(argv[1]) == "--buffer-uav-compute-smoke";
         if (queueSmokeMode) {
@@ -193,6 +196,14 @@ int main(int argc, char** argv) {
                 gpu.device(), shader);
             std::cout << "NVC1 Texture2DArray UAV fill + SRV-to-UAV copy + readback: "
                       << verifiedPixels << " verified texels across both compute passes\n";
+        } else if (texture3DMode) {
+            const std::filesystem::path shader = argc >= 3
+                ? std::filesystem::path(argv[2])
+                : std::filesystem::path("engine/native/shaders/texture_3d_fill.hlsl");
+            const auto verifiedVoxels = nullvi::runTexture3DSmoke(
+                gpu.device(), shader);
+            std::cout << "NVC1 Texture3D UAV fill + SRV-to-UAV copy + readback: "
+                      << verifiedVoxels << " verified voxels across the full volume\\n";
         } else if (bufferUavComputeMode) {
             const std::filesystem::path shader = argc >= 3
                 ? std::filesystem::path(argv[2])
