@@ -268,21 +268,15 @@ int main(int argc, char** argv) {
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
         } else if (tiledResourceMode) {
-            D3D12_COMMAND_QUEUE_DESC queueDesc{};
-            queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-            queueDesc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
-            queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-            queueDesc.NodeMask = 0;
-            Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
-            HRESULT hr = gpu.device()->CreateCommandQueue(
-                &queueDesc, IID_PPV_ARGS(&queue));
-            if (FAILED(hr)) {
-                throw std::runtime_error("CreateCommandQueue failed in tiled-resource smoke test.");
-            }
+            nullvi::GpuCommandContext tiledContext;
+            tiledContext.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+            Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue =
+                tiledContext.queue().queue();
 
             constexpr std::uint32_t TileCapacity = 8;
             nullvi::TiledResourceManager tiled(
-                gpu.device(), gpu.adapter(), queue.Get(), TileCapacity);
+                gpu.device(), gpu.adapter(), queue.Get(), TileCapacity,
+                &tiledContext.queue());
             const auto info = tiled.createTexture2D(
                 1001, 512, 512, DXGI_FORMAT_R8G8B8A8_UNORM);
             {
