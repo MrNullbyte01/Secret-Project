@@ -125,4 +125,16 @@ std::size_t GpuVirtualAddressSpace::mappingCount() const noexcept {
     return mappings_.size();
 }
 
+std::size_t GpuVirtualAddressSpace::mappingCountForResource(
+    ID3D12Resource* resource) const noexcept {
+    if (!resource) return 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::size_t count = 0;
+    for (const auto& [base, mapping] : mappings_) {
+        (void)base;
+        if (mapping.resource.Get() == resource) ++count;
+    }
+    return count;
+}
+
 } // namespace nullvi
