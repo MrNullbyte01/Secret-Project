@@ -4,8 +4,8 @@ NULL-VI is an experimental, independently authored Windows 10/11 native D3D12 ho
 
 ## Current components
 
-- **Native engine (`engine/native`)** — C++20 DXGI/D3D12 host, adapter and VRAM-budget telemetry, resource/residency management, shader compilation and reflection, host pipeline validation, guest GPU-VA mapping, and the internal NVC1 command-stream test ABI.
-- **Upload and command infrastructure** — fence-retired upload-ring allocations, batched retirement, queue synchronization, resource-state tracking, and CPU/GPU smoke-test code.
+- **Native engine (`engine/native`)** — C++20 DXGI/D3D12 host, committed/placed resource allocation for buffers and multi-mip array/3D textures, live allocation telemetry, multi-queue fence-safe residency, queue-fenced guest GPU-VA/resource retirement, shader compilation/reflection, pipeline validation, and internal NVC1 command-stream processing.
+- **Diagnostics and safety** — opt-in D3D12 Debug Layer/GPU validation, aggregate upload/transient budgets, queue command-list type validation, and CPU/GPU smoke-test code.
 - **Runtime supervisor (`engine/nullvi`)** — Rust command-line supervisor and hardware/runtime policy checks.
 
 The Xbox-specific compatibility layer is not implemented as an independently working clean-room runtime. The historical Vice-Tay submodule is not checked out, built, or bundled by the current native CI workflow. No proprietary title loader, Xbox kernel/HLE, Xbox shader decoder, or complete Xbox command semantics are claimed.
