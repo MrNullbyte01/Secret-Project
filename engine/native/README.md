@@ -168,3 +168,6 @@ GuestCommandProcessor maps decoded NVC1 guest resource IDs to host ID3D12Resourc
 ### NVC1 compute Dispatch
 
 NVC1 packet size is now 24 bytes and the ABI adds a `Dispatch` opcode. The packet carries a pipeline ID and X/Y/Z thread-group dimensions; the parser rejects zero IDs/dimensions and group counts above 65535 on any axis. `GuestCommandProcessor` binds the compute pipeline ID to a D3D12 PSO, root signature, shader-visible CBV/SRV/UAV descriptor heap, and GPU descriptor-table handle. Dispatch records `SetDescriptorHeaps`, `SetComputeRootSignature`, `SetPipelineState`, `SetComputeRootDescriptorTable(0)`, and `Dispatch`. This registration path requires root parameter 0 to be a descriptor table. Descriptor-content/resource lifetime during GPU execution, resource barriers, and queue submission remain caller responsibilities. This is the internal NVC1 format, not Xbox GPU packet decoding.
+
+
+The structured-buffer UAV smoke resolves its descriptor through a mapped guest GPU virtual address, validates the full element range against that mapping, and rejects an overrun before allocating a descriptor. The translated view targets the mapped host D3D12 buffer; NVD1 remains a NULL-VI-owned host ABI, not an Xbox descriptor format.
