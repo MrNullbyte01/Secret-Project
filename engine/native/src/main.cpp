@@ -1955,12 +1955,12 @@ int main(int argc, char** argv) {
             if (FAILED(hr)) {
                 throw std::runtime_error("DIRECT queue gate wait failed in residency smoke.");
             }
-            CpuFenceGateGuard directGateGuard{directGate.Get(), 1};
+            [[maybe_unused]] CpuFenceGateGuard directGateGuard{directGate.Get(), 1};
             hr = computeQueue.queue()->Wait(computeGate.Get(), 1);
             if (FAILED(hr)) {
                 throw std::runtime_error("COMPUTE queue gate wait failed in residency smoke.");
             }
-            CpuFenceGateGuard computeGateGuard{computeGate.Get(), 1};
+            [[maybe_unused]] CpuFenceGateGuard computeGateGuard{computeGate.Get(), 1};
             const auto directFenceValue = directQueue.signal();
             const auto computeFenceValue = computeQueue.signal();
 
@@ -2038,7 +2038,7 @@ int main(int argc, char** argv) {
             if (FAILED(hr)) {
                 throw std::runtime_error("Queue Wait failed in GPU VA deferred-release smoke test.");
             }
-            CpuFenceGateGuard gateGuard{gate.Get(), 1};
+            [[maybe_unused]] CpuFenceGateGuard gateGuard{gate.Get(), 1};
             const auto fenceValue = context.queue().signal();
 
             const auto capacity = arena.capacityBytes();
@@ -2174,7 +2174,7 @@ int main(int argc, char** argv) {
             if (FAILED(hr)) {
                 throw std::runtime_error("Queue Wait failed in deferred-release smoke test.");
             }
-            CpuFenceGateGuard gateGuard{gate.Get(), 1};
+            [[maybe_unused]] CpuFenceGateGuard gateGuard{gate.Get(), 1};
             const auto fenceValue = context.queue().signal();
             const auto capacity = arena.capacityBytes();
             const auto allocated = arena.liveBytes();
