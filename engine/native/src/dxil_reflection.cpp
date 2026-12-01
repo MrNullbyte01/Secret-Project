@@ -91,6 +91,18 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
         }
         if (fields.front().rfind("//", 0) == 0) continue;
 
+        // DXC prints a ruler row whose token count can exactly match the
+        // table width. Ignore rows made entirely of separator characters
+        // before attempting to parse an HLSL register from a column.
+        const auto isSeparatorToken = [](const std::string& field) {
+            return !field.empty() &&
+                std::all_of(field.begin(), field.end(), [](unsigned char ch) {
+                    return ch == '-' || ch == '=' || ch == '_';
+                });
+        };
+        if (std::all_of(fields.begin(), fields.end(), isSeparatorToken))
+            continue;
+
         // DXC's ID column is not the HLSL register binding. Select the
         // documented HLSL Bind column explicitly: index 5 with ID, 4 without.
         const std::size_t bindingIndex = hasIdColumn ? 5u : 4u;
