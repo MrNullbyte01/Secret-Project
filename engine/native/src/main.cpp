@@ -1896,21 +1896,29 @@ int main(int argc, char** argv) {
             addressSpace.mapBuffer(GuestBase, allocation.get(), 0, 1024ull * 1024ull);
             (void)addressSpace.resolve(GuestBase + 64, 16);
 
-            Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+            nullvi::GpuCommandContext context;
+            context.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+            Microsoft::WRL::ComPtr<ID3D12Fence> gate;
             HRESULT hr = gpu.device()->CreateFence(
-                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate));
             if (FAILED(hr)) {
                 throw std::runtime_error("CreateFence failed in GPU VA deferred-release smoke test.");
             }
+            hr = context.queue().queue()->Wait(gate.Get(), 1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("Queue Wait failed in GPU VA deferred-release smoke test.");
+            }
+            const auto fenceValue = context.queue().signal();
 
             const auto capacity = arena.capacityBytes();
             const auto allocated = arena.liveBytes();
-            addressSpace.unmapAndRetire(GuestBase, allocation, fence.Get(), 13);
+            context.unmapGpuVaAndRetire(
+                addressSpace, GuestBase, allocation, fenceValue);
             if (addressSpace.mappingCount() != 0 ||
                 arena.pendingReleaseCount() != 1 ||
                 arena.liveBytes() != allocated ||
                 arena.collectCompleted() != 0) {
-                throw std::runtime_error("GPU VA mapping or placed range was released before fence completion.");
+                throw std::runtime_error("GPU VA mapping or placed range was released before queue-fence completion.");
             }
 
             bool unmappedRejected = false;
@@ -1923,17 +1931,18 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("GPU VA resolver accepted an address after deferred unmap.");
             }
 
-            hr = fence->Signal(13);
+            hr = gate->Signal(1);
             if (FAILED(hr)) {
-                throw std::runtime_error("ID3D12Fence::Signal failed in GPU VA deferred-release smoke test.");
+                throw std::runtime_error("CPU gate signal failed in GPU VA deferred-release smoke test.");
             }
+            context.wait(fenceValue);
             if (arena.collectCompleted() != 1 ||
                 arena.pendingReleaseCount() != 0 ||
                 arena.liveBytes() != 0 ||
                 arena.freeBytes() != capacity) {
-                throw std::runtime_error("GPU VA placed allocation was not reclaimed after fence completion.");
+                throw std::runtime_error("GPU VA placed allocation was not reclaimed after queue-fence completion.");
             }
-            std::cout << "Guest GPU VA unmap + fence-deferred placed-resource release: OK\n";
+            std::cout << "Queue-fenced guest GPU VA unmap + deferred placed-resource release: OK\n";
         } else if (descriptorDeferredMode) {
             nullvi::DescriptorHeapArena heap(
                 gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, true);
