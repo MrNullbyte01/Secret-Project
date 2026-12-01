@@ -20,6 +20,11 @@ enum class GuestComputeAccessKind : std::uint8_t {
     UnorderedWrite,
 };
 
+enum class GuestComputeDescriptorDimension : std::uint8_t {
+    Buffer,
+    Texture2D,
+};
+
 struct GuestComputeResourceAccess {
     std::uint32_t resourceId{};
     GuestComputeAccessKind kind{GuestComputeAccessKind::ShaderRead};
@@ -33,6 +38,7 @@ struct GuestComputeDescriptorBinding {
     GuestComputeAccessKind kind{GuestComputeAccessKind::ShaderRead};
     std::uint32_t shaderRegister{};
     std::uint32_t registerSpace{};
+    GuestComputeDescriptorDimension dimension{GuestComputeDescriptorDimension::Buffer};
 };
 
 struct GuestComputePipelineBinding {
