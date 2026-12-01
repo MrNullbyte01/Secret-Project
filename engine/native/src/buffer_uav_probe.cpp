@@ -25,6 +25,7 @@ constexpr std::uint32_t BufferBytes = ElementCount * ElementBytes;
 constexpr std::uint32_t InputId = 0x4e560204u;
 constexpr std::uint32_t OutputAId = 0x4e560201u;
 constexpr std::uint32_t OutputBId = 0x4e560203u;
+constexpr std::uint32_t DeniedSrvId = 0x4e560205u;
 constexpr std::uint32_t ComputePipelineId = 0x4e560202u;
 constexpr std::uint64_t GuestOutputABase = 0x400000000ull;
 
@@ -156,11 +157,14 @@ std::uint64_t runBufferUavComputeSmoke(
         D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
     auto readbackB = createBuffer(device, D3D12_HEAP_TYPE_READBACK,
         D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    auto deniedSrvBuffer = createBuffer(device, D3D12_HEAP_TYPE_DEFAULT,
+        D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
 
     GuestDescriptorTable guestDescriptors;
     guestDescriptors.registerBuffer(InputId, input.Get());
     guestDescriptors.registerBuffer(OutputAId, outputA.Get());
     guestDescriptors.registerBuffer(OutputBId, outputB.Get());
+    guestDescriptors.registerBuffer(DeniedSrvId, deniedSrvBuffer.Get());
 
     DescriptorHeapArena vaHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
     GpuVirtualAddressSpace guestAddressSpace;
@@ -184,6 +188,22 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error("Guest VA buffer view translation failed.");
 
     DescriptorHeapArena tableHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3, true);
+    const auto deniedSrv = makeStructuredBufferWire(
+        GuestDescriptorKind::SrvBuffer, DeniedSrvId);
+    const std::array<std::array<std::byte, GuestDescriptorBytes>, 1> deniedSrvTable{
+        deniedSrv};
+    const auto freeBeforeDeniedSrv = tableHeap.freeCount();
+    bool rejectedDeniedSrv = false;
+    try {
+        (void)guestDescriptors.createBufferViewTable(deniedSrvTable, tableHeap);
+    } catch (const std::invalid_argument&) {
+        rejectedDeniedSrv = true;
+    }
+    if (!rejectedDeniedSrv || tableHeap.freeCount() != freeBeforeDeniedSrv) {
+        throw std::runtime_error(
+            "DENY_SHADER_RESOURCE buffer was not rejected before descriptor allocation.");
+    }
+
     std::array<std::array<std::byte, GuestDescriptorBytes>, 3> invalidTable{
         wireInput, wireA, makeStructuredBufferWire(
             GuestDescriptorKind::UavBuffer, OutputBId, ElementCount)};
