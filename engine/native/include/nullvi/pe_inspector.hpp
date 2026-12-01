@@ -29,11 +29,16 @@ struct ImportLibrary {
     bool symbolsResolved{true};
     std::vector<ImportSymbol> symbols;
 };
+struct DataDirectory {
+    std::string name;
+    std::uint32_t rva{}, size{};
+};
 struct ImageInfo {
     bool pe32Plus{}, isDll{}, isExecutable{};
     std::uint16_t machine{}, subsystem{}, fileCharacteristics{}, dllCharacteristics{}, sectionCount{};
     std::uint64_t imageBase{};
     std::uint32_t entryPointRva{}, sectionAlignment{}, fileAlignment{}, imageSize{}, headersSize{};
+    std::vector<DataDirectory> directories;
     std::vector<Section> sections;
     std::vector<ImportLibrary> imports;
     std::vector<std::string> warnings;

@@ -27,9 +27,12 @@ template<class F>void rejects(F&&f,const char*name){try{f();}catch(const nullvi:
 void valid(){auto b=fixture();auto im=nullvi::pe::inspect(b);
  if(!im.pe32Plus||im.machine!=0x8664||im.subsystem!=14||im.imageBase!=0x140000000ull)throw std::runtime_error("PE header parse mismatch");
  if(im.sections.size()!=1||im.sections[0].name!=".rdata")throw std::runtime_error("section parse mismatch");
+ if(im.directories.size()!=1||im.directories[0].name!="import"||im.directories[0].rva!=0x1100||im.directories[0].size!=40)throw std::runtime_error("data-directory parse mismatch");
  if(im.imports.size()!=1||im.imports[0].name!="kernel32.dll"||im.imports[0].symbols.size()!=2)throw std::runtime_error("import parse mismatch");
  if(im.imports[0].symbols[0].name!="ExitProcess"||!im.imports[0].symbols[1].byOrdinal||im.imports[0].symbols[1].ordinal!=16)throw std::runtime_error("import thunk parse mismatch");
- if(nullvi::pe::to_json(im).find("ExitProcess")==std::string::npos)throw std::runtime_error("JSON output missing import");
+ const auto json=nullvi::pe::to_json(im);
+ if(json.find("ExitProcess")==std::string::npos)throw std::runtime_error("JSON output missing import");
+ if(json.find("data_directories")==std::string::npos)throw std::runtime_error("JSON output missing directory metadata");
 }
 void malformed(){std::vector<std::uint8_t>tiny(8);rejects([&]{(void)nullvi::pe::inspect(tiny);},"short DOS");
  auto b=fixture();b[0]=0;rejects([&]{(void)nullvi::pe::inspect(b);},"bad MZ");

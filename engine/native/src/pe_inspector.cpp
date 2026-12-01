@@ -132,6 +132,20 @@ ImageInfo inspect(std::span<const std::uint8_t>b) {
     const auto actual=(std::uint64_t(optSize)-dirOff)/8;
     if(declared>actual) im.warnings.emplace_back("Data-directory count exceeds optional-header bytes; count was clamped.");
     const auto dirCount=std::min<std::uint64_t>(declared,actual);
+    static constexpr const char* directoryNames[] = {
+        "export", "import", "resource", "exception", "security", "base_relocation",
+        "debug", "architecture", "global_ptr", "tls", "load_config", "bound_import",
+        "iat", "delay_import", "clr", "reserved"
+    };
+    im.directories.reserve(static_cast<std::size_t>(dirCount));
+    for (std::uint64_t i=0; i<dirCount; ++i) {
+        const auto entry=opt+dirOff+i*8;
+        const auto rva=u32(b,entry,"data-directory RVA");
+        const auto size=u32(b,entry+4,"data-directory size");
+        if (!rva && !size) continue;
+        if (!rva || !size) throw ParseError(std::string("incomplete ")+directoryNames[i]+" data directory");
+        im.directories.push_back({directoryNames[i],rva,size});
+    }
     const std::uint64_t sectionTable=opt+optSize;
     bounds(b,sectionTable,std::uint64_t(im.sectionCount)*40,"section table");
     im.sections.reserve(im.sectionCount);
@@ -251,7 +265,16 @@ std::string to_json(const ImageInfo& im) {
         << "  \"image_base\": \"" << hex(im.imageBase) << "\",\n"
         << "  \"entry_point_rva\": \"" << hex(im.entryPointRva) << "\",\n"
         << "  \"image_size\": " << im.imageSize << ",\n"
-        << "  \"sections\": [";
+        << "  \"data_directories\": [";
+    for (std::size_t i=0; i<im.directories.size(); ++i) {
+        const auto& d=im.directories[i];
+        out << (i==0 ? "\\n" : ",\\n")
+            << "    {\\"name\\": \\"" << escape(d.name)
+            << "\\", \\"rva\\": \\"" << hex(d.rva)
+            << "\\", \\"size\\": " << d.size << "}";
+    }
+    if (!im.directories.empty()) out << "\\n  ";
+    out << "],\\n  \\"sections\\": [";
     for (std::size_t i = 0; i < im.sections.size(); ++i) {
         const auto& section = im.sections[i];
         out << (i == 0 ? "\n" : ",\n")
