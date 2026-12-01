@@ -518,10 +518,8 @@ void GuestCommandProcessor::record(
                 throw std::invalid_argument(
                     "NVC1 subresource barrier references an unregistered resource ID.");
             auto* resource = it->second.Get();
-            const auto desc = resource->GetDesc();
-            const UINT subresourceCount = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
-                ? static_cast<UINT>(desc.MipLevels) * desc.DepthOrArraySize
-                : 1u;
+            const UINT subresourceCount =
+                ResourceStateTracker::subresourceCount(resource);
             if (command.arg0 >= subresourceCount)
                 throw std::out_of_range(
                     "NVC1 subresource barrier index exceeds the registered resource.");
