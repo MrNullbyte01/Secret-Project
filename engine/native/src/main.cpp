@@ -634,12 +634,144 @@ int main(int argc, char** argv) {
                     "Texture3D XYZ mapping did not reserve exactly one physical tile.");
             }
             tiled.setTile3DPriority(TextureId, 0, 0, testTileZ, 3);
-            tiled.markTile3DUsed(
-                TextureId, 0, 0, testTileZ, mapped3D.mappingFenceValue);
             if (!tiled.waitForFence(mapped3D.mappingFenceValue, 30000)) {
                 throw std::runtime_error(
                     "Timed out waiting for the Texture3D XYZ tile mapping update.");
             }
+
+            constexpr UINT64 VolumeTileBytes =
+                D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
+            auto createVolumeTileBuffer = [&](D3D12_HEAP_TYPE heapType,
+                                               D3D12_RESOURCE_STATES initialState) {
+                D3D12_HEAP_PROPERTIES heap{};
+                heap.Type = heapType;
+                heap.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+                heap.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+                heap.CreationNodeMask = 1;
+                heap.VisibleNodeMask = 1;
+
+                D3D12_RESOURCE_DESC desc{};
+                desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                desc.Width = VolumeTileBytes;
+                desc.Height = 1;
+                desc.DepthOrArraySize = 1;
+                desc.MipLevels = 1;
+                desc.Format = DXGI_FORMAT_UNKNOWN;
+                desc.SampleDesc.Count = 1;
+                desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+                Microsoft::WRL::ComPtr<ID3D12Resource> buffer;
+                const HRESULT createHr = gpu.device()->CreateCommittedResource(
+                    &heap, D3D12_HEAP_FLAG_NONE, &desc, initialState, nullptr,
+                    IID_PPV_ARGS(&buffer));
+                if (FAILED(createHr)) {
+                    throw std::runtime_error(
+                        "Failed to allocate a linear buffer for Texture3D CopyTiles.");
+                }
+                return buffer;
+            };
+
+            auto volumeUpload = createVolumeTileBuffer(
+                D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+            auto volumeReadback = createVolumeTileBuffer(
+                D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+            std::vector<std::uint8_t> expectedVolumeTile(
+                static_cast<std::size_t>(VolumeTileBytes));
+            for (std::size_t i = 0; i < expectedVolumeTile.size(); ++i) {
+                expectedVolumeTile[i] =
+                    static_cast<std::uint8_t>((i * 29u + 7u) & 0xffu);
+            }
+
+            void* volumeUploadMemory = nullptr;
+            const D3D12_RANGE noVolumeUploadRead{0, 0};
+            hr = volumeUpload->Map(
+                0, &noVolumeUploadRead, &volumeUploadMemory);
+            if (FAILED(hr) || !volumeUploadMemory) {
+                throw std::runtime_error(
+                    "Failed to map the Texture3D CopyTiles upload buffer.");
+            }
+            std::memcpy(
+                volumeUploadMemory, expectedVolumeTile.data(),
+                expectedVolumeTile.size());
+            const D3D12_RANGE volumeUploadWritten{
+                0, static_cast<SIZE_T>(VolumeTileBytes)};
+            volumeUpload->Unmap(0, &volumeUploadWritten);
+
+            Microsoft::WRL::ComPtr<ID3D12CommandAllocator> volumeCopyAllocator;
+            hr = gpu.device()->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT,
+                IID_PPV_ARGS(&volumeCopyAllocator));
+            if (FAILED(hr)) {
+                throw std::runtime_error(
+                    "Failed to create the Texture3D CopyTiles command allocator.");
+            }
+            Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> volumeCopyList;
+            hr = gpu.device()->CreateCommandList(
+                0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                volumeCopyAllocator.Get(), nullptr,
+                IID_PPV_ARGS(&volumeCopyList));
+            if (FAILED(hr)) {
+                throw std::runtime_error(
+                    "Failed to create the Texture3D CopyTiles command list.");
+            }
+
+            D3D12_RESOURCE_BARRIER volumeBarrier{};
+            volumeBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            volumeBarrier.Transition.pResource = volume.Get();
+            volumeBarrier.Transition.Subresource =
+                D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            volumeBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+            volumeBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            volumeCopyList->ResourceBarrier(1, &volumeBarrier);
+            tiled.copyTile3DFromBuffer(
+                volumeCopyList.Get(), TextureId, 0, 0, testTileZ,
+                volumeUpload.Get(), 0);
+
+            volumeBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            volumeBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            volumeCopyList->ResourceBarrier(1, &volumeBarrier);
+            tiled.copyTile3DToBuffer(
+                volumeCopyList.Get(), TextureId, 0, 0, testTileZ,
+                volumeReadback.Get(), 0);
+
+            hr = volumeCopyList->Close();
+            if (FAILED(hr)) {
+                throw std::runtime_error(
+                    "Failed to close the Texture3D CopyTiles command list.");
+            }
+            ID3D12CommandList* volumeCopyLists[] = {volumeCopyList.Get()};
+            const auto submittedVolumeCopy =
+                tiledContext.submit(volumeCopyLists, 1);
+            if (!tiledContext.queue().isSubmitted(submittedVolumeCopy)) {
+                throw std::runtime_error(
+                    "Texture3D CopyTiles command list was not submitted on the manager queue.");
+            }
+            const auto volumeCopyFence = tiled.signalQueueWork();
+            if (!tiled.waitForFence(volumeCopyFence, 30000)) {
+                throw std::runtime_error(
+                    "Timed out waiting for the Texture3D CopyTiles round trip.");
+            }
+
+            void* volumeReadbackMemory = nullptr;
+            const D3D12_RANGE volumeReadbackRange{
+                0, static_cast<SIZE_T>(VolumeTileBytes)};
+            hr = volumeReadback->Map(
+                0, &volumeReadbackRange, &volumeReadbackMemory);
+            if (FAILED(hr) || !volumeReadbackMemory) {
+                throw std::runtime_error(
+                    "Failed to map the Texture3D CopyTiles readback buffer.");
+            }
+            const bool volumeTileMatches =
+                std::memcmp(volumeReadbackMemory, expectedVolumeTile.data(),
+                            expectedVolumeTile.size()) == 0;
+            const D3D12_RANGE noVolumeReadbackWrite{0, 0};
+            volumeReadback->Unmap(0, &noVolumeReadbackWrite);
+            if (!volumeTileMatches) {
+                throw std::runtime_error(
+                    "Texture3D CopyTiles upload/readback data did not match.");
+            }
+            tiled.markTile3DUsed(
+                TextureId, 0, 0, testTileZ, volumeCopyFence);
 
             const auto unmapFence = tiled.unmapTile3D(
                 TextureId, 0, 0, testTileZ);
@@ -671,7 +803,7 @@ int main(int argc, char** argv) {
                       << "; tile grid " << info.tilesWide << "x"
                       << info.tilesHigh << "x" << info.tilesDeep
                       << "; " << info.totalTiles
-                      << " logical tiles; XYZ map/priority/use/unmap: OK\n";
+                      << " logical tiles; XYZ mapping + 64 KiB CopyTiles round-trip: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
