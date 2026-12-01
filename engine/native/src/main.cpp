@@ -887,6 +887,21 @@ int main(int argc, char** argv) {
                 std::min<std::uint32_t>(2, info.tilesDeep);
             const std::uint32_t boxTileCount =
                 boxWidth * boxHeight * boxDepth;
+            bool invalidBoxZRejected = false;
+            try {
+                (void)tiled.mapTileBox3D(
+                    TextureId, 0, 0, info.tilesDeep, 1, 1, 1);
+            } catch (const std::out_of_range&) {
+                invalidBoxZRejected = true;
+            }
+            const auto beforeBoxMapStats = tiled.stats();
+            if (!invalidBoxZRejected ||
+                beforeBoxMapStats.mappedTiles != 0 ||
+                beforeBoxMapStats.freeTiles != TileCapacity) {
+                throw std::runtime_error(
+                    "Texture3D box mapping accepted an out-of-range Z region or changed pool accounting.");
+            }
+
             const auto boxMap = tiled.mapTileBox3D(
                 TextureId, 0, 0, 0, boxWidth, boxHeight, boxDepth);
             if (boxMap.physicalTiles.size() != boxTileCount) {
