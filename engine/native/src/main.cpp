@@ -154,8 +154,8 @@ int main(int argc, char** argv) {
                 : std::filesystem::path("engine/native/shaders/texture_uav_fill.hlsl");
             const auto verifiedPixels = nullvi::runTextureUavComputeSmoke(
                 gpu.device(), shader);
-            std::cout << "D3D12 multi-pass compute (UAV fill -> SRV read/UAV write) + readback: "
-                      << verifiedPixels << " verified pixels across two outputs\n";
+            std::cout << "D3D12 multi-pass compute + pixel-shader sampling + readback: "
+                      << verifiedPixels << " verified pixels across three outputs\n";
         } else if (resourceMode) {
             nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
             {
