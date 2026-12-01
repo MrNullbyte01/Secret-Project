@@ -1,0 +1,103 @@
+#include "nullvi/upload_ring_allocator.hpp"
+
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+void check(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+template <typename Fn>
+void expectThrows(Fn&& fn, const char* message) {
+    bool threw = false;
+    try {
+        fn();
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    check(threw, message);
+}
+}
+
+int main() {
+    try {
+        nullvi::UploadRingAllocator ring(128);
+        const auto first = ring.allocate(48, 16);
+        const auto second = ring.allocate(40, 16);
+        check(first.offsetBytes == 0 && second.offsetBytes == 48,
+              "Basic allocations did not preserve aligned offsets.");
+        check(ring.stats().occupiedBytes == 88,
+              "Ring occupancy did not include active reservations.");
+
+        ring.retire(second.token, 2);
+        check(ring.collectCompleted(2) == 0,
+              "Out-of-order retirement reclaimed memory ahead of the FIFO head.");
+        ring.retire(first.token, 1);
+        check(ring.collectCompleted(1) == 1,
+              "Completed first reservation was not reclaimed.");
+        const auto wrapped = ring.allocate(48, 16);
+        check(wrapped.offsetBytes == 0,
+              "Ring did not wrap to offset zero when the tail allowed it.");
+        check(ring.stats().occupiedBytes == 128,
+              "Wrapped allocation did not account for wrap padding.");
+        expectThrows([&] { (void)ring.allocate(1, 1); },
+                     "A full ring accepted another reservation.");
+
+        ring.retire(wrapped.token, 3);
+        check(ring.collectCompleted(2) == 1,
+              "Second reservation did not reclaim after its fence completed.");
+        check(ring.stats().occupiedBytes == 88,
+              "FIFO reclamation produced an incorrect occupied-byte count.");
+        check(ring.collectCompleted(3) == 1,
+              "Wrapped reservation did not reclaim after its fence completed.");
+        check(ring.stats().occupiedBytes == 0,
+              "Ring was not empty after all reservations completed.");
+
+        const auto aligned = ring.allocate(17, 64);
+        const auto aligned2 = ring.allocate(8, 32);
+        check(aligned.offsetBytes == 0 && aligned2.offsetBytes == 32,
+              "Non-power-of-two-independent alignment calculation is incorrect.");
+        check(ring.matches(aligned.token, aligned.offsetBytes, aligned.sizeBytes),
+              "Reservation identity check failed.");
+        check(ring.isWritable(aligned.token),
+              "Fresh reservation was not writable.");
+        ring.retire(aligned.token, 4);
+        check(!ring.isWritable(aligned.token),
+              "Retired reservation remained writable.");
+        expectThrows([&] { ring.cancel(aligned.token); },
+                     "Submitted reservation was incorrectly cancellable.");
+        ring.cancel(aligned2.token);
+        check(ring.collectCompleted(3) == 0,
+              "Fence-incomplete reservation was reclaimed early.");
+        check(ring.collectCompleted(4) == 2,
+              "Retired and cancelled reservations were not reclaimed.");
+
+        expectThrows([&] { (void)ring.allocate(0, 1); },
+                     "Zero-sized reservation was accepted.");
+        expectThrows([&] { (void)ring.allocate(1, 0); },
+                     "Zero alignment was accepted.");
+        expectThrows([&] { (void)ring.allocate(1, 129); },
+                     "Alignment larger than capacity was accepted.");
+        expectThrows([&] { (void)ring.allocate(129, 1); },
+                     "Oversized reservation was accepted.");
+        expectThrows([&] { ring.retire(aligned.token, 5); },
+                     "A stale reservation token was accepted.");
+
+        nullvi::UploadRingAllocator cancellationRing(64);
+        const auto cancelled = cancellationRing.allocate(32, 1);
+        cancellationRing.cancel(cancelled.token);
+        check(cancellationRing.collectCompleted(0) == 1,
+              "Cancelled reservation was not reclaimed without a GPU fence.");
+        check(cancellationRing.stats().availableBytes == 64,
+              "Cancelled reservation did not restore all ring capacity.");
+
+        std::cout << "Upload ring allocator tests: OK\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Upload ring allocator tests failed: "
+                  << error.what() << "\n";
+        return 1;
+    }
+}
