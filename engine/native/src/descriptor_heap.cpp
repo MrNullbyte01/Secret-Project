@@ -263,6 +263,33 @@ void DescriptorHeapArena::writeConstantBufferView(
     device_->CreateConstantBufferView(&desc, allocation.handle_.cpu);
 }
 
+void DescriptorHeapArena::writeConstantBufferView(
+    const DescriptorAllocation& allocation, ID3D12Resource* resource,
+    const D3D12_CONSTANT_BUFFER_VIEW_DESC& desc) const {
+    if (!resource) {
+        throw std::invalid_argument("Resource-aware CBV requires a backing buffer.");
+    }
+    validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    const auto resourceDesc = resource->GetDesc();
+    if (resourceDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
+        throw std::invalid_argument("Resource-aware CBV requires a D3D12 buffer resource.");
+    }
+
+    const UINT64 baseAddress = resource->GetGPUVirtualAddress();
+    if (baseAddress == 0 || desc.BufferLocation < baseAddress) {
+        throw std::out_of_range("CBV GPU virtual address precedes its backing buffer.");
+    }
+    const UINT64 byteOffset = desc.BufferLocation - baseAddress;
+    if (byteOffset > resourceDesc.Width ||
+        desc.SizeInBytes > resourceDesc.Width - byteOffset) {
+        throw std::out_of_range("CBV address and size exceed the backing buffer.");
+    }
+
+    // Reuse the common 256-byte alignment, size and descriptor-heap checks.
+    writeConstantBufferView(allocation, desc);
+    allocation.retainedResource_ = resource;
+}
+
 void DescriptorHeapArena::writeSampler(
     const DescriptorAllocation& allocation,
     const D3D12_SAMPLER_DESC& desc) const {
