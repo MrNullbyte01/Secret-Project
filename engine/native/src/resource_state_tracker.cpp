@@ -185,9 +185,16 @@ void ResourceStateTracker::uavBarrier(
     }
     if (resource) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (resources_.find(resource) == resources_.end()) {
+        const auto it = resources_.find(resource);
+        if (it == resources_.end()) {
             throw std::invalid_argument(
                 "D3D12 resource is not registered with ResourceStateTracker.");
+        }
+        for (const auto trackedState : it->second.subresourceStates) {
+            if ((trackedState & D3D12_RESOURCE_STATE_UNORDERED_ACCESS) == 0) {
+                throw std::invalid_argument(
+                    "Resource-specific UAV barrier requires every subresource to be in UNORDERED_ACCESS state.");
+            }
         }
     }
 
