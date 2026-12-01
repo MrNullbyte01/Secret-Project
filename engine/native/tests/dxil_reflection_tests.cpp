@@ -69,7 +69,7 @@ int main() {
 ; Volume texture f32 3d T0 t1 1
 ;
 )";
-        const texture3DBinding =
+        const auto texture3DBinding =
             nullvi::parseDxcResourceBindings(texture3DDimension);
         require(texture3DBinding.size() == 1 &&
                 texture3DBinding[0].dimension == "3d",
