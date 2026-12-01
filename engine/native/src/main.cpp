@@ -459,6 +459,24 @@ int main(int argc, char** argv) {
 
             commandList->CopyBufferRegion(source.Get(), 0, upload.Get(), 0, CopyBytes);
             states.transitionAll(commandList.Get(), source.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+            // Prove that a range crossing the destination mapping is rejected
+            // before any NVC1 command is recorded.
+            write32(packet + 12, static_cast<std::uint32_t>(DestinationGuestVa + CopyBytes - 1));
+            write32(packet + 16, static_cast<std::uint32_t>((DestinationGuestVa + CopyBytes - 1) >> 32));
+            write32(packet + 20, 2);
+            bool mappingBoundaryRejected = false;
+            try {
+                processor.record(stream, commandList.Get(), states);
+            } catch (const std::out_of_range&) {
+                mappingBoundaryRejected = true;
+            }
+            if (!mappingBoundaryRejected)
+                throw std::runtime_error("NVC1 VA-copy accepted an access crossing the guest mapping boundary.");
+
+            write32(packet + 12, static_cast<std::uint32_t>(DestinationGuestVa));
+            write32(packet + 16, static_cast<std::uint32_t>(DestinationGuestVa >> 32));
+            write32(packet + 20, CopyBytes);
             processor.record(stream, commandList.Get(), states);
             states.transitionAll(commandList.Get(), destination.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
             commandList->CopyBufferRegion(readback.Get(), 0, destination.Get(), 0, CopyBytes);
