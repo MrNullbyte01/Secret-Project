@@ -561,7 +561,7 @@ int main(int argc, char** argv) {
             }
             tiled.setTilePriority(1001, 1, 0, 100);
             tiled.setTilePriority(1001, 2, 0, 0);
-            tiled.markTileUsed(1001, 2, 0, reused.mappingFenceValue);
+            tiledContext.markTileUse(tiled, 1001, 2, 0, reused.mappingFenceValue);
             if (!tiled.waitForFence(reused.mappingFenceValue, 30000)) {
                 throw std::runtime_error("Timed out waiting for the remapped tile before priority eviction.");
             }
@@ -693,9 +693,9 @@ int main(int argc, char** argv) {
             tiled.setTilePriority(1003, 0, 0, 0);
             tiled.setTilePriority(1003, 1, 0, 100);
             tiled.setTilePriority(1004, 0, 0, 0);
-            tiled.markTileUsed(1003, 0, 0, lowPriorityA.mappingFenceValue);
-            tiled.markTileUsed(1003, 1, 0, highPriorityA.mappingFenceValue);
-            tiled.markTileUsed(1004, 0, 0, lowPriorityB.mappingFenceValue);
+            tiledContext.markTileUse(tiled, 1003, 0, 0, lowPriorityA.mappingFenceValue);
+            tiledContext.markTileUse(tiled, 1003, 1, 0, highPriorityA.mappingFenceValue);
+            tiledContext.markTileUse(tiled, 1004, 0, 0, lowPriorityB.mappingFenceValue);
             if (!tiled.waitForFence(lowPriorityB.mappingFenceValue, 30000)) {
                 throw std::runtime_error("Timed out waiting for cross-texture tile mappings.");
             }
