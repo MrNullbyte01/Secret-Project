@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <span>
 
 namespace nullvi {
 
@@ -33,6 +34,8 @@ public:
     UploadRingReservation allocate(std::uint64_t sizeBytes,
                                    std::uint64_t alignmentBytes);
     void retire(std::uint64_t token, std::uint64_t fenceValue);
+    void retireBatch(std::span<const std::uint64_t> tokens,
+                     std::uint64_t fenceValue);
     void cancel(std::uint64_t token);
     std::size_t collectCompleted(std::uint64_t completedFenceValue);
 
