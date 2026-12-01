@@ -156,6 +156,14 @@ bool GpuQueue::isComplete(std::uint64_t fenceValue) const {
     return fenceValue == 0 || completedValue() >= fenceValue;
 }
 
+std::uint64_t GpuQueue::lastSubmittedValue() const {
+    if (!queue_ || !fence_) {
+        throw std::logic_error("GpuQueue is not initialized");
+    }
+    std::lock_guard lock(submitMutex_);
+    return nextFenceValue_ - 1u;
+}
+
 bool GpuQueue::isSubmitted(std::uint64_t fenceValue) const {
     if (!queue_ || !fence_) return false;
     if (fenceValue == 0) return false;
