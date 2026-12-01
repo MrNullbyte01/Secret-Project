@@ -1920,24 +1920,52 @@ int main(int argc, char** argv) {
             nullvi::ResidencyManager residency(gpu.device(), gpu.adapter(), 75);
             residency.registerPageable(
                 1, pageableHeap, arena.capacityBytes(), 1, true);
-            Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+            Microsoft::WRL::ComPtr<ID3D12Fence> directFence;
+            Microsoft::WRL::ComPtr<ID3D12Fence> computeFence;
             HRESULT hr = gpu.device()->CreateFence(
-                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&directFence));
             if (FAILED(hr)) {
-                throw std::runtime_error("CreateFence failed in residency smoke test.");
+                throw std::runtime_error("CreateFence failed for DIRECT residency smoke timeline.");
+            }
+            hr = gpu.device()->CreateFence(
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&computeFence));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateFence failed for COMPUTE residency smoke timeline.");
             }
 
-            residency.markUsed(1, fence.Get(), 7);
+            residency.markUsed(1, directFence.Get(), 7);
+            residency.markUsed(1, computeFence.Get(), 11);
+            bool backwardsFenceRejected = false;
+            try {
+                residency.markUsed(1, directFence.Get(), 6);
+            } catch (const std::invalid_argument&) {
+                backwardsFenceRejected = true;
+            }
+            if (!backwardsFenceRejected) {
+                throw std::runtime_error(
+                    "Residency manager accepted a backwards fence value on one queue.");
+            }
             if (residency.evict(1) || !residency.isResident(1)) {
-                throw std::runtime_error("Residency manager evicted a placed heap before its GPU-use fence completed.");
+                throw std::runtime_error(
+                    "Residency manager evicted a pageable while both queue fences were in flight.");
             }
 
-            hr = fence->Signal(7);
+            hr = directFence->Signal(7);
             if (FAILED(hr)) {
-                throw std::runtime_error("ID3D12Fence::Signal failed in residency smoke test.");
+                throw std::runtime_error("DIRECT fence signal failed in residency smoke test.");
+            }
+            if (residency.evict(1) || !residency.isResident(1)) {
+                throw std::runtime_error(
+                    "Residency manager ignored an unfinished second queue fence.");
+            }
+
+            hr = computeFence->Signal(11);
+            if (FAILED(hr)) {
+                throw std::runtime_error("COMPUTE fence signal failed in residency smoke test.");
             }
             if (!residency.evict(1) || residency.isResident(1)) {
-                throw std::runtime_error("Residency manager did not evict the placed heap after fence completion.");
+                throw std::runtime_error(
+                    "Residency manager did not evict after every queue fence completed.");
             }
             if (!residency.makeResident(1) || !residency.isResident(1)) {
                 throw std::runtime_error("Residency manager could not make the placed heap resident again.");
@@ -1954,7 +1982,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Residency manager failed final completed-fence heap eviction.");
             }
             residency.unregisterPageable(1);
-            std::cout << "D3D12 placed-heap MakeResident/Evict + fence-safe LRU tracking: OK\n";
+            std::cout << "D3D12 placed-heap residency + multi-queue fence-safe LRU tracking: OK\n";
         } else if (vaDeferredMode) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             auto allocation = arena.allocateBuffer(
