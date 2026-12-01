@@ -16,7 +16,7 @@ std::vector<std::uint8_t> fixture(){
  p16(b,0x84,0x8664);p16(b,0x86,1);p16(b,0x94,0xf0);p16(b,0x96,0x22);
  constexpr std::size_t o=0x98;p16(b,o,0x20b);p32(b,o+16,0x1000);p64(b,o+24,0x140000000ull);
  p32(b,o+32,0x1000);p32(b,o+36,0x200);p32(b,o+56,0x2000);p32(b,o+60,0x200);
- p16(b,o+68,14);p32(b,o+108,16);p32(b,o+120,0x1100);p32(b,o+124,40);p32(b,o+152,0x1200);p32(b,o+156,12);
+ p16(b,o+68,14);p32(b,o+108,16);p32(b,o+120,0x1100);p32(b,o+124,40);p32(b,o+144,0x500);p32(b,o+148,0x10);p32(b,o+152,0x1200);p32(b,o+156,12);
  constexpr std::size_t s=o+0xf0;str(b,s,".rdata");p32(b,s+8,0x200);p32(b,s+12,0x1000);
  p32(b,s+16,0x400);p32(b,s+20,0x200);p32(b,s+36,0x40000040);
  p32(b,0x300,0x1160);p32(b,0x30c,0x1140);p32(b,0x310,0x1180);str(b,0x340,"kernel32.dll");
@@ -27,7 +27,8 @@ template<class F>void rejects(F&&f,const char*name){try{f();}catch(const nullvi:
 void valid(){auto b=fixture();auto im=nullvi::pe::inspect(b);
  if(!im.pe32Plus||im.machine!=0x8664||im.subsystem!=14||im.imageBase!=0x140000000ull)throw std::runtime_error("PE header parse mismatch");
  if(im.sections.size()!=1||im.sections[0].name!=".rdata")throw std::runtime_error("section parse mismatch");
- if(im.directories.size()!=1||im.directories[0].name!="import"||im.directories[0].address!=0x1100||im.directories[0].size!=40)throw std::runtime_error("data-directory parse mismatch");
+ if(im.directories.size()!=3||im.directories[0].name!="import"||im.directories[0].address!=0x1100||im.directories[0].size!=40)throw std::runtime_error("data-directory parse mismatch");
+ if(im.directories[1].name!="security"||!im.directories[1].fileOffset||im.directories[1].address!=0x500)throw std::runtime_error("security directory file-offset handling mismatch");
  if(im.relocations.size()!=1||im.relocations[0].pageRva!=0x1000||im.relocations[0].targetRva!=0x1020||im.relocations[0].type!=10)throw std::runtime_error("base-relocation parse mismatch");
  if(im.imports.size()!=1||im.imports[0].name!="kernel32.dll"||im.imports[0].symbols.size()!=2)throw std::runtime_error("import parse mismatch");
  if(im.imports[0].symbols[0].name!="ExitProcess"||!im.imports[0].symbols[1].byOrdinal||im.imports[0].symbols[1].ordinal!=16)throw std::runtime_error("import thunk parse mismatch");
@@ -40,6 +41,7 @@ void malformed(){std::vector<std::uint8_t>tiny(8);rejects([&]{(void)nullvi::pe::
  auto b=fixture();b[0]=0;rejects([&]{(void)nullvi::pe::inspect(b);},"bad MZ");
  b=fixture();p32(b,0x188+20,0x3f0);p32(b,0x188+16,0x100);rejects([&]{(void)nullvi::pe::inspect(b);},"raw bounds");
  b=fixture();p32(b,0x30c,0x1fffffff);rejects([&]{(void)nullvi::pe::inspect(b);},"bad import RVA");
+ b=fixture();p32(b,0x404,7);rejects([&]{(void)nullvi::pe::inspect(b);},"malformed relocation block");
 }
 }
 int main(){try{valid();malformed();std::cout<<"All PE inspector tests passed.\n";return 0;}catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}}
