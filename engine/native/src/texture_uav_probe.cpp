@@ -70,6 +70,22 @@ std::array<std::byte, GuestDescriptorBytes> makeTextureUavDescriptor(
     put32(bytes, 24, 0); // Plane slice
     return bytes;
 }
+
+std::array<std::byte, GuestDescriptorBytes> makeTextureSrvDescriptor(
+    std::uint32_t resourceId) {
+    std::array<std::byte, GuestDescriptorBytes> bytes{};
+    put32(bytes, 0, GuestDescriptorMagic);
+    put16(bytes, 4, 1);
+    bytes[6] = static_cast<std::byte>(
+        static_cast<std::uint8_t>(GuestDescriptorKind::SrvTexture2D));
+    bytes[7] = static_cast<std::byte>(2); // Texture2D dimension
+    put32(bytes, 8, static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM));
+    put32(bytes, 12, resourceId);
+    put32(bytes, 16, 0); // Most detailed mip
+    put32(bytes, 20, 1); // Mip count
+    put32(bytes, 24, 0); // Plane slice
+    return bytes;
+}
 }
 
 std::uint64_t runTextureUavComputeSmoke(
@@ -168,6 +184,37 @@ std::uint64_t runTextureUavComputeSmoke(
             uavAllocations[0].handle().index + 1) {
         throw std::runtime_error(
             "Translated Texture2D UAV batch must retain resources in one contiguous table.");
+    }
+
+    DescriptorHeapArena mixedViewHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
+    const std::array mixedViewWires{
+        makeTextureSrvDescriptor(TextureResourceId0),
+        makeTextureUavDescriptor(TextureResourceId1)
+    };
+    auto invalidMixedWires = mixedViewWires;
+    put32(invalidMixedWires[1], 12, 0xdeadbeefu);
+    bool invalidMixedBatchRejected = false;
+    try {
+        (void)guestTable.createTexture2DViewTable(
+            invalidMixedWires, mixedViewHeap);
+    } catch (const std::invalid_argument&) {
+        invalidMixedBatchRejected = true;
+    }
+    if (!invalidMixedBatchRejected || mixedViewHeap.freeCount() != 2 ||
+        mixedViewHeap.liveCount() != 0) {
+        throw std::runtime_error(
+            "Invalid mixed Texture2D view batch must not consume descriptor slots.");
+    }
+    auto mixedViewAllocations =
+        guestTable.createTexture2DViewTable(mixedViewWires, mixedViewHeap);
+    if (mixedViewAllocations.size() != 2 ||
+        !mixedViewAllocations[0].hasRetainedResource() ||
+        !mixedViewAllocations[1].hasRetainedResource() ||
+        mixedViewAllocations[1].handle().index !=
+            mixedViewAllocations[0].handle().index + 1) {
+        throw std::runtime_error(
+            "Mixed Texture2D SRV/UAV table must retain resources in one contiguous range.");
     }
 
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
