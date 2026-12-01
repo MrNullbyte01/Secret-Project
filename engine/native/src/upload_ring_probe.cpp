@@ -6,6 +6,7 @@
 #include "nullvi/resource_allocator.hpp"
 #include "nullvi/upload_ring.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
