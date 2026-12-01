@@ -61,7 +61,35 @@ void GuestCommandProcessor::registerResource(
 bool GuestCommandProcessor::unregisterResource(std::uint32_t id) noexcept {
     if (id == 0) return false;
     std::lock_guard lock(mutex_);
-    return resources_.erase(id) != 0;
+    const auto it = resources_.find(id);
+    if (it == resources_.end() ||
+        guestAddressSpace_.mappingCountForResource(it->second.Get()) != 0)
+        return false;
+    resources_.erase(it);
+    return true;
+}
+
+void GuestCommandProcessor::mapGuestBufferAddress(
+    std::uint32_t guestResourceId, std::uint64_t guestBase,
+    std::uint64_t resourceOffset, std::uint64_t sizeBytes) {
+    std::lock_guard lock(mutex_);
+    const auto it = resources_.find(guestResourceId);
+    if (it == resources_.end())
+        throw std::out_of_range("Guest GPU VA mapping references an unregistered resource ID.");
+    guestAddressSpace_.mapBuffer(guestBase, it->second.Get(), resourceOffset, sizeBytes);
+}
+
+bool GuestCommandProcessor::unmapGuestBufferAddress(std::uint64_t guestBase) noexcept {
+    return guestAddressSpace_.unmap(guestBase);
+}
+
+GpuVaTranslation GuestCommandProcessor::resolveGuestAddress(
+    std::uint64_t guestAddress, std::uint64_t accessBytes) const {
+    return guestAddressSpace_.resolve(guestAddress, accessBytes);
+}
+
+std::size_t GuestCommandProcessor::guestAddressMappingCount() const noexcept {
+    return guestAddressSpace_.mappingCount();
 }
 
 void GuestCommandProcessor::registerComputePipeline(
