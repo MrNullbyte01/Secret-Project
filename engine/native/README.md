@@ -174,3 +174,6 @@ The structured-buffer UAV smoke resolves its descriptor through a mapped guest G
 
 
 Buffer descriptor tables: `GuestDescriptorTable::createBufferViewTable()` translates 1–64 NVD1 buffer SRV/UAV descriptors into one contiguous shader-visible CBV/SRV/UAV range. It validates every resource ID, buffer dimension, element range, stride/format and UAV resource flag before reserving any descriptor slots. This is an internal host-side descriptor-table utility; it does not parse Xbox descriptor memory.
+
+
+The buffer UAV smoke binds two independently registered structured buffers through one physically contiguous two-entry NVD1 descriptor table. It checks invalid-table rejection before allocation, validates adjacent GPU handles, dispatches both UAV writes through NVC1, and verifies all 2,048 values through readback. A separate guest-VA view and out-of-range rejection check remain included.
