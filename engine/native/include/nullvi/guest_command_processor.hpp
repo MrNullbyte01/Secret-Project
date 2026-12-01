@@ -23,6 +23,7 @@ enum class GuestComputeAccessKind : std::uint8_t {
 enum class GuestComputeDescriptorDimension : std::uint8_t {
     Buffer,
     Texture2D,
+    Texture2DArray,
 };
 
 struct GuestComputeResourceAccess {
@@ -41,10 +42,12 @@ struct GuestComputeDescriptorBinding {
     GuestComputeDescriptorDimension dimension{GuestComputeDescriptorDimension::Buffer};
     std::uint32_t wireFormat{};
     bool typedBufferFormat{};
-    // Texture2D view range. Buffers use the canonical {mip=0,count=1,plane=0}.
+    // Texture view range. Buffers use canonical mip/slice values.
     std::uint32_t mostDetailedMip{};
     std::uint32_t mipLevels{1};
     std::uint32_t planeSlice{};
+    std::uint32_t firstArraySlice{};
+    std::uint32_t arraySize{1};
 };
 
 struct GuestComputePipelineBinding {
