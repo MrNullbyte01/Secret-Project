@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace nullvi {
 
@@ -28,18 +29,20 @@ std::uint64_t UploadRingAllocator::alignUp(
 
 UploadRingAllocator::Record&
 UploadRingAllocator::requireRecordLocked(std::uint64_t token) {
-    for (auto& record : records_) {
-        if (record.token == token) return record;
+    const auto found = recordsByToken_.find(token);
+    if (found == recordsByToken_.end()) {
+        throw std::out_of_range("Upload ring reservation token is not active.");
     }
-    throw std::out_of_range("Upload ring reservation token is not active.");
+    return *found->second;
 }
 
 const UploadRingAllocator::Record&
 UploadRingAllocator::requireRecordLocked(std::uint64_t token) const {
-    for (const auto& record : records_) {
-        if (record.token == token) return record;
+    const auto found = recordsByToken_.find(token);
+    if (found == recordsByToken_.end()) {
+        throw std::out_of_range("Upload ring reservation token is not active.");
     }
-    throw std::out_of_range("Upload ring reservation token is not active.");
+    return *found->second;
 }
 
 UploadRingReservation UploadRingAllocator::allocate(
@@ -111,6 +114,16 @@ UploadRingReservation UploadRingAllocator::allocate(
     records_.push_back(Record{
         token, begin, dataAbsolute % capacityBytes_, sizeBytes, end, 0, false, false
     });
+    try {
+        const bool indexed =
+            recordsByToken_.emplace(token, &records_.back()).second;
+        if (!indexed) {
+            throw std::logic_error("Upload ring generated a duplicate reservation token.");
+        }
+    } catch (...) {
+        records_.pop_back();
+        throw;
+    }
     ++nextToken_;
     headAbsolute_ = end;
     const std::uint64_t occupied = headAbsolute_ - tailAbsolute_;
@@ -147,18 +160,19 @@ void UploadRingAllocator::retireBatch(
 
     std::lock_guard<std::mutex> lock(mutex_);
     // Validate the complete token set before mutating any reservation.
-    for (std::size_t i = 0; i < tokens.size(); ++i) {
-        if (tokens[i] == 0) {
+    // Hash membership keeps duplicate detection near O(n) for large batches.
+    std::unordered_set<std::uint64_t> uniqueTokens;
+    uniqueTokens.reserve(tokens.size());
+    for (const auto token : tokens) {
+        if (token == 0) {
             throw std::invalid_argument(
                 "Upload ring batch contains a zero reservation token.");
         }
-        for (std::size_t previous = 0; previous < i; ++previous) {
-            if (tokens[previous] == tokens[i]) {
-                throw std::invalid_argument(
-                    "Upload ring batch contains a duplicate reservation token.");
-            }
+        if (!uniqueTokens.insert(token).second) {
+            throw std::invalid_argument(
+                "Upload ring batch contains a duplicate reservation token.");
         }
-        const auto& record = requireRecordLocked(tokens[i]);
+        const auto& record = requireRecordLocked(token);
         if (record.cancelled) {
             throw std::logic_error(
                 "A cancelled upload ring reservation cannot be retired.");
@@ -199,6 +213,7 @@ std::size_t UploadRingAllocator::collectCompleted(
             break;
         }
         tailAbsolute_ = record.endAbsolute;
+        recordsByToken_.erase(record.token);
         records_.pop_front();
         ++reclaimed;
     }
@@ -213,23 +228,19 @@ bool UploadRingAllocator::matches(
     std::uint64_t token, std::uint64_t offsetBytes,
     std::uint64_t sizeBytes) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& record : records_) {
-        if (record.token == token) {
-            return record.offsetBytes == offsetBytes &&
-                   record.sizeBytes == sizeBytes && !record.cancelled;
-        }
-    }
-    return false;
+    const auto found = recordsByToken_.find(token);
+    if (found == recordsByToken_.end()) return false;
+    const auto& record = *found->second;
+    return record.offsetBytes == offsetBytes &&
+           record.sizeBytes == sizeBytes && !record.cancelled;
 }
 
 bool UploadRingAllocator::isWritable(std::uint64_t token) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& record : records_) {
-        if (record.token == token) {
-            return !record.retired && !record.cancelled;
-        }
-    }
-    return false;
+    const auto found = recordsByToken_.find(token);
+    if (found == recordsByToken_.end()) return false;
+    const auto& record = *found->second;
+    return !record.retired && !record.cancelled;
 }
 
 UploadRingAllocatorStats UploadRingAllocator::stats() const {
