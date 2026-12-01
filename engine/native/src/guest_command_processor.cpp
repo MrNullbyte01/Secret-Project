@@ -372,7 +372,7 @@ void GuestCommandProcessor::registerComputePipeline(
             (hostDesc.DepthOrArraySize == 0 || hostDesc.SampleDesc.Count != 1 ||
              hostDesc.MipLevels == 0 || hostDesc.Format == DXGI_FORMAT_UNKNOWN)) {
             throw std::invalid_argument(
-                "NVC1 texture bindings require a non-MSAA typed 2D host resource.");
+                "NVC1 texture bindings require a non-MSAA typed 2D or 3D host resource.");
         }
         if (texture2D && hostDesc.DepthOrArraySize != 1) {
             throw std::invalid_argument(
