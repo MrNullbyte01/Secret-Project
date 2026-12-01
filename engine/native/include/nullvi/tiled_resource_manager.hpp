@@ -160,6 +160,16 @@ public:
                             std::uint32_t tileX, std::uint32_t tileY,
                             std::uint32_t tileZ, ID3D12Resource* buffer,
                             std::uint64_t bufferOffsetBytes);
+    void copyTileBox3DFromBuffer(
+        ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+        std::uint32_t startX, std::uint32_t startY, std::uint32_t startZ,
+        std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+        ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes);
+    void copyTileBox3DToBuffer(
+        ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+        std::uint32_t startX, std::uint32_t startY, std::uint32_t startZ,
+        std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+        ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes);
     void copyTileRectFromBuffer(ID3D12GraphicsCommandList* commandList,
                                 std::uint64_t textureId,
                                 std::uint32_t startX, std::uint32_t startY,
