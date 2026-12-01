@@ -292,6 +292,20 @@ std::uint64_t runTexture3DSmoke(
     DescriptorHeapArena copyHeap(
         device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
     const std::array copyWires{sourceSrvWire, destinationUavWire};
+    auto invalidCopyWires = copyWires;
+    write32(invalidCopyWires[1], 28, VolumeDepth + 1);
+    bool rejectedInvalidTableWRange = false;
+    try {
+        (void)descriptors.createTexture3DViewTable(
+            invalidCopyWires, copyHeap);
+    } catch (const std::out_of_range&) {
+        rejectedInvalidTableWRange = true;
+    }
+    if (!rejectedInvalidTableWRange || copyHeap.liveCount() != 0 ||
+        copyHeap.freeCount() != 2) {
+        throw std::runtime_error(
+            "Texture3D SRV/UAV table accepted an invalid W range or consumed descriptors.");
+    }
     auto copyViews = descriptors.createTexture3DViewTable(copyWires, copyHeap);
     if (copyViews.size() != 2 ||
         !copyViews[0].hasRetainedResource() ||
