@@ -374,19 +374,55 @@ int main(int argc, char** argv) {
                 auto transientBuffer = allocator.allocateBuffer(
                     4ull * 1024ull * 1024ull, nullvi::ResourceClass::Transient,
                     D3D12_RESOURCE_STATE_COMMON);
-                if (!defaultBuffer || !uploadBuffer || !transientBuffer) {
+                auto arrayTexture = allocator.allocateTexture2DArray(
+                    32, 32, 4, 3, DXGI_FORMAT_R8G8B8A8_UNORM,
+                    nullvi::ResourceClass::Transient,
+                    D3D12_RESOURCE_STATE_COMMON);
+                auto volumeTexture = allocator.allocateTexture3D(
+                    16, 16, 8, 5, DXGI_FORMAT_R8G8B8A8_UNORM,
+                    nullvi::ResourceClass::Default,
+                    D3D12_RESOURCE_STATE_COMMON);
+                if (!defaultBuffer || !uploadBuffer || !transientBuffer ||
+                    !arrayTexture || !volumeTexture) {
                     throw std::runtime_error("D3D12 resource allocation smoke test returned an empty resource.");
                 }
 
+                bool rejectedZeroTexture = false;
+                try {
+                    (void)allocator.allocateTexture3D(
+                        0, 16, 8, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+                        nullvi::ResourceClass::Default,
+                        D3D12_RESOURCE_STATE_COMMON);
+                } catch (const std::invalid_argument&) {
+                    rejectedZeroTexture = true;
+                }
+                bool rejectedUploadTexture = false;
+                try {
+                    (void)allocator.allocateTexture2DArray(
+                        16, 16, 2, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+                        nullvi::ResourceClass::Upload,
+                        D3D12_RESOURCE_STATE_GENERIC_READ);
+                } catch (const std::invalid_argument&) {
+                    rejectedUploadTexture = true;
+                }
+                if (!rejectedZeroTexture || !rejectedUploadTexture) {
+                    throw std::runtime_error(
+                        "Texture allocator accepted invalid dimensions or an upload-heap texture.");
+                }
+
                 auto live = allocator.stats();
-                if (live.defaultBytes != defaultBuffer.sizeBytes() ||
+                const auto expectedDefaultBytes =
+                    defaultBuffer.sizeBytes() + volumeTexture.sizeBytes();
+                const auto expectedTransientBytes =
+                    transientBuffer.sizeBytes() + arrayTexture.sizeBytes();
+                if (live.defaultBytes != expectedDefaultBytes ||
                     live.uploadBytes != uploadBuffer.sizeBytes() ||
-                    live.transientBytes != transientBuffer.sizeBytes() ||
+                    live.transientBytes != expectedTransientBytes ||
                     live.totalTrackedBytes != live.defaultBytes +
                         live.uploadBytes + live.transientBytes ||
                     live.currentPlan.usableBytes == 0) {
                     throw std::runtime_error(
-                        "Resource allocator telemetry did not match live allocation sizes.");
+                        "Resource allocator telemetry did not match buffer and texture allocation sizes.");
                 }
                 mib("Live default allocations:", live.defaultBytes);
                 mib("Live upload allocations:", live.uploadBytes);
