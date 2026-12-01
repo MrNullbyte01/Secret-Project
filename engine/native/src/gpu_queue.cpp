@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace nullvi {
 namespace {
