@@ -37,6 +37,29 @@ After a successful local build on a D3D12-capable Windows machine, run a host-si
 
 This exercises an internal NULL-VI command format, upload-ring lifetime, D3D12 queue fences, and readback. It is not an Xbox command decoder. CI compiles the GPU code but does not execute this smoke test on the user's RTX 3050 Ti.
 
+
+## D3D12 diagnostics
+
+The host can enable Microsoft's D3D12 debug layer before device creation. On Windows, install the **Graphics Tools** optional feature, then run a focused smoke:
+
+~~~powershell
+$env:NULLVI_D3D12_DEBUG = "1"
+.\engine\native\build\Release\nullvi-host.exe --queue-smoke
+Remove-Item Env:NULLVI_D3D12_DEBUG
+~~~
+
+For deeper validation, set `NULLVI_GPU_VALIDATION=1`. This also enables the debug layer and synchronized command-queue validation; it has substantial CPU/GPU overhead and should be used for a single diagnostic run, not normal gameplay:
+
+~~~powershell
+$env:NULLVI_GPU_VALIDATION = "1"
+.\engine\native\build\Release\nullvi-host.exe --nvc1-upload-ring-smoke
+Remove-Item Env:NULLVI_GPU_VALIDATION
+~~~
+
+When the debug layer is active, the native host enables D3D12 InfoQueue breaks on corruption and error severity. If the optional Windows Graphics Tools feature is unavailable, the program reports that explicitly rather than silently pretending validation is enabled.
+
+The `--resource-smoke` command also reports live committed default/upload/transient allocation bytes and the refreshed local-memory plan. It checks move-only allocation ownership and verifies that the ledger returns to zero after RAII release.
+
 ## Hardware and compatibility limits
 
 The low-memory policy observes DXGI's local-memory budget; system RAM is not equivalent to GPU VRAM. The RTX 3050 Ti target has not yet been validated by a recorded hardware smoke run. No GTA VI launch, frame rate, title compatibility, or 30 FPS result is claimed.
