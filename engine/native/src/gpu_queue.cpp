@@ -80,6 +80,19 @@ std::uint64_t GpuQueue::submit(ID3D12CommandList* const* commandLists,
     return value;
 }
 
+std::uint64_t GpuQueue::signal() {
+    if (!queue_ || !fence_) throw std::logic_error("GpuQueue is not initialized");
+    std::lock_guard lock(submitMutex_);
+    const std::uint64_t value = nextFenceValue_;
+    if (value == UINT64_MAX) {
+        throw std::overflow_error("D3D12 queue fence timeline exhausted");
+    }
+    const HRESULT hr = queue_->Signal(fence_.Get(), value);
+    if (FAILED(hr)) fail("ID3D12CommandQueue::Signal", hr);
+    ++nextFenceValue_;
+    return value;
+}
+
 void GpuQueue::wait(std::uint64_t fenceValue, std::uint32_t timeoutMs) {
     if (!queue_ || !fence_ || !event_) {
         throw std::logic_error("GpuQueue is not initialized");
