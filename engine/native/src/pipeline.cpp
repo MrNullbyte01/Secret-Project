@@ -69,9 +69,15 @@ UavComputePipeline createUavComputePipeline(
     const ShaderCompiler& compiler,
     const std::filesystem::path& source,
     const std::wstring& entryPoint,
-    const std::wstring& targetProfile) {
+    const std::wstring& targetProfile,
+    std::uint32_t uavDescriptorCount) {
     if (!device) {
         throw std::invalid_argument("D3D12 device pointer is null");
+    }
+
+    if (uavDescriptorCount == 0 || uavDescriptorCount > 64) {
+        throw std::invalid_argument(
+            "Compute root UAV descriptor count must be between 1 and 64.");
     }
 
     const auto compiled = compiler.compile(source, entryPoint, targetProfile);
@@ -79,7 +85,7 @@ UavComputePipeline createUavComputePipeline(
 
     D3D12_DESCRIPTOR_RANGE uavRange{};
     uavRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-    uavRange.NumDescriptors = 1;
+    uavRange.NumDescriptors = uavDescriptorCount;
     uavRange.BaseShaderRegister = 0;
     uavRange.RegisterSpace = 0;
     uavRange.OffsetInDescriptorsFromTableStart =
