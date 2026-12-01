@@ -19,6 +19,7 @@ Bu modul NULL-VI layihəsinin öz C++/D3D12 kodudur. O, engine/vendor/vice-tay d
 - 64 KiB D3D12 tiled-resource manager: reserved bir-mipli 2D texture yaradır, məhdud fiziki tile heap idarə edir, `UpdateTileMappings` ilə tile-ları map/unmap edir, `CopyTiles` upload/readback dəstəkləyir və fiziki slotları yalnız mapping queue fence-i tamamlanandan sonra təkrar istifadə edir. Tile heap-i host residency manager-ə də qeydiyyata vermək mümkündür.
 - Microsoft DXC vasitəsilə HLSL → DXIL kompilyasiyası və SHA-256 shader cache.
 - D3D12 root signature və Graphics Pipeline State Object yaradılması.
+- Hər subresource üçün D3D12 resource-state tracker: qeydiyyatlı resursları COM istinadı ilə saxlayır, yalnız state fərqli olduqda transition barrier yaradır, qarışıq subresource state-lərini ayrıca idarə edir və resource-specific/global UAV barrier dəstəkləyir.
 - Həqiqi off-screen triangle draw: command queue, fence və GPU readback yoxlaması.
 - Yaddaş siyasəti üçün C++ unit testləri.
 
