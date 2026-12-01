@@ -36,6 +36,10 @@ public:
     HRESULT deviceRemovedReason() const noexcept;
 
 private:
+    friend class UploadRing;
+    std::unique_lock<std::mutex> lockSubmissionTimeline() const;
+    std::uint64_t lastSubmittedValueLocked() const noexcept;
+
     Microsoft::WRL::ComPtr<ID3D12Device> device_;
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_;
     Microsoft::WRL::ComPtr<ID3D12Fence> fence_;
