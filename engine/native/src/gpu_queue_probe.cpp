@@ -1,5 +1,5 @@
 #include "nullvi/gpu_queue_probe.hpp"
-#include "nullvi/gpu_queue.hpp"
+#include "nullvi/gpu_command_context.hpp"
 
 #include <array>
 #include <stdexcept>
@@ -11,8 +11,8 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
         throw std::invalid_argument("D3D12 device pointer is null");
     }
 
-    GpuQueue queue;
-    queue.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
+    GpuCommandContext context;
+    context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
 
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
     HRESULT hr = device->CreateCommandAllocator(
@@ -34,16 +34,16 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
     }
 
     std::array<ID3D12CommandList*, 1> lists{commandList.Get()};
-    const std::uint64_t submitted = queue.submit(lists.data(),
+    const std::uint64_t submitted = context.submit(lists.data(),
         static_cast<std::uint32_t>(lists.size()));
-    if (submitted == 0 || queue.isComplete(submitted)) {
+    if (submitted == 0 || context.completedValue() >= submitted) {
         // A fast GPU may complete before the first query; this is valid.
         if (submitted == 0) {
             throw std::runtime_error("Queue smoke returned an invalid fence value");
         }
     }
-    queue.wait(submitted);
-    if (!queue.isComplete(submitted) || queue.completedValue() < submitted) {
+    context.wait(submitted);
+    if (!queue.isComplete(submitted) || context.completedValue() < submitted) {
         throw std::runtime_error("D3D12 queue fence did not reach its submitted value");
     }
     return submitted;
