@@ -182,3 +182,6 @@ Compute pipeline binding-ləri artıq descriptor cədvəlinin hər slotu üçün
 
 
 Pipeline qeydiyyatı əlavə olaraq GPU descriptor-table başlanğıc handle-ını real shader-visible heap ilə yoxlayır: handle descriptor alignment-ına uyğun olmalı, heap daxilində başlamalı və elan edilmiş descriptor binding-lər üçün kifayət qədər slot saxlamalıdır. Smoke test heap-in sonundan başlayan handle təqdim edir və pipeline qeydiyyatının onu heç bir pipeline əlavə etmədən rədd etdiyini yoxlayır. Bu sərhəd yoxlaması host tərəfindən verilmiş table range-i təsdiqləyir; opaque native descriptor məzmununu oxumur.
+
+
+Compute descriptor metadata-sı artıq hər slotun shader register və register space dəyərlərini saxlayır. Qeydiyyat mövcud root-table ABI qaydasını yoxlayır: yalnız register space 0, əvvəl t0-dan başlayan ardıcıl SRV slotları, sonra u0-dan başlayan ardıcıl UAV slotları. Mənfi smoke testi ilk SRV-ni t1-ə bağlayır və rədd edilməsini yoxlayır. Bu yoxlama host tərəfindən elan edilmiş table layout-unu pipeline-in root-table konvensiyası ilə müqayisə edir; hələ DXIL reflection deyil və kompilyasiya olunmuş shader bytecode-un həmin binding-lərdən həqiqətən istifadə etdiyini sübut etmir.
