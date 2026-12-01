@@ -188,16 +188,51 @@ PlacedAllocation PlacedHeapArena::allocateBuffer(
 PlacedAllocation PlacedHeapArena::allocateTexture2D(
     std::uint32_t width, std::uint32_t height, DXGI_FORMAT format,
     D3D12_RESOURCE_STATES initialState, D3D12_RESOURCE_FLAGS flags) {
-    if (width == 0 || height == 0 || format == DXGI_FORMAT_UNKNOWN) {
-        throw std::invalid_argument("Placed texture dimensions and format must be valid.");
+    return allocateTexture2DArray(
+        width, height, 1, 1, format, initialState, flags);
+}
+
+PlacedAllocation PlacedHeapArena::allocateTexture2DArray(
+    std::uint32_t width, std::uint32_t height,
+    std::uint16_t arraySize, std::uint16_t mipLevels,
+    DXGI_FORMAT format, D3D12_RESOURCE_STATES initialState,
+    D3D12_RESOURCE_FLAGS flags) {
+    if (width == 0 || height == 0 || arraySize == 0 ||
+        mipLevels == 0 || format == DXGI_FORMAT_UNKNOWN) {
+        throw std::invalid_argument(
+            "Placed Texture2D array dimensions, mip count and format must be valid.");
     }
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Alignment = 0;
     desc.Width = width;
     desc.Height = height;
-    desc.DepthOrArraySize = 1;
-    desc.MipLevels = 1;
+    desc.DepthOrArraySize = arraySize;
+    desc.MipLevels = mipLevels;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    desc.Flags = flags;
+    return allocate(desc, initialState);
+}
+
+PlacedAllocation PlacedHeapArena::allocateTexture3D(
+    std::uint32_t width, std::uint32_t height,
+    std::uint16_t depth, std::uint16_t mipLevels,
+    DXGI_FORMAT format, D3D12_RESOURCE_STATES initialState,
+    D3D12_RESOURCE_FLAGS flags) {
+    if (width == 0 || height == 0 || depth == 0 ||
+        mipLevels == 0 || format == DXGI_FORMAT_UNKNOWN) {
+        throw std::invalid_argument(
+            "Placed Texture3D dimensions, mip count and format must be valid.");
+    }
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    desc.Alignment = 0;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = depth;
+    desc.MipLevels = mipLevels;
     desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
