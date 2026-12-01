@@ -380,8 +380,9 @@ std::string to_json(const ImageInfo& im) {
     for (std::size_t i=0;i<im.exports.size();++i) {
         const auto& e=im.exports[i];
         out << (i==0 ? "\n" : ",\n")
-            << "    {\\"ordinal\\": " << e.ordinal
-            << ", \\"rva\\": \\"" << hex(e.rva) << "\\", \\"name\\": \\"" << escape(e.name)
+            << "    {\"ordinal\": " << e.ordinal
+            << ", \"rva\": \"" << hex(e.rva) << "\", \"name\": \"" << escape(e.name)
+            << "\", \"forwarder\": \"" << escape(e.forwarder) << "\"}"
             << "\\", \\"forwarder\\": \\"" << escape(e.forwarder) << "\\"}";
     }
     if (!im.exports.empty()) out << "\n  ";
