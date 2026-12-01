@@ -1,4 +1,5 @@
 #include "nullvi/gpu_context.hpp"
+#include "nullvi/gpu_queue_probe.hpp"
 #include "nullvi/guest_descriptor.hpp"
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/gpu_va_space.hpp"
@@ -96,6 +97,8 @@ int main(int argc, char** argv) {
         mib("Transient ceiling:", gpu.plan().transientBytes);
         mib("Uncommitted safety margin:", gpu.plan().safetyBytes);
 
+        const bool queueSmokeMode =
+            argc >= 2 && std::string(argv[1]) == "--queue-smoke";
         const bool compileMode =
             argc >= 3 && std::string(argv[1]) == "--compile";
         const bool pipelineMode =
@@ -124,7 +127,11 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--descriptor-deferred-smoke";
         const bool textureUavComputeMode =
             argc >= 2 && std::string(argv[1]) == "--texture-uav-compute-smoke";
-        if (compileMode) {
+        if (queueSmokeMode) {
+            const auto fenceValue = nullvi::runGpuQueueSmoke(gpu.device());
+            std::cout << "D3D12 DIRECT queue submit + fence wait: OK (fence "
+                      << fenceValue << ")\\n";
+        } else if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
                 ? std::wstring(argv[3], argv[3] + std::char_traits<char>::length(argv[3]))
