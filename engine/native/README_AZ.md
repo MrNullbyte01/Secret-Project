@@ -179,3 +179,6 @@ Compute pipeline qeydiyyatı artıq NVC1 üçün oxuduğu və yazdığı resursl
 
 
 Compute pipeline binding-ləri artıq descriptor cədvəlinin hər slotu üçün ardıcıl resource identity saxlayır. Buffer smoke native SRV/UAV descriptor-larını yaratmaq üçün istifadə edilən eyni NVD1 wire descriptor-larını decode edərək bu identity-ləri əldə edir. Qeydiyyat zamanı hər slotun resource ID-si və read/write rolu pipeline-in elan etdiyi resource-access məlumatı ilə müqayisə olunur; uyğun gəlməyən metadata pipeline qeydiyyata alınmamışdan əvvəl rədd edilir. Probe qəsdən səhv uyğunluq yaradır və heç bir pipeline qeydiyyatının saxlanmadığını yoxlayır. Bu, NVD1 mənbə metadata-sı üzərində host-side uyğunluq yoxlamasıdır: D3D12 descriptor məzmunu opaque olduğuna görə native heap-dən geri oxunmur və shader register reflection hələ bu metadata-ya qoşulmayıb.
+
+
+Pipeline qeydiyyatı əlavə olaraq GPU descriptor-table başlanğıc handle-ını real shader-visible heap ilə yoxlayır: handle descriptor alignment-ına uyğun olmalı, heap daxilində başlamalı və elan edilmiş descriptor binding-lər üçün kifayət qədər slot saxlamalıdır. Smoke test heap-in sonundan başlayan handle təqdim edir və pipeline qeydiyyatının onu heç bir pipeline əlavə etmədən rədd etdiyini yoxlayır. Bu sərhəd yoxlaması host tərəfindən verilmiş table range-i təsdiqləyir; opaque native descriptor məzmununu oxumur.
