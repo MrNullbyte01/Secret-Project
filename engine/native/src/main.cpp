@@ -489,17 +489,23 @@ int main(int argc, char** argv) {
                 mib("Placed heap capacity:", arena.capacityBytes());
                 mib("Placed heap live bytes:", arena.liveBytes());
                 mib("Placed heap free bytes:", arena.freeBytes());
-                const std::array<std::uint64_t, 5> offsets{
-                    vertexBuffer.offsetBytes(), indexBuffer.offsetBytes(),
-                    texture.offsetBytes(), arrayTexture.offsetBytes(),
-                    volumeTexture.offsetBytes()
-                };
-                for (std::size_t i = 0; i < offsets.size(); ++i) {
-                    for (std::size_t j = i + 1; j < offsets.size(); ++j) {
-                        if (offsets[i] == offsets[j]) {
-                            throw std::runtime_error(
-                                "Placed heap returned overlapping resource offsets.");
-                        }
+                std::array<std::pair<std::uint64_t, std::uint64_t>, 5> ranges{{
+                    {vertexBuffer.offsetBytes(), vertexBuffer.sizeBytes()},
+                    {indexBuffer.offsetBytes(), indexBuffer.sizeBytes()},
+                    {texture.offsetBytes(), texture.sizeBytes()},
+                    {arrayTexture.offsetBytes(), arrayTexture.sizeBytes()},
+                    {volumeTexture.offsetBytes(), volumeTexture.sizeBytes()}
+                }};
+                std::sort(ranges.begin(), ranges.end(),
+                    [](const auto& left, const auto& right) {
+                        return left.first < right.first;
+                    });
+                for (std::size_t i = 1; i < ranges.size(); ++i) {
+                    const auto previousEnd =
+                        ranges[i - 1].first + ranges[i - 1].second;
+                    if (previousEnd > ranges[i].first) {
+                        throw std::runtime_error(
+                            "Placed heap returned intersecting resource byte ranges.");
                     }
                 }
             }
