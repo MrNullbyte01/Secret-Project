@@ -73,6 +73,22 @@ A D3D12 GPU smoke can be run locally after building the host:
 
 GitHub Actions compiles this code but does not execute GPU smoke tests on the user's RTX 3050 Ti. Record an actual local GPU run before marking hardware execution as verified.
 
+## One-command native validation
+
+From the repository root, run:
+
+~~~powershell
+.\scripts\run-native-smokes.ps1
+~~~
+
+Use `-Build` to configure CMake, build Release, run CTest and then execute the native GPU smoke suite:
+
+~~~powershell
+.\scripts\run-native-smokes.ps1 -Build
+~~~
+
+Add `-DebugLayer` or `-GpuValidation` for opt-in D3D12 diagnostics. The runner stops at the first failed command; successful smoke output is not a claim of Xbox or GTA VI compatibility.
+
 ## RTX 3050 Ti 4 GB limitations
 
 This is a low-memory host policy, not a promise that the game fits. DXGI's current local-memory budget can be lower than physical VRAM. The upstream Vice-Tay documentation cites about 48 GiB Windows commit for its Series X test setup and records a device-lost failure on one 4 GB card. The user's RTX 3050 Ti has not been benchmarked by this cloud build. No 30 FPS result is claimed.
