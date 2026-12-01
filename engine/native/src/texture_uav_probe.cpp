@@ -98,6 +98,10 @@ std::uint64_t runTextureUavComputeSmoke(
     ShaderCompiler compiler("shader-cache");
     const auto pipeline = createUavComputePipeline(
         device, compiler, shaderSource, L"cs_main", L"cs_6_0", 2);
+    const auto readWriteShader =
+        shaderSource.parent_path() / "texture_srv_uav_copy.hlsl";
+    const auto readWritePipeline = createTextureViewComputePipeline(
+        device, compiler, readWriteShader, 1, 1);
 
     D3D12_RESOURCE_DESC textureDesc{};
     textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -350,9 +354,25 @@ std::uint64_t runTextureUavComputeSmoke(
             "ResourceStateTracker failed to update UAV resource states.");
     }
 
+    // First dispatch writes both textures through UAV descriptors.
     commands->Dispatch(TextureWidth / 8, TextureHeight / 8, 1);
 
-    stateTracker.uavBarrier(commands.Get(), target.Get());
+    // The second dispatch reads target as an SRV and rewrites target1 as a UAV.
+    // The transition orders the first write before the SRV read; the UAV barrier
+    // orders the first target1 write before the second target1 write.
+    stateTracker.transitionAll(
+        commands.Get(), target.Get(),
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    stateTracker.uavBarrier(commands.Get(), target1.Get());
+
+    ID3D12DescriptorHeap* mixedHeaps[] = {mixedViewHeap.heap()};
+    commands->SetDescriptorHeaps(1, mixedHeaps);
+    commands->SetComputeRootSignature(readWritePipeline.rootSignature.Get());
+    commands->SetPipelineState(readWritePipeline.state.Get());
+    commands->SetComputeRootDescriptorTable(
+        0, mixedViewAllocations[0].handle().gpu);
+    commands->Dispatch(TextureWidth / 8, TextureHeight / 8, 1);
+
     stateTracker.uavBarrier(commands.Get(), target1.Get());
     stateTracker.transitionAll(
         commands.Get(), target.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -472,17 +492,15 @@ std::uint64_t runTextureUavComputeSmoke(
                 (static_cast<double>(x) + 1.0) / TextureWidth * 255.0));
             const int expectedG = static_cast<int>(std::lround(
                 (static_cast<double>(y) + 1.0) / TextureHeight * 255.0));
-            const int expectedInverseR = 255 - expectedR;
-            const int expectedInverseG = 255 - expectedG;
             const bool firstMatches =
                 std::abs(static_cast<int>(pixel0[0]) - expectedR) <= 1 &&
                 std::abs(static_cast<int>(pixel0[1]) - expectedG) <= 1 &&
                 std::abs(static_cast<int>(pixel0[2]) - 64) <= 1 &&
                 pixel0[3] == 255;
             const bool secondMatches =
-                std::abs(static_cast<int>(pixel1[0]) - expectedInverseR) <= 1 &&
-                std::abs(static_cast<int>(pixel1[1]) - expectedInverseG) <= 1 &&
-                std::abs(static_cast<int>(pixel1[2]) - 191) <= 1 &&
+                std::abs(static_cast<int>(pixel1[0]) - expectedR) <= 1 &&
+                std::abs(static_cast<int>(pixel1[1]) - expectedG) <= 1 &&
+                std::abs(static_cast<int>(pixel1[2]) - 128) <= 1 &&
                 pixel1[3] == 255;
             if (!firstMatches || !secondMatches) {
                 const D3D12_RANGE noWrites{0, 0};
