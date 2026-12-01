@@ -62,6 +62,10 @@ public:
     DescriptorAllocation createTexture2DUav(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
+    // Translates a batch into one physically contiguous shader-visible UAV range.
+    std::vector<DescriptorAllocation> createTexture2DUavTable(
+        std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
+        DescriptorHeapArena& destinationHeap) const;
     std::size_t resourceCount() const noexcept;
 
 private:
