@@ -16,6 +16,34 @@ std::vector<char> readBinary(const std::filesystem::path& path) {
             std::istreambuf_iterator<char>()};
 }
 
+void validateComputeBindings(const std::vector<ShaderResourceBinding>& bindings,
+                              std::uint32_t expectedSrvs,
+                              std::uint32_t expectedUavs) {
+    std::vector<bool> srvs(expectedSrvs, false);
+    std::vector<bool> uavs(expectedUavs, false);
+    for (const auto& binding : bindings) {
+        if (binding.registerSpace != 0 || binding.count == 0)
+            throw std::runtime_error("DXIL resource binding uses an unsupported register space or empty range");
+        std::vector<bool>* slots = nullptr;
+        if (binding.registerClass == ShaderRegisterClass::ShaderResource) slots = &srvs;
+        else if (binding.registerClass == ShaderRegisterClass::UnorderedAccess) slots = &uavs;
+        else throw std::runtime_error("Compute root signature does not expose reflected CBV or sampler bindings");
+
+        if (binding.shaderRegister > slots->size() ||
+            binding.count > slots->size() - binding.shaderRegister)
+            throw std::runtime_error("DXIL resource binding exceeds the compute root descriptor table");
+        for (std::uint32_t i = 0; i < binding.count; ++i) {
+            auto& occupied = (*slots)[binding.shaderRegister + i];
+            if (occupied) throw std::runtime_error("DXIL resource bindings overlap");
+            occupied = true;
+        }
+    }
+    for (const bool present : srvs)
+        if (!present) throw std::runtime_error("DXIL SRV reflection does not match the compute root signature");
+    for (const bool present : uavs)
+        if (!present) throw std::runtime_error("DXIL UAV reflection does not match the compute root signature");
+}
+
 void initializeBlend(D3D12_BLEND_DESC& blend) {
     blend.AlphaToCoverageEnable = FALSE;
     blend.IndependentBlendEnable = FALSE;
@@ -81,6 +109,7 @@ UavComputePipeline createUavComputePipeline(
     }
 
     const auto compiled = compiler.compile(source, entryPoint, targetProfile);
+    validateComputeBindings(compiled.resources, 0, uavDescriptorCount);
     const auto shaderBytes = readBinary(compiled.bytecode);
 
     D3D12_DESCRIPTOR_RANGE uavRange{};
@@ -162,6 +191,7 @@ TextureViewComputePipeline createTextureViewComputePipeline(
     }
 
     const auto compiled = compiler.compile(source, entryPoint, targetProfile);
+    validateComputeBindings(compiled.resources, srvDescriptorCount, uavDescriptorCount);
     const auto shaderBytes = readBinary(compiled.bytecode);
 
     D3D12_DESCRIPTOR_RANGE ranges[2]{};
@@ -241,6 +271,8 @@ DiagnosticPipeline createTextureSampleGraphicsPipeline(
 
     const auto vertex = compiler.compile(source, L"vs_main", L"vs_6_0");
     const auto pixel = compiler.compile(source, L"ps_main", L"ps_6_0");
+    validateComputeBindings(vertex.resources, 0, 0);
+    validateComputeBindings(pixel.resources, 1, 0);
     const auto vertexBytes = readBinary(vertex.bytecode);
     const auto pixelBytes = readBinary(pixel.bytecode);
 
