@@ -1,0 +1,121 @@
+#pragma once
+
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <vector>
+
+namespace nullvi {
+
+struct TiledTextureInfo {
+    std::uint64_t id{};
+    std::uint64_t width{};
+    std::uint32_t height{};
+    DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
+    std::uint32_t tileWidthTexels{};
+    std::uint32_t tileHeightTexels{};
+    std::uint32_t tilesWide{};
+    std::uint32_t tilesHigh{};
+    std::uint32_t totalTiles{};
+};
+
+struct TileMappingResult {
+    std::uint32_t physicalTile{};
+    std::uint64_t mappingFenceValue{};
+};
+
+struct TiledResourceStats {
+    std::uint32_t tiledResourceTier{};
+    std::uint32_t tileCapacity{};
+    std::uint32_t freeTiles{};
+    std::uint32_t mappedTiles{};
+    std::uint32_t pendingTileReleases{};
+    std::uint32_t liveTextures{};
+    std::uint64_t tileBytes{};
+    std::uint64_t heapBytes{};
+    std::uint64_t lastMappingFenceValue{};
+    bool poisoned{};
+};
+
+// D3D12 sparse/tiled texture baseline.
+// Version 1 intentionally supports one-mip, single-slice 2D textures only.
+// All mapping updates and all GPU uses of these resources must be ordered on
+// the supplied DIRECT queue, or externally synchronized by the caller.
+class TiledResourceManager {
+public:
+    TiledResourceManager(ID3D12Device* device, IDXGIAdapter3* adapter,
+                         ID3D12CommandQueue* directQueue,
+                         std::uint32_t physicalTileCapacity);
+    TiledResourceManager(const TiledResourceManager&) = delete;
+    TiledResourceManager& operator=(const TiledResourceManager&) = delete;
+
+    TiledTextureInfo createTexture2D(std::uint64_t id, std::uint64_t width,
+                                     std::uint32_t height, DXGI_FORMAT format);
+    Microsoft::WRL::ComPtr<ID3D12Resource> texture(std::uint64_t id) const;
+    TiledTextureInfo textureInfo(std::uint64_t id) const;
+
+    TileMappingResult mapTile(std::uint64_t textureId,
+                              std::uint32_t tileX, std::uint32_t tileY);
+    std::uint64_t unmapTile(std::uint64_t textureId,
+                            std::uint32_t tileX, std::uint32_t tileY);
+
+    // Removes all remaining tile mappings, then retires the texture object after
+    // the queue fence. New submissions using the texture must stop before this call.
+    std::uint64_t destroyTexture(std::uint64_t textureId);
+
+    // Returns heap slots only after the mapping queue's fence has completed.
+    std::size_t collectCompleted();
+    bool waitForFence(std::uint64_t value, std::uint32_t timeoutMs = 30000) const;
+
+    TiledResourceStats stats() const;
+    ID3D12Heap* pageableHeap() const noexcept;
+    ID3D12Fence* mappingFence() const noexcept;
+
+private:
+    struct TileBinding {
+        std::uint32_t x{};
+        std::uint32_t y{};
+        std::uint32_t physicalTile{};
+    };
+    struct TextureEntry {
+        Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+        TiledTextureInfo info{};
+        std::map<std::uint64_t, TileBinding> mappings;
+    };
+    struct PendingTileRelease {
+        std::uint32_t physicalTile{};
+        std::uint64_t fenceValue{};
+        Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    };
+    struct PendingTextureRelease {
+        std::uint64_t fenceValue{};
+        Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    };
+
+    static std::uint64_t tileKey(std::uint32_t x, std::uint32_t y) noexcept;
+    std::uint64_t signalQueueLocked();
+    TextureEntry& requireTextureLocked(std::uint64_t id);
+    const TextureEntry& requireTextureLocked(std::uint64_t id) const;
+    void ensureHealthyLocked() const;
+
+    Microsoft::WRL::ComPtr<ID3D12Device> device_;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter_;
+    Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_;
+    Microsoft::WRL::ComPtr<ID3D12Heap> tileHeap_;
+    Microsoft::WRL::ComPtr<ID3D12Fence> mappingFence_;
+    std::uint32_t tiledResourceTier_{};
+    std::uint32_t tileCapacity_{};
+    std::uint64_t nextFenceValue_{};
+    bool poisoned_{};
+    mutable std::mutex mutex_;
+    std::vector<std::uint32_t> freeTiles_;
+    std::map<std::uint64_t, TextureEntry> textures_;
+    std::vector<PendingTileRelease> pendingTileReleases_;
+    std::vector<PendingTextureRelease> pendingTextureReleases_;
+};
+
+} // namespace nullvi
