@@ -155,6 +155,9 @@ void GuestCommandProcessor::registerComputePipeline(
     }
 
     std::lock_guard lock(mutex_);
+    std::uint32_t nextSrvRegister = 0;
+    std::uint32_t nextUavRegister = 0;
+    bool encounteredUav = false;
     for (std::size_t i = 0; i < binding.resourceAccesses.size(); ++i) {
         const auto& access = binding.resourceAccesses[i];
         if (access.resourceId == 0 ||
@@ -181,6 +184,22 @@ void GuestCommandProcessor::registerComputePipeline(
             (descriptor.kind != GuestComputeAccessKind::ShaderRead &&
              descriptor.kind != GuestComputeAccessKind::UnorderedWrite)) {
             throw std::invalid_argument("Compute pipeline descriptor binding is invalid.");
+        }
+        if (descriptor.registerSpace != 0) {
+            throw std::invalid_argument(
+                "Current compute descriptor-table ABI supports register space zero only.");
+        }
+        if (descriptor.kind == GuestComputeAccessKind::ShaderRead) {
+            if (encounteredUav || descriptor.shaderRegister != nextSrvRegister++) {
+                throw std::invalid_argument(
+                    "Compute SRV descriptors must occupy consecutive t-registers before UAV slots.");
+            }
+        } else {
+            encounteredUav = true;
+            if (descriptor.shaderRegister != nextUavRegister++) {
+                throw std::invalid_argument(
+                    "Compute UAV descriptors must occupy consecutive u-registers after SRV slots.");
+            }
         }
         binding.retainedResources.push_back(resourceIt->second);
     }
