@@ -9,6 +9,7 @@
 #include "nullvi/resource_allocator.hpp"
 #include "nullvi/shader_compiler.hpp"
 #include "nullvi/tiled_resource_manager.hpp"
+#include "nullvi/texture_uav_probe.hpp"
 #include <iostream>
 #include <array>
 #include <cstddef>
@@ -121,6 +122,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--deferred-release-smoke";
         const bool descriptorDeferredMode =
             argc >= 2 && std::string(argv[1]) == "--descriptor-deferred-smoke";
+        const bool textureUavComputeMode =
+            argc >= 2 && std::string(argv[1]) == "--texture-uav-compute-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -145,6 +148,14 @@ int main(int argc, char** argv) {
                 nullvi::renderDiagnosticTriangle(gpu.device(), shader);
             std::cout << "D3D12 off-screen draw + fence + readback: OK\n"
                       << "Non-clear pixels: " << colored << "\n";
+        } else if (textureUavComputeMode) {
+            const std::filesystem::path shader = argc >= 3
+                ? std::filesystem::path(argv[2])
+                : std::filesystem::path("engine/native/shaders/texture_uav_fill.hlsl");
+            const auto verifiedPixels = nullvi::runTextureUavComputeSmoke(
+                gpu.device(), shader);
+            std::cout << "D3D12 compute PSO + translated Texture2D UAV dispatch + readback: "
+                      << verifiedPixels << " verified pixels\n";
         } else if (resourceMode) {
             nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
             {
