@@ -59,7 +59,7 @@ int main() {
     put32(valid,packet(5)+12,0); put32(valid,packet(5)+16,
         0x40u);
     const auto parsed=parseGuestCommandStream(valid);
-    if(parsed.size()!=5 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
+    if(parsed.size()!=6 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
        parsed[1].objectId!=17 || parsed[1].arg1!=4 ||
        parsed[2].opcode!=GuestCommandOpcode::Dispatch ||
        parsed[2].objectId!=42 || parsed[2].arg0!=8 ||
@@ -74,7 +74,7 @@ int main() {
        parsed[5].opcode!=GuestCommandOpcode::BarrierSubresource ||
        parsed[5].objectId!=61 || parsed[5].arg0!=3 ||
        parsed[5].arg1!=0 ||
-       parsed[5].arg2!=static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+       parsed[5].arg2!=0x40u)
         throw std::runtime_error("Valid NVC1 stream decoded incorrectly");
 
     auto bad=valid; bad[0]=std::byte{'X'};
