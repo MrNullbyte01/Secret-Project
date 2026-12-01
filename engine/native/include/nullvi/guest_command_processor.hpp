@@ -24,12 +24,21 @@ struct GuestComputeResourceAccess {
     GuestComputeAccessKind kind{GuestComputeAccessKind::ShaderRead};
 };
 
+// Host-decoded identity of each descriptor in the bound table, in slot order.
+// This is metadata from the NVD1 input used to create the native descriptors;
+// D3D12 does not expose a general API to read descriptor contents back.
+struct GuestComputeDescriptorBinding {
+    std::uint32_t resourceId{};
+    GuestComputeAccessKind kind{GuestComputeAccessKind::ShaderRead};
+};
+
 struct GuestComputePipelineBinding {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> descriptorHeap;
     D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable{};
     std::vector<GuestComputeResourceAccess> resourceAccesses;
+    std::vector<GuestComputeDescriptorBinding> descriptorBindings;
     std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> retainedResources;
 };
 
@@ -62,7 +71,8 @@ public:
                                  ID3D12RootSignature* rootSignature,
                                  ID3D12DescriptorHeap* descriptorHeap,
                                  D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable,
-                                 std::span<const GuestComputeResourceAccess> resourceAccesses = {});
+                                 std::span<const GuestComputeResourceAccess> resourceAccesses = {},
+                                 std::span<const GuestComputeDescriptorBinding> descriptorBindings = {});
     bool unregisterComputePipeline(std::uint32_t pipelineId) noexcept;
 
     // Preflights all packet IDs and barrier before-states before recording.
