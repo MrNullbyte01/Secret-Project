@@ -558,7 +558,8 @@ int main(int argc, char** argv) {
         } else if (tiledVolumeLayoutMode) {
             nullvi::GpuCommandContext tiledContext;
             tiledContext.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
-            auto queue = tiledContext.queue().queue();
+            Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue =
+                tiledContext.queue().queue();
 
             constexpr std::uint32_t TileCapacity = 8;
             nullvi::TiledResourceManager tiled(
