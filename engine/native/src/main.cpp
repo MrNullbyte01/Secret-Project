@@ -631,7 +631,7 @@ int main(int argc, char** argv) {
                       << "; tile grid " << info.tilesWide << "x"
                       << info.tilesHigh << "x" << info.tilesDeep
                       << "; " << info.totalTiles
-                      << " logical tiles; 2D-only mapping guard: OK\\n";
+                      << " logical tiles; 2D-only mapping guard: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
