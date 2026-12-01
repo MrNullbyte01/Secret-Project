@@ -24,9 +24,12 @@ std::uint64_t runNvc1UploadRingSmoke(
     }
 
     constexpr std::uint32_t CopyBytes = 4096;
+    constexpr std::uint32_t SliceCount = 3;
+    constexpr std::uint32_t TotalBytes = CopyBytes * SliceCount;
     constexpr std::uint64_t RingBytes = 64ull * 1024ull;
     constexpr std::uint32_t SourceId = 9201;
     constexpr std::uint32_t DestinationId = 9202;
+    constexpr std::uint32_t ReadbackId = 9203;
     constexpr std::uint64_t SourceGuestBase = 0x0000005600000000ull;
     constexpr std::uint64_t DestinationGuestBase = 0x0000007800000000ull;
 
@@ -35,17 +38,23 @@ std::uint64_t runNvc1UploadRingSmoke(
 
     ResourceAllocator resources(device, adapter, memoryPlan);
     UploadRing uploadRing(resources, context.queue(), RingBytes);
-    const auto slice = uploadRing.allocate(
-        CopyBytes, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
 
-    std::array<std::byte, CopyBytes> expected{};
-    for (std::uint32_t i = 0; i < CopyBytes; ++i) {
-        expected[i] = static_cast<std::byte>((i * 53u + 19u) & 0xffu);
+    std::array<UploadRingSlice, SliceCount> slices{};
+    std::array<std::array<std::byte, CopyBytes>, SliceCount> expected{};
+    for (std::uint32_t sliceIndex = 0; sliceIndex < SliceCount; ++sliceIndex) {
+        slices[sliceIndex] = uploadRing.allocate(
+            CopyBytes, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+        for (std::uint32_t byteIndex = 0; byteIndex < CopyBytes; ++byteIndex) {
+            expected[sliceIndex][byteIndex] = static_cast<std::byte>(
+                (byteIndex * (53u + sliceIndex * 18u) +
+                 19u + sliceIndex * 47u) & 0xffu);
+        }
+        std::memcpy(slices[sliceIndex].cpuAddress,
+                    expected[sliceIndex].data(), CopyBytes);
     }
-    std::memcpy(slice.cpuAddress, expected.data(), expected.size());
 
     auto destination = resources.allocateBuffer(
-        CopyBytes, ResourceClass::Default,
+        TotalBytes, ResourceClass::Default,
         D3D12_RESOURCE_STATE_COPY_DEST);
 
     D3D12_HEAP_PROPERTIES readbackHeap{};
@@ -57,7 +66,7 @@ std::uint64_t runNvc1UploadRingSmoke(
 
     D3D12_RESOURCE_DESC readbackDesc{};
     readbackDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    readbackDesc.Width = CopyBytes;
+    readbackDesc.Width = TotalBytes;
     readbackDesc.Height = 1;
     readbackDesc.DepthOrArraySize = 1;
     readbackDesc.MipLevels = 1;
@@ -86,16 +95,15 @@ std::uint64_t runNvc1UploadRingSmoke(
     GuestCommandProcessor processor;
     processor.registerResource(SourceId, uploadRing.resource());
     processor.registerResource(DestinationId, destination.get());
+    processor.registerResource(ReadbackId, readback.Get());
     processor.mapGuestBufferAddress(
         SourceId, SourceGuestBase, 0, uploadRing.capacityBytes());
     processor.mapGuestBufferAddress(
-        DestinationId, DestinationGuestBase, 0, CopyBytes);
-
-    const std::uint64_t sourceGuestAddress =
-        SourceGuestBase + slice.offsetBytes;
+        DestinationId, DestinationGuestBase, 0, TotalBytes);
 
     std::vector<std::byte> stream(
-        GuestCommandStreamHeaderBytes + GuestCommandPacketBytes);
+        GuestCommandStreamHeaderBytes +
+        static_cast<std::size_t>(SliceCount) * GuestCommandPacketBytes);
     const auto write16 = [&](std::size_t offset, std::uint16_t value) {
         stream[offset] = static_cast<std::byte>(value & 0xffu);
         stream[offset + 1] =
@@ -107,6 +115,23 @@ std::uint64_t runNvc1UploadRingSmoke(
                 static_cast<std::byte>((value >> (i * 8)) & 0xffu);
         }
     };
+    const auto packetOffset = [](std::uint32_t index) {
+        return GuestCommandStreamHeaderBytes +
+            static_cast<std::size_t>(index) * GuestCommandPacketBytes;
+    };
+    const auto writeCopyPacket = [&](std::uint32_t index,
+                                     std::uint64_t sourceAddress,
+                                     std::uint64_t destinationAddress,
+                                     std::uint32_t byteCount) {
+        const std::size_t packet = packetOffset(index);
+        write16(packet,
+                static_cast<std::uint16_t>(GuestCommandOpcode::CopyBufferVa));
+        write32(packet + 4, static_cast<std::uint32_t>(sourceAddress));
+        write32(packet + 8, static_cast<std::uint32_t>(sourceAddress >> 32));
+        write32(packet + 12, static_cast<std::uint32_t>(destinationAddress));
+        write32(packet + 16, static_cast<std::uint32_t>(destinationAddress >> 32));
+        write32(packet + 20, byteCount);
+    };
 
     stream[0] = std::byte{'N'};
     stream[1] = std::byte{'V'};
@@ -114,16 +139,17 @@ std::uint64_t runNvc1UploadRingSmoke(
     stream[3] = std::byte{'1'};
     write16(4, GuestCommandStreamVersion);
     write16(6, static_cast<std::uint16_t>(GuestCommandStreamHeaderBytes));
-    write32(8, 1);
-    write32(12, static_cast<std::uint32_t>(GuestCommandPacketBytes));
+    write32(8, SliceCount);
+    write32(12, SliceCount * static_cast<std::uint32_t>(GuestCommandPacketBytes));
 
-    const std::size_t packet = GuestCommandStreamHeaderBytes;
-    write16(packet, static_cast<std::uint16_t>(GuestCommandOpcode::CopyBufferVa));
-    write32(packet + 4, static_cast<std::uint32_t>(sourceGuestAddress));
-    write32(packet + 8, static_cast<std::uint32_t>(sourceGuestAddress >> 32));
-    write32(packet + 12, static_cast<std::uint32_t>(DestinationGuestBase));
-    write32(packet + 16, static_cast<std::uint32_t>(DestinationGuestBase >> 32));
-    write32(packet + 20, CopyBytes);
+    for (std::uint32_t sliceIndex = 0; sliceIndex < SliceCount; ++sliceIndex) {
+        const auto sourceAddress =
+            SourceGuestBase + slices[sliceIndex].offsetBytes;
+        const auto destinationAddress =
+            DestinationGuestBase +
+            static_cast<std::uint64_t>(sliceIndex) * CopyBytes;
+        writeCopyPacket(sliceIndex, sourceAddress, destinationAddress, CopyBytes);
+    }
 
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> commandAllocator;
     hr = device->CreateCommandAllocator(
@@ -142,38 +168,84 @@ std::uint64_t runNvc1UploadRingSmoke(
             "NVC1 upload-ring smoke failed to create a command list.");
     }
 
-    // The source mapping spans the whole ring, but the destination mapping is
-    // exactly one copy. The processor must reject a crossing access before it
-    // emits any native command for the stream.
-    write32(packet + 12,
-            static_cast<std::uint32_t>(DestinationGuestBase + CopyBytes - 1));
-    write32(packet + 16,
-            static_cast<std::uint32_t>(
-                (DestinationGuestBase + CopyBytes - 1) >> 32));
-    write32(packet + 20, 2);
+    // Put a valid state transition before an invalid final copy. Full NVC1
+    // preflight must reject the entire stream without recording that barrier.
+    std::vector<std::byte> invalidStream(
+        GuestCommandStreamHeaderBytes +
+        static_cast<std::size_t>(SliceCount + 1u) * GuestCommandPacketBytes);
+    invalidStream[0] = std::byte{'N'};
+    invalidStream[1] = std::byte{'V'};
+    invalidStream[2] = std::byte{'C'};
+    invalidStream[3] = std::byte{'1'};
+    const auto invalidWrite16 = [&](std::size_t offset, std::uint16_t value) {
+        invalidStream[offset] = static_cast<std::byte>(value & 0xffu);
+        invalidStream[offset + 1] =
+            static_cast<std::byte>((value >> 8) & 0xffu);
+    };
+    const auto invalidWrite32 = [&](std::size_t offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) {
+            invalidStream[offset + i] =
+                static_cast<std::byte>((value >> (i * 8)) & 0xffu);
+        }
+    };
+    invalidWrite16(4, GuestCommandStreamVersion);
+    invalidWrite16(6, static_cast<std::uint16_t>(GuestCommandStreamHeaderBytes));
+    invalidWrite32(8, SliceCount + 1u);
+    invalidWrite32(12,
+        (SliceCount + 1u) * static_cast<std::uint32_t>(GuestCommandPacketBytes));
 
-    bool destinationBoundaryRejected = false;
+    const auto barrierPacket = GuestCommandStreamHeaderBytes;
+    invalidWrite16(
+        barrierPacket,
+        static_cast<std::uint16_t>(GuestCommandOpcode::BarrierAll));
+    invalidWrite32(barrierPacket + 4, ReadbackId);
+    invalidWrite32(barrierPacket + 8, D3D12_RESOURCE_STATE_COPY_DEST);
+    invalidWrite32(barrierPacket + 12, D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+    std::copy(stream.begin() + static_cast<std::ptrdiff_t>(GuestCommandStreamHeaderBytes),
+              stream.end(),
+              invalidStream.begin() + static_cast<std::ptrdiff_t>(
+                  GuestCommandStreamHeaderBytes + GuestCommandPacketBytes));
+    const std::size_t invalidLastPacket =
+        GuestCommandStreamHeaderBytes +
+        static_cast<std::size_t>(SliceCount) * GuestCommandPacketBytes;
+    const auto invalidDestinationAddress =
+        DestinationGuestBase + TotalBytes - 1u;
+    invalidWrite16(
+        invalidLastPacket,
+        static_cast<std::uint16_t>(GuestCommandOpcode::CopyBufferVa));
+    invalidWrite32(invalidLastPacket + 4,
+                   static_cast<std::uint32_t>(
+                       SourceGuestBase + slices[SliceCount - 1u].offsetBytes));
+    invalidWrite32(invalidLastPacket + 8,
+                   static_cast<std::uint32_t>(
+                       (SourceGuestBase +
+                        slices[SliceCount - 1u].offsetBytes) >> 32));
+    invalidWrite32(invalidLastPacket + 12,
+                   static_cast<std::uint32_t>(invalidDestinationAddress));
+    invalidWrite32(invalidLastPacket + 16,
+                   static_cast<std::uint32_t>(invalidDestinationAddress >> 32));
+    invalidWrite32(invalidLastPacket + 20, 2);
+
+    bool fullStreamRejected = false;
     try {
-        processor.record(stream, commandList.Get(), states);
+        processor.record(invalidStream, commandList.Get(), states);
     } catch (const std::out_of_range&) {
-        destinationBoundaryRejected = true;
+        fullStreamRejected = true;
     }
-    if (!destinationBoundaryRejected) {
+    if (!fullStreamRejected ||
+        states.state(readback.Get()) != D3D12_RESOURCE_STATE_COPY_DEST ||
+        states.state(destination.get()) != D3D12_RESOURCE_STATE_COPY_DEST) {
         throw std::runtime_error(
-            "NVC1 upload-ring VA copy accepted a destination range crossing its guest mapping.");
+            "NVC1 upload-ring batch preflight recorded a partial stream before rejecting the final packet.");
     }
 
-    write32(packet + 12, static_cast<std::uint32_t>(DestinationGuestBase));
-    write32(packet + 16,
-            static_cast<std::uint32_t>(DestinationGuestBase >> 32));
-    write32(packet + 20, CopyBytes);
     processor.record(stream, commandList.Get(), states);
-
     states.transitionAll(
         commandList.Get(), destination.get(),
         D3D12_RESOURCE_STATE_COPY_SOURCE);
     commandList->CopyBufferRegion(
-        readback.Get(), 0, destination.get(), 0, CopyBytes);
+        readback.Get(), 0, destination.get(), 0, TotalBytes);
 
     hr = commandList->Close();
     if (FAILED(hr)) {
@@ -183,18 +255,29 @@ std::uint64_t runNvc1UploadRingSmoke(
 
     ID3D12CommandList* lists[] = {commandList.Get()};
     const auto fenceValue = context.submit(lists, 1);
-    uploadRing.retire(slice, fenceValue);
+    for (const auto& slice : slices) {
+        uploadRing.retire(slice, fenceValue);
+    }
     context.wait(fenceValue);
 
     void* readbackMemory = nullptr;
-    const D3D12_RANGE readRange{0, CopyBytes};
+    const D3D12_RANGE readRange{0, TotalBytes};
     hr = readback->Map(0, &readRange, &readbackMemory);
     if (FAILED(hr) || !readbackMemory) {
         throw std::runtime_error(
             "NVC1 upload-ring smoke failed to map the readback buffer.");
     }
-    const bool matches =
-        std::memcmp(readbackMemory, expected.data(), expected.size()) == 0;
+
+    bool matches = true;
+    const auto* actualBytes = static_cast<const std::byte*>(readbackMemory);
+    for (std::uint32_t sliceIndex = 0; sliceIndex < SliceCount; ++sliceIndex) {
+        if (std::memcmp(
+                actualBytes + static_cast<std::size_t>(sliceIndex) * CopyBytes,
+                expected[sliceIndex].data(), CopyBytes) != 0) {
+            matches = false;
+            break;
+        }
+    }
     const D3D12_RANGE noCpuWrite{0, 0};
     readback->Unmap(0, &noCpuWrite);
 
@@ -202,16 +285,16 @@ std::uint64_t runNvc1UploadRingSmoke(
     const auto ringStats = uploadRing.stats();
     if (!matches) {
         throw std::runtime_error(
-            "NVC1 upload-ring CopyBufferVa GPU readback did not match the source bytes.");
+            "NVC1 batched upload-ring CopyBufferVa readback did not match all source slices.");
     }
     if (ringStats.activeReservations != 0 ||
         ringStats.occupiedBytes != 0 ||
         ringStats.availableBytes != uploadRing.capacityBytes()) {
         throw std::runtime_error(
-            "NVC1 upload-ring slice was not reclaimed after its queue fence completed.");
+            "NVC1 upload-ring batch slices were not all reclaimed after the shared queue fence completed.");
     }
 
-    return CopyBytes;
+    return TotalBytes;
 }
 
 } // namespace nullvi
