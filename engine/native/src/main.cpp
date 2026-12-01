@@ -1021,6 +1021,17 @@ int main(int argc, char** argv) {
                     "Texture3D box unmap did not restore the physical tile pool.");
             }
 
+            // Leave one non-zero-Z tile mapped so destroyTexture itself
+            // must issue the final XYZ NULL mapping and defer its slot release.
+            const std::uint32_t destroyTileZ = info.tilesDeep - 1;
+            const auto destroyMapping = tiled.mapTile3D(
+                TextureId, 0, 0, destroyTileZ);
+            if (!tiled.waitForFence(
+                    destroyMapping.mappingFenceValue, 30000)) {
+                throw std::runtime_error(
+                    "Timed out waiting for the Texture3D destroy-cleanup test mapping.");
+            }
+
             const auto destroyFence = tiled.destroyTexture(TextureId);
             if (!tiled.waitForFence(destroyFence, 30000)) {
                 throw std::runtime_error(
