@@ -230,6 +230,91 @@ TextureViewComputePipeline createTextureViewComputePipeline(
     return {root, state};
 }
 
+
+DiagnosticPipeline createTextureSampleGraphicsPipeline(
+    ID3D12Device* device,
+    const ShaderCompiler& compiler,
+    const std::filesystem::path& source) {
+    if (!device) {
+        throw std::invalid_argument("D3D12 device pointer is null");
+    }
+
+    const auto vertex = compiler.compile(source, L"vs_main", L"vs_6_0");
+    const auto pixel = compiler.compile(source, L"ps_main", L"ps_6_0");
+    const auto vertexBytes = readBinary(vertex.bytecode);
+    const auto pixelBytes = readBinary(pixel.bytecode);
+
+    D3D12_DESCRIPTOR_RANGE srvRange{};
+    srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    srvRange.NumDescriptors = 1;
+    srvRange.BaseShaderRegister = 0;
+    srvRange.RegisterSpace = 0;
+    srvRange.OffsetInDescriptorsFromTableStart =
+        D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+    D3D12_ROOT_PARAMETER parameter{};
+    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameter.DescriptorTable.NumDescriptorRanges = 1;
+    parameter.DescriptorTable.pDescriptorRanges = &srvRange;
+    parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.NumParameters = 1;
+    rootDesc.pParameters = &parameter;
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+    Microsoft::WRL::ComPtr<ID3DBlob> serializedRoot;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+    HRESULT hr = D3D12SerializeRootSignature(
+        &rootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
+        &serializedRoot, &errors);
+    if (FAILED(hr)) {
+        const std::string detail = errors
+            ? std::string(static_cast<const char*>(errors->GetBufferPointer()),
+                          errors->GetBufferSize())
+            : std::string("no serializer diagnostics");
+        throw std::runtime_error(
+            "D3D12SerializeRootSignature(texture sample) failed: " + detail);
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
+    hr = device->CreateRootSignature(
+        0, serializedRoot->GetBufferPointer(),
+        serializedRoot->GetBufferSize(), IID_PPV_ARGS(&root));
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "CreateRootSignature(texture sample) failed (HRESULT " +
+            std::to_string(static_cast<unsigned long>(hr)) + ")");
+    }
+
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC description{};
+    description.pRootSignature = root.Get();
+    description.VS = {vertexBytes.data(), vertexBytes.size()};
+    description.PS = {pixelBytes.data(), pixelBytes.size()};
+    initializeBlend(description.BlendState);
+    description.SampleMask = 0xffffffffu;
+    initializeRasterizer(description.RasterizerState);
+    initializeDepthStencil(description.DepthStencilState);
+    description.InputLayout = {nullptr, 0};
+    description.PrimitiveTopologyType =
+        D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    description.NumRenderTargets = 1;
+    description.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.DSVFormat = DXGI_FORMAT_UNKNOWN;
+    description.SampleDesc.Count = 1;
+    description.SampleDesc.Quality = 0;
+
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
+    hr = device->CreateGraphicsPipelineState(
+        &description, IID_PPV_ARGS(&state));
+    if (FAILED(hr)) {
+        throw std::runtime_error(
+            "CreateGraphicsPipelineState(texture sample) failed (HRESULT " +
+            std::to_string(static_cast<unsigned long>(hr)) + ")");
+    }
+    return {root, state};
+}
+
 DiagnosticPipeline createDiagnosticPipeline(
     ID3D12Device* device,
     const ShaderCompiler& compiler,
