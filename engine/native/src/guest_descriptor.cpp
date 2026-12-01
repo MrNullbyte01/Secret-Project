@@ -78,6 +78,36 @@ void validateTexture2DFormatSupport(
     }
 }
 
+void validateTexture3DFormatSupport(
+    ID3D12Resource* resource, DXGI_FORMAT format, bool requireTypedUavStore) {
+    if (!resource || format == DXGI_FORMAT_UNKNOWN)
+        throw std::invalid_argument("Texture3D format validation requires a resource and typed format.");
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+    const HRESULT deviceResult = resource->GetDevice(IID_PPV_ARGS(&device));
+    if (FAILED(deviceResult) || !device)
+        throw std::runtime_error("Could not retrieve the D3D12 device for Texture3D format validation.");
+
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support{};
+    support.Format = format;
+    const HRESULT supportResult = device->CheckFeatureSupport(
+        D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+    if (FAILED(supportResult) ||
+        (support.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE3D) == 0) {
+        throw std::invalid_argument(
+            "Texture view format is not supported for 3D textures on this adapter.");
+    }
+    if (requireTypedUavStore) {
+        if ((support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
+            (support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == 0) {
+            throw std::invalid_argument(
+                "Texture3D UAV format does not support typed stores on this adapter.");
+        }
+    } else if ((support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD) == 0) {
+        throw std::invalid_argument(
+            "Texture3D SRV format does not support shader Load operations on this adapter.");
+    }
+}
+
 } // namespace
 
 GuestBufferDescriptor decodeGuestBufferDescriptor(
@@ -203,6 +233,55 @@ GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
     return result;
 }
 
+GuestTexture3DDescriptor decodeGuestTexture3DDescriptor(
+    std::span<const std::byte> bytes) {
+    if (bytes.size() != GuestDescriptorBytes)
+        throw std::invalid_argument("Guest Texture3D descriptor must be exactly 32 bytes.");
+    if (readU32(bytes, 0) != GuestDescriptorMagic)
+        throw std::invalid_argument("Guest Texture3D descriptor magic is invalid.");
+    if (readU16(bytes, 4) != 1)
+        throw std::invalid_argument("Guest Texture3D descriptor version is unsupported.");
+
+    const auto kindValue = std::to_integer<std::uint8_t>(bytes[6]);
+    if (kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::SrvTexture2D) &&
+        kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::UavTexture2D))
+        throw std::invalid_argument("Guest Texture3D descriptor kind must be an SRV or UAV.");
+    if (std::to_integer<std::uint8_t>(bytes[7]) !=
+        static_cast<std::uint8_t>(GuestTextureViewDimension::Texture3D))
+        throw std::invalid_argument("Guest texture descriptor is not a Texture3D view.");
+
+    GuestTexture3DDescriptor result{};
+    result.kind = static_cast<GuestDescriptorKind>(kindValue);
+    result.format = static_cast<DXGI_FORMAT>(readU32(bytes, 8));
+    result.resourceId = readU32(bytes, 12);
+    result.mostDetailedMip = readU32(bytes, 16);
+    result.mipLevels = readU32(bytes, 20);
+    if (result.kind == GuestDescriptorKind::SrvTexture2D) {
+        if (readU32(bytes, 24) != 0 || readU32(bytes, 28) != 0)
+            throw std::invalid_argument("Guest Texture3D SRV reserved W-slice fields must be zero.");
+        result.firstWSlice = 0;
+        result.wSize = 0;
+    } else {
+        result.firstWSlice = readU32(bytes, 24);
+        result.wSize = readU32(bytes, 28);
+        if (result.wSize == 0)
+            throw std::invalid_argument("Guest Texture3D UAV W-slice count must be non-zero.");
+        if (result.firstWSlice >
+            std::numeric_limits<std::uint32_t>::max() - result.wSize)
+            throw std::invalid_argument("Guest Texture3D UAV W-slice range overflows.");
+        if (result.mipLevels != 1)
+            throw std::invalid_argument("A Texture3D UAV selects exactly one mip level.");
+    }
+    if (result.resourceId == 0 || result.format == DXGI_FORMAT_UNKNOWN ||
+        result.mipLevels == 0)
+        throw std::invalid_argument("Guest Texture3D descriptor resource, format and mip count must be non-zero.");
+    const std::uint64_t mipEnd =
+        static_cast<std::uint64_t>(result.mostDetailedMip) + result.mipLevels;
+    if (mipEnd > std::numeric_limits<std::uint32_t>::max())
+        throw std::invalid_argument("Guest Texture3D mip range overflows.");
+    return result;
+}
+
 void GuestDescriptorTable::registerBuffer(
     std::uint32_t resourceId, ID3D12Resource* resource) {
     if (resourceId == 0 || !resource) {
@@ -246,6 +325,28 @@ void GuestDescriptorTable::registerTexture2D(
     if (!resources_.emplace(resourceId, std::move(entry)).second) {
         throw std::invalid_argument("Guest resource ID is already registered.");
     }
+}
+
+void GuestDescriptorTable::registerTexture3D(
+    std::uint32_t resourceId, ID3D12Resource* resource) {
+    if (resourceId == 0 || !resource)
+        throw std::invalid_argument("Guest Texture3D registration requires a non-zero ID and resource.");
+    const auto desc = resource->GetDesc();
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE3D ||
+        desc.DepthOrArraySize == 0 || desc.SampleDesc.Count != 1 ||
+        desc.MipLevels == 0 || desc.Format == DXGI_FORMAT_UNKNOWN) {
+        throw std::invalid_argument(
+            "Guest texture registry requires a typed, non-MSAA Texture3D resource.");
+    }
+
+    ResourceEntry entry{};
+    entry.resource = resource;
+    entry.flags = desc.Flags;
+    entry.desc = desc;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!resources_.emplace(resourceId, std::move(entry)).second)
+        throw std::invalid_argument("Guest resource ID is already registered.");
 }
 
 bool GuestDescriptorTable::unregisterResource(std::uint32_t resourceId) noexcept {
@@ -903,6 +1004,95 @@ std::vector<DescriptorAllocation> GuestDescriptorTable::createTexture2DViewTable
         }
     }
     return allocations;
+}
+
+DescriptorAllocation GuestDescriptorTable::createTexture3DSrv(
+    std::span<const std::byte> wireDescriptor,
+    DescriptorHeapArena& destinationHeap) const {
+    const auto guest = decodeGuestTexture3DDescriptor(wireDescriptor);
+    if (guest.kind != GuestDescriptorKind::SrvTexture2D)
+        throw std::invalid_argument("Texture3D SRV creation received a non-SRV descriptor.");
+
+    ResourceEntry entry{};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = resources_.find(guest.resourceId);
+        if (it == resources_.end())
+            throw std::invalid_argument("Guest Texture3D SRV references an unregistered resource ID.");
+        entry = it->second;
+    }
+
+    if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE3D)
+        throw std::invalid_argument("Guest Texture3D SRV references a non-Texture3D resource.");
+    if ((entry.flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) != 0)
+        throw std::invalid_argument("Guest Texture3D SRV references DENY_SHADER_RESOURCE resource.");
+    if (guest.format != entry.desc.Format)
+        throw std::invalid_argument("Guest Texture3D SRV format does not match the registered resource.");
+    if (guest.mostDetailedMip >= entry.desc.MipLevels ||
+        guest.mipLevels > entry.desc.MipLevels - guest.mostDetailedMip)
+        throw std::out_of_range("Guest Texture3D SRV mip range exceeds the registered texture.");
+    validateTexture3DFormatSupport(entry.resource.Get(), guest.format, false);
+
+    if (destinationHeap.heap() == nullptr ||
+        destinationHeap.heap()->GetDesc().Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+        throw std::invalid_argument("Texture3D SRV requires a CBV/SRV/UAV descriptor heap.");
+
+    auto allocation = destinationHeap.allocate();
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Format = guest.format;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+    srv.Texture3D.MostDetailedMip = guest.mostDetailedMip;
+    srv.Texture3D.MipLevels = guest.mipLevels;
+    srv.Texture3D.ResourceMinLODClamp = 0.0f;
+    destinationHeap.writeShaderResourceView(allocation, entry.resource.Get(), &srv);
+    return allocation;
+}
+
+DescriptorAllocation GuestDescriptorTable::createTexture3DUav(
+    std::span<const std::byte> wireDescriptor,
+    DescriptorHeapArena& destinationHeap) const {
+    const auto guest = decodeGuestTexture3DDescriptor(wireDescriptor);
+    if (guest.kind != GuestDescriptorKind::UavTexture2D)
+        throw std::invalid_argument("Texture3D UAV creation received a non-UAV descriptor.");
+
+    ResourceEntry entry{};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = resources_.find(guest.resourceId);
+        if (it == resources_.end())
+            throw std::invalid_argument("Guest Texture3D UAV references an unregistered resource ID.");
+        entry = it->second;
+    }
+
+    if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE3D)
+        throw std::invalid_argument("Guest Texture3D UAV references a non-Texture3D resource.");
+    if ((entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0)
+        throw std::invalid_argument("Guest Texture3D UAV resource lacks ALLOW_UNORDERED_ACCESS.");
+    if (guest.format != entry.desc.Format)
+        throw std::invalid_argument("Guest Texture3D UAV format does not match the registered resource.");
+    if (guest.mostDetailedMip >= entry.desc.MipLevels)
+        throw std::out_of_range("Guest Texture3D UAV mip slice exceeds the registered texture.");
+    const UINT mipDepth = std::max<UINT>(
+        1u, static_cast<UINT>(entry.desc.DepthOrArraySize) >>
+            std::min<UINT>(guest.mostDetailedMip, 31u));
+    if (guest.firstWSlice >= mipDepth || guest.wSize > mipDepth - guest.firstWSlice)
+        throw std::out_of_range("Guest Texture3D UAV W-slice range exceeds the selected mip depth.");
+    validateTexture3DFormatSupport(entry.resource.Get(), guest.format, true);
+
+    if (destinationHeap.heap() == nullptr ||
+        destinationHeap.heap()->GetDesc().Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+        throw std::invalid_argument("Texture3D UAV requires a CBV/SRV/UAV descriptor heap.");
+
+    auto allocation = destinationHeap.allocate();
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+    uav.Format = guest.format;
+    uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+    uav.Texture3D.MipSlice = guest.mostDetailedMip;
+    uav.Texture3D.FirstWSlice = guest.firstWSlice;
+    uav.Texture3D.WSize = guest.wSize;
+    destinationHeap.writeUnorderedAccessView(allocation, entry.resource.Get(), &uav);
+    return allocation;
 }
 
 std::size_t GuestDescriptorTable::resourceCount() const noexcept {
