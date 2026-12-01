@@ -133,9 +133,9 @@ These are separate engineering milestones. The current compatibility path remain
 `GpuCommandContext` now groups the native queue timeline with the per-subresource `ResourceStateTracker`. Its residency-use helper records the command context's own queue fence in `ResidencyManager`, and rejects fence values that were not submitted by that context. The native host exposes `--queue-smoke` to submit an empty closed DIRECT command list and wait for its fence. This validates host queue submission and completion only; it does not execute Xbox guest command packets or implement guest queue semantics.
 
 
-### Məhdud vaxtlı queue fence gözləməsi
+### Bounded queue fence waits
 
-`GpuQueue::wait(value, timeoutMs)` standart olaraq maksimum 30 saniyə gözləyir; istəyə görə `INFINITE` verilə bilər. Hər event siqnalından sonra faktiki fence dəyərini yenidən yoxlayır və lazım gələrsə event qeydiyyatını təzələyir. Bu, əvvəlki timeout-dan sonra gecikmiş auto-reset event siqnalının növbəti fence tamamlanması kimi səhv qəbul edilməsinin qarşısını alır. Funksiya yalnız tələb olunan fence dəyəri tamamlandıqda qayıdır; timeout, device removal və ya Win32 xətasında exception verir.
+`GpuQueue::wait(value, timeoutMs)` waits for up to 30 seconds by default; callers may explicitly request `INFINITE`. After every event wake it re-reads the actual fence value and re-arms the event when needed. This prevents a delayed auto-reset event signal from a previous timed-out wait from being mistaken for completion of a later fence value. The method returns only after the requested fence is observed complete, or throws on timeout, device removal, or Win32 failure.
 
 
 ### Command-context-bound descriptor retirement
