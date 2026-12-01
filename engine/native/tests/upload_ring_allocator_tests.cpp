@@ -279,6 +279,32 @@ int main() {
               cancellationHoleRing.stats().availableBytes == 128,
               "The reservation after a cancellation hole did not drain correctly.");
 
+
+        // Arbitrary positive alignments are supported even when the ring
+        // capacity is not divisible by the alignment.
+        nullvi::UploadRingAllocator arbitraryAlignmentRing(130);
+        const auto arbitrary0 = arbitraryAlignmentRing.allocate(100, 1);
+        const auto arbitrary1 = arbitraryAlignmentRing.allocate(20, 1);
+        arbitraryAlignmentRing.retire(arbitrary0.token, 1);
+        arbitraryAlignmentRing.retire(arbitrary1.token, 2);
+        check(arbitraryAlignmentRing.collectCompleted(1) == 1,
+              "Arbitrary-alignment setup did not advance the FIFO tail.");
+        const auto arbitraryWrapped =
+            arbitraryAlignmentRing.allocate(12, 24);
+        const auto arbitraryAligned =
+            arbitraryAlignmentRing.allocate(8, 24);
+        check(arbitraryWrapped.offsetBytes == 0 &&
+              arbitraryAligned.offsetBytes == 24 &&
+              arbitraryAligned.offsetBytes % 24 == 0,
+              "Non-power-of-two alignment was lost after wrapping.");
+        arbitraryAlignmentRing.retire(arbitraryWrapped.token, 3);
+        arbitraryAlignmentRing.retire(arbitraryAligned.token, 4);
+        check(arbitraryAlignmentRing.collectCompleted(2) == 1 &&
+              arbitraryAlignmentRing.collectCompleted(3) == 1 &&
+              arbitraryAlignmentRing.collectCompleted(4) == 1 &&
+              arbitraryAlignmentRing.stats().occupiedBytes == 0,
+              "Arbitrary-alignment FIFO reclamation did not fully drain.");
+
         std::cout << "Upload ring allocator tests: OK\n";
         return 0;
     } catch (const std::exception& error) {
