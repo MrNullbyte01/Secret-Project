@@ -1,4 +1,5 @@
 #include "nullvi/guest_descriptor.hpp"
+#include "nullvi/gpu_va_space.hpp"
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -253,6 +254,97 @@ DescriptorAllocation GuestDescriptorTable::createBufferView(
         uav.Buffer.CounterOffsetInBytes = 0;
         uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
         destinationHeap.writeUnorderedAccessView(allocation, entry.resource.Get(), &uav);
+    }
+    return allocation;
+}
+
+
+DescriptorAllocation GuestDescriptorTable::createBufferViewFromGuestAddress(
+    std::span<const std::byte> wireDescriptor,
+    DescriptorHeapArena& destinationHeap,
+    GpuVirtualAddressSpace& addressSpace,
+    std::uint64_t guestAddress) const {
+    const auto guest = decodeGuestBufferDescriptor(wireDescriptor);
+    ResourceEntry entry{};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = resources_.find(guest.resourceId);
+        if (it == resources_.end()) {
+            throw std::invalid_argument(
+                "Guest VA buffer descriptor references an unregistered resource ID.");
+        }
+        entry = it->second;
+    }
+    if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
+        throw std::invalid_argument(
+            "Guest VA buffer descriptor references a non-buffer resource.");
+    }
+    const std::uint64_t elementBytes =
+        guest.format == GuestBufferFormat::Structured
+            ? guest.structureStride : typedElementBytes(guest.format);
+    if (guest.firstElement >
+            std::numeric_limits<std::uint64_t>::max() / elementBytes ||
+        guest.elementCount >
+            std::numeric_limits<std::uint64_t>::max() / elementBytes) {
+        throw std::invalid_argument("Guest VA descriptor element range overflows.");
+    }
+    const std::uint64_t relativeOffset =
+        static_cast<std::uint64_t>(guest.firstElement) * elementBytes;
+    const std::uint64_t byteCount =
+        static_cast<std::uint64_t>(guest.elementCount) * elementBytes;
+    if (relativeOffset > std::numeric_limits<std::uint64_t>::max() - byteCount) {
+        throw std::invalid_argument("Guest VA descriptor byte range overflows.");
+    }
+    const auto translation = addressSpace.resolve(
+        guestAddress, relativeOffset + byteCount);
+    if (translation.resource.Get() != entry.resource.Get()) {
+        throw std::invalid_argument(
+            "Guest VA mapping does not resolve to the descriptor's registered resource.");
+    }
+    if ((translation.resourceOffset % elementBytes) != 0) {
+        throw std::invalid_argument(
+            "Guest VA resource offset is not aligned to the buffer element size.");
+    }
+    const std::uint64_t firstElement =
+        translation.resourceOffset / elementBytes + guest.firstElement;
+    if (firstElement > std::numeric_limits<std::uint32_t>::max()) {
+        throw std::out_of_range("Translated D3D12 buffer FirstElement exceeds 32-bit range.");
+    }
+    if (guest.kind == GuestDescriptorKind::UavBuffer &&
+        (entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
+        throw std::invalid_argument(
+            "Guest VA UAV references a buffer without ALLOW_UNORDERED_ACCESS.");
+    }
+    if (destinationHeap.heap() == nullptr ||
+        destinationHeap.heap()->GetDesc().Type !=
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
+        throw std::invalid_argument(
+            "Guest VA buffer views require a CBV/SRV/UAV descriptor heap.");
+    }
+
+    auto allocation = destinationHeap.allocate();
+    if (guest.kind == GuestDescriptorKind::SrvBuffer) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Format = toDxgiFormat(guest.format);
+        srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+        srv.Buffer.FirstElement = firstElement;
+        srv.Buffer.NumElements = guest.elementCount;
+        srv.Buffer.StructureByteStride = guest.structureStride;
+        srv.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
+        destinationHeap.writeShaderResourceView(
+            allocation, entry.resource.Get(), &srv);
+    } else {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+        uav.Format = toDxgiFormat(guest.format);
+        uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        uav.Buffer.FirstElement = firstElement;
+        uav.Buffer.NumElements = guest.elementCount;
+        uav.Buffer.StructureByteStride = guest.structureStride;
+        uav.Buffer.CounterOffsetInBytes = 0;
+        uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
+        destinationHeap.writeUnorderedAccessView(
+            allocation, entry.resource.Get(), &uav);
     }
     return allocation;
 }
