@@ -29,6 +29,7 @@ public:
     GpuVaTranslation resolve(std::uint64_t guestAddress,
                              std::uint64_t accessBytes) const;
     std::size_t mappingCount() const noexcept;
+    std::size_t mappingCountForResource(ID3D12Resource* resource) const noexcept;
 
 private:
     struct Mapping {
