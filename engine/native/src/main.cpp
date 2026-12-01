@@ -1920,24 +1920,40 @@ int main(int argc, char** argv) {
             nullvi::ResidencyManager residency(gpu.device(), gpu.adapter(), 75);
             residency.registerPageable(
                 1, pageableHeap, arena.capacityBytes(), 1, true);
-            Microsoft::WRL::ComPtr<ID3D12Fence> directFence;
-            Microsoft::WRL::ComPtr<ID3D12Fence> computeFence;
+            nullvi::GpuQueue directQueue;
+            nullvi::GpuQueue computeQueue;
+            directQueue.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+            computeQueue.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_COMPUTE);
+
+            Microsoft::WRL::ComPtr<ID3D12Fence> directGate;
+            Microsoft::WRL::ComPtr<ID3D12Fence> computeGate;
             HRESULT hr = gpu.device()->CreateFence(
-                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&directFence));
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&directGate));
             if (FAILED(hr)) {
-                throw std::runtime_error("CreateFence failed for DIRECT residency smoke timeline.");
+                throw std::runtime_error("CreateFence failed for DIRECT queue residency gate.");
             }
             hr = gpu.device()->CreateFence(
-                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&computeFence));
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&computeGate));
             if (FAILED(hr)) {
-                throw std::runtime_error("CreateFence failed for COMPUTE residency smoke timeline.");
+                throw std::runtime_error("CreateFence failed for COMPUTE queue residency gate.");
             }
+            hr = directQueue.queue()->Wait(directGate.Get(), 1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("DIRECT queue gate wait failed in residency smoke.");
+            }
+            hr = computeQueue.queue()->Wait(computeGate.Get(), 1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("COMPUTE queue gate wait failed in residency smoke.");
+            }
+            const auto directFenceValue = directQueue.signal();
+            const auto computeFenceValue = computeQueue.signal();
 
-            residency.markUsed(1, directFence.Get(), 7);
-            residency.markUsed(1, computeFence.Get(), 11);
+            residency.markUsed(1, directQueue.fence(), directFenceValue);
+            residency.markUsed(1, computeQueue.fence(), computeFenceValue);
             bool backwardsFenceRejected = false;
             try {
-                residency.markUsed(1, directFence.Get(), 6);
+                residency.markUsed(
+                    1, directQueue.fence(), directFenceValue - 1u);
             } catch (const std::invalid_argument&) {
                 backwardsFenceRejected = true;
             }
@@ -1950,22 +1966,24 @@ int main(int argc, char** argv) {
                     "Residency manager evicted a pageable while both queue fences were in flight.");
             }
 
-            hr = directFence->Signal(7);
+            hr = directGate->Signal(1);
             if (FAILED(hr)) {
-                throw std::runtime_error("DIRECT fence signal failed in residency smoke test.");
+                throw std::runtime_error("DIRECT queue CPU gate signal failed.");
             }
+            directQueue.wait(directFenceValue);
             if (residency.evict(1) || !residency.isResident(1)) {
                 throw std::runtime_error(
-                    "Residency manager ignored an unfinished second queue fence.");
+                    "Residency manager ignored an unfinished COMPUTE queue fence.");
             }
 
-            hr = computeFence->Signal(11);
+            hr = computeGate->Signal(1);
             if (FAILED(hr)) {
-                throw std::runtime_error("COMPUTE fence signal failed in residency smoke test.");
+                throw std::runtime_error("COMPUTE queue CPU gate signal failed.");
             }
+            computeQueue.wait(computeFenceValue);
             if (!residency.evict(1) || residency.isResident(1)) {
                 throw std::runtime_error(
-                    "Residency manager did not evict after every queue fence completed.");
+                    "Residency manager did not evict after every real queue fence completed.");
             }
             if (!residency.makeResident(1) || !residency.isResident(1)) {
                 throw std::runtime_error("Residency manager could not make the placed heap resident again.");
