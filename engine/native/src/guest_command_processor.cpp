@@ -1,5 +1,6 @@
 #include "nullvi/guest_command_processor.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -175,6 +176,11 @@ void GuestCommandProcessor::registerComputePipeline(
             });
         }
     }
+    std::sort(reflectedSlots.begin(), reflectedSlots.end(),
+        [](const auto& left, const auto& right) {
+            if (left.kind != right.kind) return left.kind < right.kind;
+            return left.shaderRegister < right.shaderRegister;
+        });
     if (reflectedSlots.size() != binding.descriptorBindings.size()) {
         throw std::invalid_argument(
             "DXC reflected descriptor count does not match the NVD1 descriptor table.");
