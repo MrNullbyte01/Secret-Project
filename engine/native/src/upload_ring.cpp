@@ -4,6 +4,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace nullvi {
 
@@ -79,15 +80,36 @@ UploadRingSlice UploadRing::allocate(
 
 void UploadRing::retire(const UploadRingSlice& slice,
                         std::uint64_t fenceValue) {
-    if (!allocator_.matches(slice.token, slice.offsetBytes, slice.sizeBytes)) {
-        throw std::invalid_argument("Upload ring slice does not match an active reservation.");
-    }
-    const auto latestSubmitted = queue_->lastSubmittedValue();
-    if (fenceValue == 0 || fenceValue != latestSubmitted) {
+    retireBatch(std::span<const UploadRingSlice>(&slice, 1), fenceValue);
+}
+
+void UploadRing::retireBatch(
+    std::span<const UploadRingSlice> slices, std::uint64_t fenceValue) {
+    if (slices.empty()) {
         throw std::invalid_argument(
-            "Upload ring slice must retire against the latest submitted fence of its owning GpuQueue.");
+            "Upload ring batch retirement requires at least one slice.");
     }
-    allocator_.retire(slice.token, fenceValue);
+
+    // Hold the queue submission mutex across fence validation and allocator
+    // mutation. A competing submit cannot advance the timeline between them.
+    auto submissionLock = queue_->lockSubmissionTimeline();
+    if (fenceValue == 0 ||
+        fenceValue != queue_->lastSubmittedValueLocked()) {
+        throw std::invalid_argument(
+            "Upload ring batch must retire against the latest submitted fence of its owning GpuQueue.");
+    }
+
+    std::vector<std::uint64_t> tokens;
+    tokens.reserve(slices.size());
+    for (const auto& slice : slices) {
+        if (!allocator_.matches(
+                slice.token, slice.offsetBytes, slice.sizeBytes)) {
+            throw std::invalid_argument(
+                "Upload ring batch contains a slice that does not match an active reservation.");
+        }
+        tokens.push_back(slice.token);
+    }
+    allocator_.retireBatch(tokens, fenceValue);
 }
 
 void UploadRing::cancel(const UploadRingSlice& slice) {
