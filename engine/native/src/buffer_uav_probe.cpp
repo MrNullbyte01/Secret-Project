@@ -21,6 +21,7 @@ namespace {
 constexpr std::uint32_t ElementCount = 1024;
 constexpr std::uint32_t ElementBytes = sizeof(std::uint32_t);
 constexpr std::uint32_t BufferBytes = ElementCount * ElementBytes;
+constexpr std::uint32_t InputId = 0x4e560204u;
 constexpr std::uint32_t OutputAId = 0x4e560201u;
 constexpr std::uint32_t OutputBId = 0x4e560203u;
 constexpr std::uint32_t ComputePipelineId = 0x4e560202u;
@@ -55,8 +56,9 @@ void put32(std::vector<std::byte>& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i)
         b[o + i] = static_cast<std::byte>((v >> (i * 8)) & 0xffu);
 }
-std::array<std::byte, GuestDescriptorBytes> makeStructuredUavWire(
-    std::uint32_t resourceId, std::uint32_t firstElement = 0) {
+std::array<std::byte, GuestDescriptorBytes> makeStructuredBufferWire(
+    GuestDescriptorKind kind, std::uint32_t resourceId,
+    std::uint32_t firstElement = 0) {
     std::array<std::byte, GuestDescriptorBytes> b{};
     auto write16 = [&](std::size_t o, std::uint16_t v) {
         b[o] = static_cast<std::byte>(v & 0xffu);
@@ -68,7 +70,7 @@ std::array<std::byte, GuestDescriptorBytes> makeStructuredUavWire(
     };
     write32(0, GuestDescriptorMagic);
     write16(4, 1);
-    b[6] = static_cast<std::byte>(static_cast<std::uint8_t>(GuestDescriptorKind::UavBuffer));
+    b[6] = static_cast<std::byte>(static_cast<std::uint8_t>(kind));
     b[7] = static_cast<std::byte>(1);
     write32(8, static_cast<std::uint32_t>(GuestBufferFormat::Structured));
     write32(12, resourceId);
@@ -116,7 +118,7 @@ void verifyReadback(ID3D12Resource* readback, std::uint32_t salt) {
     bool matches = true;
     const auto* values = static_cast<const std::uint32_t*>(mapped);
     for (std::uint32_t i = 0; i < ElementCount; ++i) {
-        const std::uint32_t expected = i * 1664525u + 1013904223u + salt;
+        const std::uint32_t expected = (i + 3u) * 1664525u + 1013904223u + salt;
         if (values[i] != expected) { matches = false; break; }
     }
     D3D12_RANGE noWrite{0, 0};
@@ -129,8 +131,21 @@ std::uint64_t runBufferUavComputeSmoke(
     ID3D12Device* device, const std::filesystem::path& shaderSource) {
     if (!device) throw std::invalid_argument("D3D12 device pointer is null.");
     ShaderCompiler compiler("shader-cache");
-    const auto pipeline = createUavComputePipeline(
-        device, compiler, shaderSource, L"cs_main", L"cs_6_0", 2);
+    const auto pipeline = createTextureViewComputePipeline(
+        device, compiler, shaderSource, 1, 2, L"cs_main", L"cs_6_0");
+
+    auto input = createBuffer(device, D3D12_HEAP_TYPE_UPLOAD,
+        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    void* inputMapped = nullptr;
+    D3D12_RANGE noInputRead{0, 0};
+    HRESULT inputMapHr = input->Map(0, &noInputRead, &inputMapped);
+    if (FAILED(inputMapHr) || !inputMapped)
+        throw std::runtime_error("Input structured buffer map failed.");
+    auto* inputValues = static_cast<std::uint32_t*>(inputMapped);
+    for (std::uint32_t i = 0; i < ElementCount; ++i)
+        inputValues[i] = i + 3u;
+    D3D12_RANGE inputWritten{0, BufferBytes};
+    input->Unmap(0, &inputWritten);
 
     auto outputA = createBuffer(device, D3D12_HEAP_TYPE_DEFAULT,
         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
@@ -142,13 +157,17 @@ std::uint64_t runBufferUavComputeSmoke(
         D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
 
     GuestDescriptorTable guestDescriptors;
+    guestDescriptors.registerBuffer(InputId, input.Get());
     guestDescriptors.registerBuffer(OutputAId, outputA.Get());
     guestDescriptors.registerBuffer(OutputBId, outputB.Get());
 
     DescriptorHeapArena vaHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
     GpuVirtualAddressSpace guestAddressSpace;
     guestAddressSpace.mapBuffer(GuestOutputABase, outputA.Get(), 0, BufferBytes);
-    const auto wireA = makeStructuredUavWire(OutputAId);
+    const auto wireInput = makeStructuredBufferWire(
+        GuestDescriptorKind::SrvBuffer, InputId);
+    const auto wireA = makeStructuredBufferWire(
+        GuestDescriptorKind::UavBuffer, OutputAId);
     const auto freeBeforeBoundaryCheck = vaHeap.freeCount();
     bool rejectedGuestVaOverrun = false;
     try {
@@ -163,9 +182,10 @@ std::uint64_t runBufferUavComputeSmoke(
     if (!vaView.hasRetainedResource() || vaView.handle().gpu.ptr == 0)
         throw std::runtime_error("Guest VA buffer view translation failed.");
 
-    DescriptorHeapArena tableHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
-    std::array<std::array<std::byte, GuestDescriptorBytes>, 2> invalidTable{
-        wireA, makeStructuredUavWire(OutputBId, ElementCount)};
+    DescriptorHeapArena tableHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3, true);
+    std::array<std::array<std::byte, GuestDescriptorBytes>, 3> invalidTable{
+        wireInput, wireA, makeStructuredBufferWire(
+            GuestDescriptorKind::UavBuffer, OutputBId, ElementCount)};
     const auto freeBeforeTableValidation = tableHeap.freeCount();
     bool rejectedInvalidTable = false;
     try { (void)guestDescriptors.createBufferViewTable(invalidTable, tableHeap); }
@@ -173,23 +193,27 @@ std::uint64_t runBufferUavComputeSmoke(
     if (!rejectedInvalidTable || tableHeap.freeCount() != freeBeforeTableValidation)
         throw std::runtime_error("Invalid buffer descriptor table was not rejected atomically.");
 
-    const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> validTable{
-        wireA, makeStructuredUavWire(OutputBId)};
+    const std::array<std::array<std::byte, GuestDescriptorBytes>, 3> validTable{
+        wireInput, wireA, makeStructuredBufferWire(
+            GuestDescriptorKind::UavBuffer, OutputBId)};
     auto table = guestDescriptors.createBufferViewTable(validTable, tableHeap);
-    if (table.size() != 2 || !table[0].hasRetainedResource() ||
-        !table[1].hasRetainedResource() || table[0].handle().gpu.ptr == 0 ||
-        table[1].handle().gpu.ptr == 0)
-        throw std::runtime_error("Two-entry contiguous UAV table creation failed.");
+    if (table.size() != 3 || !table[0].hasRetainedResource() ||
+        !table[1].hasRetainedResource() || !table[2].hasRetainedResource() ||
+        table[0].handle().gpu.ptr == 0 || table[1].handle().gpu.ptr == 0 ||
+        table[2].handle().gpu.ptr == 0)
+        throw std::runtime_error("Three-entry SRV/UAV table creation failed.");
     const auto increment = device->GetDescriptorHandleIncrementSize(
         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    if (table[1].handle().gpu.ptr != table[0].handle().gpu.ptr + increment)
-        throw std::runtime_error("Buffer UAV descriptors are not physically contiguous.");
+    if (table[1].handle().gpu.ptr != table[0].handle().gpu.ptr + increment ||
+        table[2].handle().gpu.ptr != table[1].handle().gpu.ptr + increment)
+        throw std::runtime_error("Buffer SRV/UAV descriptors are not physically contiguous.");
 
     GuestCommandProcessor processor;
     processor.registerComputePipeline(ComputePipelineId, pipeline.state.Get(),
         pipeline.rootSignature.Get(), tableHeap.heap(), table[0].handle().gpu);
     GpuCommandContext context;
     context.initialize(device, D3D12_COMMAND_LIST_TYPE_DIRECT);
+    context.states().registerResource(input.Get(), D3D12_RESOURCE_STATE_GENERIC_READ);
     context.states().registerResource(outputA.Get(), D3D12_RESOURCE_STATE_COMMON);
     context.states().registerResource(outputB.Get(), D3D12_RESOURCE_STATE_COMMON);
     context.states().registerResource(readbackA.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
