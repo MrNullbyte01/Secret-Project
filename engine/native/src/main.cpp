@@ -38,6 +38,19 @@ void mib(const char* label, std::uint64_t bytes) {
               << std::right << std::fixed << std::setprecision(1)
               << (static_cast<double>(bytes) / MiB) << " MiB\n";
 }
+struct CpuFenceGateGuard {
+    ID3D12Fence* fence{};
+    std::uint64_t value{1};
+
+    ~CpuFenceGateGuard() noexcept {
+        if (!fence) return;
+        const auto completed = fence->GetCompletedValue();
+        if (completed != (std::numeric_limits<std::uint64_t>::max)() &&
+            completed < value) {
+            (void)fence->Signal(value);
+        }
+    }
+};
 void put16(std::array<std::byte, nullvi::GuestDescriptorBytes>& bytes,
            std::size_t offset, std::uint16_t value) {
     bytes[offset] = static_cast<std::byte>(value & 0xffu);
@@ -1942,10 +1955,12 @@ int main(int argc, char** argv) {
             if (FAILED(hr)) {
                 throw std::runtime_error("DIRECT queue gate wait failed in residency smoke.");
             }
+            CpuFenceGateGuard directGateGuard{directGate.Get(), 1};
             hr = computeQueue.queue()->Wait(computeGate.Get(), 1);
             if (FAILED(hr)) {
                 throw std::runtime_error("COMPUTE queue gate wait failed in residency smoke.");
             }
+            CpuFenceGateGuard computeGateGuard{computeGate.Get(), 1};
             const auto directFenceValue = directQueue.signal();
             const auto computeFenceValue = computeQueue.signal();
 
@@ -2023,6 +2038,7 @@ int main(int argc, char** argv) {
             if (FAILED(hr)) {
                 throw std::runtime_error("Queue Wait failed in GPU VA deferred-release smoke test.");
             }
+            CpuFenceGateGuard gateGuard{gate.Get(), 1};
             const auto fenceValue = context.queue().signal();
 
             const auto capacity = arena.capacityBytes();
@@ -2158,6 +2174,7 @@ int main(int argc, char** argv) {
             if (FAILED(hr)) {
                 throw std::runtime_error("Queue Wait failed in deferred-release smoke test.");
             }
+            CpuFenceGateGuard gateGuard{gate.Get(), 1};
             const auto fenceValue = context.queue().signal();
             const auto capacity = arena.capacityBytes();
             const auto allocated = arena.liveBytes();
