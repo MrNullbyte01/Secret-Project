@@ -69,6 +69,8 @@ public:
                         std::uint32_t capacity, bool shaderVisible = false);
 
     DescriptorAllocation allocate();
+    // Atomically reserves a physically contiguous descriptor range.
+    std::vector<DescriptorAllocation> allocateContiguous(std::uint32_t count);
     ID3D12DescriptorHeap* heap() const noexcept;
     std::uint32_t capacity() const noexcept;
     std::uint32_t liveCount() const noexcept;
