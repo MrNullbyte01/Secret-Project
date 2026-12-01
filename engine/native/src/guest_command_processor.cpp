@@ -105,7 +105,8 @@ void GuestCommandProcessor::registerComputePipeline(
     std::uint32_t pipelineId, ID3D12PipelineState* pipeline,
     ID3D12RootSignature* rootSignature, ID3D12DescriptorHeap* descriptorHeap,
     D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable,
-    std::span<const GuestComputeResourceAccess> resourceAccesses) {
+    std::span<const GuestComputeResourceAccess> resourceAccesses,
+    std::span<const GuestComputeDescriptorBinding> descriptorBindings) {
     if (pipelineId == 0 || !pipeline || !rootSignature || !descriptorHeap ||
         descriptorTable.ptr == 0)
         throw std::invalid_argument("Compute pipeline registration has a null or zero argument.");
@@ -121,6 +122,12 @@ void GuestCommandProcessor::registerComputePipeline(
     binding.descriptorHeap = descriptorHeap;
     binding.descriptorTable = descriptorTable;
     binding.resourceAccesses.assign(resourceAccesses.begin(), resourceAccesses.end());
+    binding.descriptorBindings.assign(descriptorBindings.begin(), descriptorBindings.end());
+
+    if (binding.resourceAccesses.size() != binding.descriptorBindings.size()) {
+        throw std::invalid_argument(
+            "Compute pipeline descriptor bindings must match its declared resource accesses.");
+    }
 
     std::lock_guard lock(mutex_);
     for (std::size_t i = 0; i < binding.resourceAccesses.size(); ++i) {
@@ -138,6 +145,17 @@ void GuestCommandProcessor::registerComputePipeline(
             if (binding.resourceAccesses[j].resourceId == access.resourceId) {
                 throw std::invalid_argument("Compute pipeline declares a resource more than once.");
             }
+        }
+        const auto& descriptor = binding.descriptorBindings[i];
+        if (descriptor.resourceId != access.resourceId ||
+            descriptor.kind != access.kind) {
+            throw std::invalid_argument(
+                "Compute pipeline access metadata does not match the bound descriptor slot identity.");
+        }
+        if (descriptor.resourceId == 0 ||
+            (descriptor.kind != GuestComputeAccessKind::ShaderRead &&
+             descriptor.kind != GuestComputeAccessKind::UnorderedWrite)) {
+            throw std::invalid_argument("Compute pipeline descriptor binding is invalid.");
         }
         binding.retainedResources.push_back(resourceIt->second);
     }
