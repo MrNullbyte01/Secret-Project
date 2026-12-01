@@ -23,6 +23,13 @@ struct DescriptorHeapState {
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap;
     std::vector<std::uint32_t> freeSlots;
     std::vector<std::uint32_t> generations;
+    struct PendingRelease {
+        Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+        std::uint32_t index{};
+        std::uint32_t generation{};
+        std::uint64_t fenceValue{};
+    };
+    std::vector<PendingRelease> pendingReleases;
     std::uint32_t descriptorIncrement{};
     std::uint32_t liveCount{};
     D3D12_DESCRIPTOR_HEAP_TYPE type{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV};
@@ -40,6 +47,9 @@ public:
 
     const DescriptorHandle& handle() const noexcept { return handle_; }
     explicit operator bool() const noexcept { return state_ != nullptr; }
+    // Delay slot reuse until the GPU fence reaches fenceValue.
+    // The caller must signal the fence after the final GPU use of this descriptor.
+    void retireAfter(ID3D12Fence* fence, std::uint64_t fenceValue);
     void reset() noexcept;
 
 private:
@@ -60,6 +70,9 @@ public:
     std::uint32_t capacity() const noexcept;
     std::uint32_t liveCount() const noexcept;
     std::uint32_t freeCount() const noexcept;
+    std::uint32_t pendingReleaseCount() const noexcept;
+    // Reclaims descriptor slots whose fences have completed.
+    std::uint32_t collectCompleted();
 
     void writeShaderResourceView(const DescriptorAllocation& allocation,
                                  ID3D12Resource* resource,
