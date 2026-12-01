@@ -19,9 +19,10 @@ constexpr std::uint64_t TileBytes = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
 
 TiledResourceManager::TiledResourceManager(
     ID3D12Device* device, IDXGIAdapter3* adapter,
-    ID3D12CommandQueue* directQueue, std::uint32_t physicalTileCapacity)
+    ID3D12CommandQueue* directQueue, std::uint32_t physicalTileCapacity,
+    GpuQueue* sharedQueue)
     : device_(device), adapter_(adapter), queue_(directQueue),
-      tileCapacity_(physicalTileCapacity) {
+      sharedQueue_(sharedQueue), tileCapacity_(physicalTileCapacity) {
     if (!device || !adapter || !directQueue) {
         throw std::invalid_argument(
             "TiledResourceManager requires a D3D12 device, IDXGIAdapter3 and command queue.");
@@ -73,9 +74,17 @@ TiledResourceManager::TiledResourceManager(
     hr = device_->CreateHeap(&heapDesc, IID_PPV_ARGS(&tileHeap_));
     if (FAILED(hr)) fail("CreateHeap for tiled-resource pool", hr);
 
-    hr = device_->CreateFence(
-        0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&mappingFence_));
-    if (FAILED(hr)) fail("CreateFence for tiled-resource mapping queue", hr);
+    if (sharedQueue_) {
+        if (sharedQueue_->queue() != directQueue || !sharedQueue_->fence()) {
+            throw std::invalid_argument(
+                "Shared GpuQueue must own the exact DIRECT queue supplied to TiledResourceManager.");
+        }
+        mappingFence_ = sharedQueue_->fence();
+    } else {
+        hr = device_->CreateFence(
+            0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&mappingFence_));
+        if (FAILED(hr)) fail("CreateFence for tiled-resource mapping queue", hr);
+    }
 
     freeTiles_.reserve(physicalTileCapacity);
     for (std::uint32_t i = 0; i < physicalTileCapacity; ++i) {
@@ -124,6 +133,16 @@ std::uint64_t TiledResourceManager::signalQueueLocked() {
     if (nextFenceValue_ == std::numeric_limits<std::uint64_t>::max()) {
         poisoned_ = true;
         throw std::overflow_error("Tiled-resource mapping fence value overflowed.");
+    }
+    if (sharedQueue_) {
+        try {
+            const auto value = sharedQueue_->signal();
+            nextFenceValue_ = value;
+            return value;
+        } catch (...) {
+            poisoned_ = true;
+            throw;
+        }
     }
     const std::uint64_t value = ++nextFenceValue_;
     const HRESULT hr = queue_->Signal(mappingFence_.Get(), value);
@@ -726,7 +745,8 @@ void TiledResourceManager::markTileUsed(
     }
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
-    if (fenceValue > nextFenceValue_) {
+    if (sharedQueue_ ? !sharedQueue_->isSubmitted(fenceValue)
+                     : fenceValue > nextFenceValue_) {
         throw std::invalid_argument("Tile usage fence value has not been signaled by this manager's DIRECT queue.");
     }
     auto& entry = requireTextureLocked(textureId);
