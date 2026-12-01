@@ -15,10 +15,19 @@ struct HeapFreeRange {
     std::uint64_t size{};
 };
 
+struct PendingPlacedRelease {
+    Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+    Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+    std::uint64_t fenceValue{};
+    std::uint64_t offset{};
+    std::uint64_t size{};
+};
+
 struct PlacedHeapState {
     std::mutex mutex;
     Microsoft::WRL::ComPtr<ID3D12Heap> heap;
     std::vector<HeapFreeRange> freeRanges;
+    std::vector<PendingPlacedRelease> pendingReleases;
     std::uint64_t capacityBytes{};
     std::uint64_t liveBytes{};
 };
@@ -36,6 +45,10 @@ public:
     std::uint64_t offsetBytes() const noexcept { return offsetBytes_; }
     std::uint64_t sizeBytes() const noexcept { return sizeBytes_; }
     explicit operator bool() const noexcept { return resource_ != nullptr; }
+
+    // Retain the resource and heap range until fence reaches fenceValue.
+    // The caller must submit/signal the fence after all GPU uses of this resource.
+    void retireAfter(ID3D12Fence* fence, std::uint64_t fenceValue);
     void reset() noexcept;
 
 private:
@@ -63,6 +76,9 @@ public:
                                        D3D12_RESOURCE_STATES initialState,
                                        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
 
+    // Reclaims ranges whose fences have completed. Returns number of reclaimed allocations.
+    std::size_t collectCompleted();
+    std::size_t pendingReleaseCount() const noexcept;
     std::uint64_t capacityBytes() const noexcept;
     std::uint64_t liveBytes() const noexcept;
     std::uint64_t freeBytes() const noexcept;
