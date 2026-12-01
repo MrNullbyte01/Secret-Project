@@ -25,6 +25,7 @@ public:
     void wait(std::uint64_t fenceValue);
     std::uint64_t completedValue() const;
     bool isComplete(std::uint64_t fenceValue) const;
+    bool isSubmitted(std::uint64_t fenceValue) const;
     ID3D12CommandQueue* queue() const noexcept { return queue_.Get(); }
     ID3D12Fence* fence() const noexcept { return fence_.Get(); }
     HRESULT deviceRemovedReason() const noexcept;
