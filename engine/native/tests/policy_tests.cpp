@@ -45,13 +45,14 @@ int main() {
         // Aggregate allocation checks must account for already-live bytes,
         // enforce the dynamic budget as well as the hard cap, and avoid
         // unsigned-subtraction underflow at UINT64_MAX boundaries.
-        CHECK(nullvi::fitsAllocationBudget(40, 60, 100, 128));
-        CHECK(!nullvi::fitsAllocationBudget(41, 60, 100, 128));
+        CHECK(nullvi::fitsAllocationBudget(40, 60, 60, 128));
+        CHECK(!nullvi::fitsAllocationBudget(41, 60, 59, 128));
+        CHECK(!nullvi::fitsAllocationBudget(69, 60, 60, 128));
         CHECK(!nullvi::fitsAllocationBudget(0, 0, 100, 128));
         CHECK(!nullvi::fitsAllocationBudget(0, 129, 256, 128));
-        CHECK(!nullvi::fitsAllocationBudget(100, 1, 100, 128));
+        CHECK(nullvi::fitsAllocationBudget(100, 1, 100, 128));
         CHECK(!nullvi::fitsAllocationBudget(
-            UINT64_MAX, 1, UINT64_MAX, UINT64_MAX));
+            UINT64_MAX, 1, 1, UINT64_MAX));
         CHECK(nullvi::fitsAllocationBudget(
             0, UINT64_MAX, UINT64_MAX, UINT64_MAX));
     }
