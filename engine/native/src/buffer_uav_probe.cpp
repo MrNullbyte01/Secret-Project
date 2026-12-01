@@ -256,12 +256,16 @@ std::uint64_t runBufferUavComputeSmoke(
     const auto secondSrvIdentity = decodeGuestBufferDescriptor(wireAAsSrv);
     const auto secondUavIdentity = decodeGuestBufferDescriptor(secondTableWire[1]);
     const std::array<GuestComputeDescriptorBinding, 2> firstPassDescriptors{{
-        {firstSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead},
-        {firstUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite},
+        {firstSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead,
+            0, 0, GuestComputeDescriptorDimension::Buffer},
+        {firstUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite,
+            0, 0, GuestComputeDescriptorDimension::Buffer},
     }};
     const std::array<GuestComputeDescriptorBinding, 2> secondPassDescriptors{{
-        {secondSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead},
-        {secondUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite},
+        {secondSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead,
+            0, 0, GuestComputeDescriptorDimension::Buffer},
+        {secondUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite,
+            0, 0, GuestComputeDescriptorDimension::Buffer},
     }};
     const std::array<GuestComputeDescriptorBinding, 2> mismatchedDescriptors{{
         {OutputAId, GuestComputeAccessKind::ShaderRead},
@@ -279,6 +283,22 @@ std::uint64_t runBufferUavComputeSmoke(
         processor.registeredComputePipelineCount() != 0) {
         throw std::runtime_error(
             "Compute pipeline accepted descriptor metadata that disagrees with its resource accesses.");
+    }
+    auto wrongDescriptorDimension = firstPassDescriptors;
+    wrongDescriptorDimension[0].dimension =
+        GuestComputeDescriptorDimension::Texture2D;
+    bool rejectedWrongDescriptorDimension = false;
+    try {
+        processor.registerComputePipeline(0x4e56020bu, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
+            firstPassAccesses, wrongDescriptorDimension, pipeline.reflectedBindings);
+    } catch (const std::invalid_argument&) {
+        rejectedWrongDescriptorDimension = true;
+    }
+    if (!rejectedWrongDescriptorDimension ||
+        processor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "NVC1 registration accepted a Texture2D descriptor for a reflected buffer resource.");
     }
     auto invalidRegisterLayout = firstPassDescriptors;
     invalidRegisterLayout[0].shaderRegister = 1; // First SRV must be t0.
@@ -336,7 +356,7 @@ std::uint64_t runBufferUavComputeSmoke(
     }
     processor.registerComputePipeline(ComputePipelineId, pipeline.state.Get(),
         pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
-        firstPassAccesses, firstPassDescriptors);
+        firstPassAccesses, firstPassDescriptors, pipeline.reflectedBindings);
     processor.registerComputePipeline(SecondComputePipelineId, secondPipeline.state.Get(),
         secondPipeline.rootSignature.Get(), tableHeap.heap(), secondTable[0].handle().gpu,
         secondPassAccesses, secondPassDescriptors, secondPipeline.reflectedBindings);
