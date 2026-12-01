@@ -202,7 +202,7 @@ int main(int argc, char** argv) {
             const auto verifiedVoxels = nullvi::runTexture3DSmoke(
                 gpu.device(), shader);
             std::cout << "NVC1 Texture3D UAV fill + SRV-to-UAV copy + readback: "
-                      << verifiedVoxels << " verified voxels across the full volume\\n";
+                      << verifiedVoxels << " verified voxels across the full volume\n";
         } else if (bufferUavComputeMode) {
             const std::filesystem::path shader = argc >= 3
                 ? std::filesystem::path(argv[2])
