@@ -66,6 +66,16 @@ public:
                                     DXGI_FORMAT format, ResourceClass resourceClass,
                                     D3D12_RESOURCE_STATES initialState,
                                     D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
+    GpuAllocation allocateTexture2DArray(
+        std::uint32_t width, std::uint32_t height, std::uint16_t arraySize,
+        std::uint16_t mipLevels, DXGI_FORMAT format, ResourceClass resourceClass,
+        D3D12_RESOURCE_STATES initialState,
+        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
+    GpuAllocation allocateTexture3D(
+        std::uint32_t width, std::uint32_t height, std::uint16_t depth,
+        std::uint16_t mipLevels, DXGI_FORMAT format, ResourceClass resourceClass,
+        D3D12_RESOURCE_STATES initialState,
+        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
 
     std::uint64_t liveBytes(ResourceClass resourceClass) const noexcept;
     ResourceAllocatorStats stats();
