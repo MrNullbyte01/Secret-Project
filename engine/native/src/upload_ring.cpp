@@ -1,0 +1,102 @@
+#include "nullvi/upload_ring.hpp"
+
+#include <windows.h>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace nullvi {
+
+UploadRing::UploadRing(ResourceAllocator& allocator, GpuQueue& queue,
+                       std::uint64_t capacityBytes)
+    : allocator_(capacityBytes), queue_(&queue),
+      capacityBytes_(capacityBytes) {
+    if (!queue.queue() || !queue.fence()) {
+        throw std::invalid_argument("UploadRing requires an initialized GpuQueue.");
+    }
+    resource_ = allocator.allocateBuffer(
+        capacityBytes, ResourceClass::Upload,
+        D3D12_RESOURCE_STATE_GENERIC_READ);
+
+    void* mapped = nullptr;
+    const D3D12_RANGE noCpuRead{0, 0};
+    const HRESULT hr = resource_.get()->Map(0, &noCpuRead, &mapped);
+    if (FAILED(hr) || !mapped) {
+        throw std::runtime_error(
+            "Failed to persistently map the D3D12 upload ring (HRESULT " +
+            std::to_string(static_cast<unsigned long>(hr)) + ").");
+    }
+    mapped_ = static_cast<std::byte*>(mapped);
+}
+
+UploadRing::~UploadRing() {
+    // Keep the upload allocation alive until the last explicitly retired GPU
+    // read has completed. Device removal is terminal, so the resource can then
+    // be released without waiting for an impossible completion value.
+    if (queue_ && lastFenceValue_ != 0) {
+        try {
+            queue_->wait(lastFenceValue_,
+                std::numeric_limits<std::uint32_t>::max());
+        } catch (...) {
+        }
+    }
+    if (mapped_ && resource_) {
+        const D3D12_RANGE writtenRange{
+            0, static_cast<SIZE_T>(capacityBytes_)
+        };
+        resource_.get()->Unmap(0, &writtenRange);
+        mapped_ = nullptr;
+    }
+}
+
+UploadRingSlice UploadRing::allocate(
+    std::uint64_t sizeBytes, std::uint64_t alignmentBytes) {
+    if (!mapped_ || !resource_) {
+        throw std::logic_error("UploadRing is not mapped.");
+    }
+    (void)collectCompleted();
+    const auto reservation = allocator_.allocate(sizeBytes, alignmentBytes);
+    const D3D12_GPU_VIRTUAL_ADDRESS baseAddress =
+        resource_.get()->GetGPUVirtualAddress();
+    if (baseAddress == 0 ||
+        baseAddress > std::numeric_limits<D3D12_GPU_VIRTUAL_ADDRESS>::max() -
+            reservation.offsetBytes) {
+        allocator_.cancel(reservation.token);
+        (void)allocator_.collectCompleted(queue_->completedValue());
+        throw std::overflow_error("Upload ring GPU virtual address overflowed.");
+    }
+    return {
+        reservation.token,
+        reservation.offsetBytes,
+        reservation.sizeBytes,
+        baseAddress + reservation.offsetBytes,
+        mapped_ + reservation.offsetBytes
+    };
+}
+
+void UploadRing::retire(const UploadRingSlice& slice,
+                        std::uint64_t fenceValue) {
+    if (!allocator_.matches(slice.token, slice.offsetBytes, slice.sizeBytes)) {
+        throw std::invalid_argument("Upload ring slice does not match an active reservation.");
+    }
+    if (!queue_->isSubmitted(fenceValue)) {
+        throw std::invalid_argument(
+            "Upload ring slice fence was not submitted by its owning GpuQueue.");
+    }
+    allocator_.retire(slice.token, fenceValue);
+    if (fenceValue > lastFenceValue_) lastFenceValue_ = fenceValue;
+}
+
+void UploadRing::cancel(const UploadRingSlice& slice) {
+    if (!allocator_.matches(slice.token, slice.offsetBytes, slice.sizeBytes)) {
+        throw std::invalid_argument("Upload ring slice does not match an active reservation.");
+    }
+    allocator_.cancel(slice.token);
+    (void)allocator_.collectCompleted(queue_->completedValue());
+}
+
+std::size_t UploadRing::collectCompleted() {
+    return allocator_.collectCompleted(queue_->completedValue());
+}
+
+} // namespace nullvi
