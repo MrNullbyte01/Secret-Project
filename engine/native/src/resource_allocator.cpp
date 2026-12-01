@@ -214,8 +214,11 @@ GpuAllocation ResourceAllocator::create(
         if (initialState != D3D12_RESOURCE_STATE_GENERIC_READ) {
             throw std::invalid_argument("Upload resources must start in GENERIC_READ state.");
         }
+        const auto remainingUploadBudget =
+            plan_.uploadBytes > ledger_->uploadBytes
+            ? plan_.uploadBytes - ledger_->uploadBytes : 0ull;
         if (!fitsAllocationBudget(
-                ledger_->uploadBytes, bytes, plan_.uploadBytes,
+                ledger_->uploadBytes, bytes, remainingUploadBudget,
                 UploadHardCeiling)) {
             throw std::runtime_error(
                 "NULL-VI aggregate upload heap budget exceeded; allocation rejected.");
@@ -228,9 +231,12 @@ GpuAllocation ResourceAllocator::create(
         }
         const std::uint64_t transientCeiling =
             std::min(plan_.transientBytes, TransientHardCeiling);
+        const std::uint64_t remainingTransientBudget =
+            transientCeiling > ledger_->transientBytes
+            ? transientCeiling - ledger_->transientBytes : 0ull;
         if (resourceClass == ResourceClass::Transient &&
             !fitsAllocationBudget(
-                ledger_->transientBytes, bytes, transientCeiling,
+                ledger_->transientBytes, bytes, remainingTransientBudget,
                 TransientHardCeiling)) {
             throw std::runtime_error(
                 "NULL-VI aggregate transient resource budget exceeded; allocation rejected.");
