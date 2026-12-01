@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 #include <wrl/client.h>
@@ -268,6 +269,17 @@ std::uint64_t runNvc1UploadRingSmoke(
         throw std::runtime_error(
             "NVC1 upload-ring smoke failed to gate its DIRECT queue.");
     }
+    struct CpuFenceGateGuard {
+        ID3D12Fence* fence{};
+        ~CpuFenceGateGuard() noexcept {
+            if (!fence) return;
+            const auto completed = fence->GetCompletedValue();
+            if (completed != (std::numeric_limits<std::uint64_t>::max)() &&
+                completed < 1) {
+                (void)fence->Signal(1);
+            }
+        }
+    } queueGateGuard{queueGate.Get()};
 
     // A fence submitted before these copies must not be accepted as their
     // retirement point, even though it belongs to the same queue timeline.
