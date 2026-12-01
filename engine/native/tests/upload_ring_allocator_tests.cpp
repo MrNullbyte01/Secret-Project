@@ -118,9 +118,21 @@ int main() {
         const auto shared0 = sharedFenceRing.allocate(32, 16);
         const auto shared1 = sharedFenceRing.allocate(64, 32);
         const auto shared2 = sharedFenceRing.allocate(48, 16);
-        sharedFenceRing.retire(shared0.token, 9);
-        sharedFenceRing.retire(shared1.token, 9);
-        sharedFenceRing.retire(shared2.token, 9);
+        const std::uint64_t invalidBatchTokens[] = {
+            shared0.token, shared1.token, 0xffffffffffffffffull
+        };
+        expectThrows(
+            [&] { sharedFenceRing.retireBatch(invalidBatchTokens, 9); },
+            "An invalid batch partially retired earlier upload reservations.");
+        check(sharedFenceRing.isWritable(shared0.token) &&
+              sharedFenceRing.isWritable(shared1.token) &&
+              sharedFenceRing.isWritable(shared2.token),
+              "Failed batch retirement mutated one or more reservation states.");
+
+        const std::uint64_t validBatchTokens[] = {
+            shared0.token, shared1.token, shared2.token
+        };
+        sharedFenceRing.retireBatch(validBatchTokens, 9);
         check(sharedFenceRing.collectCompleted(8) == 0,
               "A batch of slices was reclaimed before its shared queue fence.");
         check(sharedFenceRing.stats().activeReservations == 3,
