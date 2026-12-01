@@ -1,5 +1,6 @@
 #include "nullvi/descriptor_heap.hpp"
 #include <algorithm>
+#include <cstddef>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -156,6 +157,76 @@ DescriptorAllocation DescriptorHeapArena::allocate() {
 
     ++state_->liveCount;
     return DescriptorAllocation(state_, handle);
+}
+
+std::vector<DescriptorAllocation> DescriptorHeapArena::allocateContiguous(
+    std::uint32_t count) {
+    if (count == 0) {
+        throw std::invalid_argument(
+            "Contiguous descriptor allocation count must be non-zero.");
+    }
+
+    std::vector<DescriptorAllocation> allocations;
+    allocations.reserve(count);
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (count > state_->freeSlots.size()) {
+        throw std::runtime_error(
+            "NULL-VI descriptor heap has insufficient free descriptors.");
+    }
+
+    // Sort the free list so a contiguous run can be located and removed atomically.
+    std::sort(state_->freeSlots.begin(), state_->freeSlots.end());
+    std::size_t runStart = state_->freeSlots.size();
+    for (std::size_t i = 0; i + count <= state_->freeSlots.size(); ++i) {
+        bool contiguous = true;
+        for (std::uint32_t offset = 1; offset < count; ++offset) {
+            if (state_->freeSlots[i + offset] !=
+                state_->freeSlots[i] + offset) {
+                contiguous = false;
+                break;
+            }
+        }
+        if (contiguous) {
+            runStart = i;
+            break;
+        }
+    }
+    if (runStart == state_->freeSlots.size()) {
+        throw std::runtime_error(
+            "NULL-VI descriptor heap has no contiguous free range of the requested size.");
+    }
+
+    const auto firstIndex = state_->freeSlots[runStart];
+    const auto cpuStart = state_->heap->GetCPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE gpuStart{};
+    if (state_->shaderVisible) {
+        gpuStart = state_->heap->GetGPUDescriptorHandleForHeapStart();
+    }
+
+    // Construct all RAII owners before mutating the free list. Capacity is reserved,
+    // and DescriptorAllocation's move constructor is noexcept.
+    for (std::uint32_t offset = 0; offset < count; ++offset) {
+        const auto index = firstIndex + offset;
+        DescriptorHandle handle{};
+        handle.type = state_->type;
+        handle.index = index;
+        handle.generation = state_->generations[index];
+        handle.shaderVisible = state_->shaderVisible;
+        handle.cpu.ptr = cpuStart.ptr +
+            static_cast<SIZE_T>(index) * state_->descriptorIncrement;
+        if (state_->shaderVisible) {
+            handle.gpu.ptr = gpuStart.ptr +
+                static_cast<UINT64>(index) * state_->descriptorIncrement;
+        }
+        DescriptorAllocation allocation(state_, handle);
+        allocations.push_back(std::move(allocation));
+    }
+
+    state_->freeSlots.erase(
+        state_->freeSlots.begin() + static_cast<std::ptrdiff_t>(runStart),
+        state_->freeSlots.begin() + static_cast<std::ptrdiff_t>(runStart + count));
+    state_->liveCount += count;
+    return allocations;
 }
 
 ID3D12DescriptorHeap* DescriptorHeapArena::heap() const noexcept {
