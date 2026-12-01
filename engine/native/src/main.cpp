@@ -825,14 +825,60 @@ int main(int argc, char** argv) {
             auto allocation = heap.allocate();
             const auto originalIndex = allocation.handle().index;
             const auto originalGeneration = allocation.handle().generation;
+
+            D3D12_HEAP_PROPERTIES heapProperties{};
+            heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
+            heapProperties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+            heapProperties.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+            heapProperties.CreationNodeMask = 1;
+            heapProperties.VisibleNodeMask = 1;
+            D3D12_RESOURCE_DESC bufferDesc{};
+            bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            bufferDesc.Width = 64ull * 1024ull;
+            bufferDesc.Height = 1;
+            bufferDesc.DepthOrArraySize = 1;
+            bufferDesc.MipLevels = 1;
+            bufferDesc.SampleDesc.Count = 1;
+            bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            Microsoft::WRL::ComPtr<ID3D12Resource> deferredResource;
+            HRESULT hr = gpu.device()->CreateCommittedResource(
+                &heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                D3D12_RESOURCE_STATE_COMMON, nullptr,
+                IID_PPV_ARGS(&deferredResource));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateCommittedResource failed in descriptor resource-retention smoke test.");
+            }
+            ID3D12Resource* retainedRaw = deferredResource.Get();
+            D3D12_SHADER_RESOURCE_VIEW_DESC resourceSrv{};
+            resourceSrv.Shader4ComponentMapping =
+                D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            resourceSrv.Format = DXGI_FORMAT_R32_FLOAT;
+            resourceSrv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+            resourceSrv.Buffer.FirstElement = 0;
+            resourceSrv.Buffer.NumElements = 16384;
+            heap.writeShaderResourceView(allocation, retainedRaw, &resourceSrv);
+            if (!allocation.hasRetainedResource()) {
+                throw std::runtime_error("SRV descriptor allocation did not retain its backing resource.");
+            }
+            deferredResource.Reset();
+            if (retainedRaw->GetDesc().Width != bufferDesc.Width) {
+                throw std::runtime_error("Backing resource did not survive release of the original resource reference.");
+            }
+
             Microsoft::WRL::ComPtr<ID3D12Fence> fence;
-            HRESULT hr = gpu.device()->CreateFence(
+            hr = gpu.device()->CreateFence(
                 0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
             if (FAILED(hr)) {
                 throw std::runtime_error("CreateFence failed in descriptor deferred-release smoke test.");
             }
 
             allocation.retireAfter(fence.Get(), 9);
+            if (allocation.hasRetainedResource()) {
+                throw std::runtime_error("Descriptor allocation did not transfer its backing resource to pending fence retirement.");
+            }
+            if (retainedRaw->GetDesc().Width != bufferDesc.Width) {
+                throw std::runtime_error("Backing resource was released before descriptor fence completion.");
+            }
             if (heap.pendingReleaseCount() != 1 || heap.liveCount() != 1 ||
                 heap.freeCount() != heap.capacity() - 1 ||
                 heap.collectCompleted() != 0) {
@@ -853,7 +899,7 @@ int main(int argc, char** argv) {
                 reused.handle().generation == originalGeneration) {
                 throw std::runtime_error("Reclaimed descriptor slot did not advance its generation.");
             }
-            std::cout << "Fence-deferred descriptor slot reclamation and generation safety: OK\n";
+            std::cout << "Fence-deferred descriptor slot + backing-resource retention and generation safety: OK\n";
         } else if (deferredReleaseMode) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             auto allocation = arena.allocateBuffer(
@@ -927,8 +973,12 @@ int main(int argc, char** argv) {
                 guestTable.createTexture2DSrv(textureSrvWire, destination);
             auto textureUavAllocation =
                 guestTable.createTexture2DUav(textureUavWire, destination);
-            if (destination.liveCount() != 4 || guestTable.resourceCount() != 4) {
-                throw std::runtime_error("Guest descriptor translation did not allocate expected buffer and texture views.");
+            if (destination.liveCount() != 4 || guestTable.resourceCount() != 4 ||
+                !srvAllocation.hasRetainedResource() ||
+                !uavAllocation.hasRetainedResource() ||
+                !textureSrvAllocation.hasRetainedResource() ||
+                !textureUavAllocation.hasRetainedResource()) {
+                throw std::runtime_error("Guest descriptor translation failed to retain a buffer or Texture2D backing resource.");
             }
 
             auto outOfBounds = makeGuestBufferDescriptor(
