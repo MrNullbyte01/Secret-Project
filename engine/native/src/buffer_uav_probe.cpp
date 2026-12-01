@@ -291,9 +291,19 @@ std::uint64_t runBufferUavComputeSmoke(
     context.states().uavBarrier(commands.Get(), outputA.Get());
     context.states().transitionAll(commands.Get(), outputA.Get(),
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    const auto secondStream = makeDispatchStream(SecondComputePipelineId);
+    bool rejectedWrongSecondPassUavState = false;
+    try {
+        processor.record(secondStream, commands.Get(), context.states());
+    } catch (const std::invalid_argument&) {
+        rejectedWrongSecondPassUavState = true;
+    }
+    if (!rejectedWrongSecondPassUavState) {
+        throw std::runtime_error(
+            "NVC1 second dispatch did not reject its output outside UNORDERED_ACCESS state.");
+    }
     context.states().transitionAll(commands.Get(), outputB.Get(),
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    const auto secondStream = makeDispatchStream(SecondComputePipelineId);
     processor.record(secondStream, commands.Get(), context.states());
     context.states().uavBarrier(commands.Get(), outputB.Get());
     context.states().transitionAll(commands.Get(), outputA.Get(),
