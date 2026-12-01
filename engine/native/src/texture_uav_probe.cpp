@@ -256,7 +256,12 @@ std::uint64_t runTextureUavComputeSmoke(
                 "WaitForSingleObject failed for Texture2D UAV compute fence.");
         }
     }
-    if (fence->GetCompletedValue() < fenceValue) {
+    const UINT64 completedAfterWait = fence->GetCompletedValue();
+    if (completedAfterWait == UINT64_MAX) {
+        fail("D3D12 device removed after Texture2D UAV compute",
+             device->GetDeviceRemovedReason());
+    }
+    if (completedAfterWait < fenceValue) {
         fail("Texture2D UAV compute fence did not complete",
              device->GetDeviceRemovedReason());
     }
