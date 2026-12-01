@@ -102,6 +102,10 @@ std::uint64_t runTextureUavComputeSmoke(
         shaderSource.parent_path() / "texture_srv_uav_copy.hlsl";
     const auto readWritePipeline = createTextureViewComputePipeline(
         device, compiler, readWriteShader, 1, 1);
+    const auto sampleShader =
+        shaderSource.parent_path() / "texture_srv_graphics_sample.hlsl";
+    const auto samplePipeline = createTextureSampleGraphicsPipeline(
+        device, compiler, sampleShader);
 
     D3D12_RESOURCE_DESC textureDesc{};
     textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -129,6 +133,20 @@ std::uint64_t runTextureUavComputeSmoke(
         D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&target1));
     if (FAILED(hr)) {
         fail("CreateCommittedResource(Texture2D UAV 1)", hr);
+    }
+
+    D3D12_RESOURCE_DESC renderTextureDesc = textureDesc;
+    renderTextureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE renderClear{};
+    renderClear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    renderClear.Color[3] = 1.0f;
+    Microsoft::WRL::ComPtr<ID3D12Resource> sampledRenderTarget;
+    hr = device->CreateCommittedResource(
+        &defaultHeap, D3D12_HEAP_FLAG_NONE, &renderTextureDesc,
+        D3D12_RESOURCE_STATE_RENDER_TARGET, &renderClear,
+        IID_PPV_ARGS(&sampledRenderTarget));
+    if (FAILED(hr)) {
+        fail("CreateCommittedResource(Texture2D sampled render target)", hr);
     }
 
     DescriptorHeapArena descriptors(
@@ -221,6 +239,20 @@ std::uint64_t runTextureUavComputeSmoke(
             "Mixed Texture2D SRV/UAV table must retain resources in one contiguous range.");
     }
 
+    DescriptorHeapArena sampleHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
+    auto sampleAllocation = guestTable.createTexture2DSrv(
+        makeTextureSrvDescriptor(TextureResourceId1), sampleHeap);
+    DescriptorHeapArena sampledRtvHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, false);
+    auto sampledRtv = sampledRtvHeap.allocate();
+    D3D12_RENDER_TARGET_VIEW_DESC sampledRtvDesc{};
+    sampledRtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sampledRtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    sampledRtvDesc.Texture2D.MipSlice = 0;
+    sampledRtvHeap.writeRenderTargetView(
+        sampledRtv, sampledRenderTarget.Get(), &sampledRtvDesc);
+
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     UINT rowCount{};
     UINT64 rowBytes{};
@@ -256,6 +288,14 @@ std::uint64_t runTextureUavComputeSmoke(
         D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback1));
     if (FAILED(hr)) {
         fail("CreateCommittedResource(Texture2D readback 1)", hr);
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12Resource> readback2;
+    hr = device->CreateCommittedResource(
+        &readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback2));
+    if (FAILED(hr)) {
+        fail("CreateCommittedResource(Texture2D readback 2)", hr);
     }
 
     D3D12_COMMAND_QUEUE_DESC queueDesc{};
@@ -304,8 +344,10 @@ std::uint64_t runTextureUavComputeSmoke(
     stateTracker.registerResource(target.Get(), D3D12_RESOURCE_STATE_COMMON);
     stateTracker.registerResource(target1.Get(), D3D12_RESOURCE_STATE_COMMON);
     stateTracker.registerResource(
+        sampledRenderTarget.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+    stateTracker.registerResource(
         multiMipProbe.Get(), D3D12_RESOURCE_STATE_COMMON);
-    if (stateTracker.trackedResourceCount() != 3) {
+    if (stateTracker.trackedResourceCount() != 4) {
         throw std::runtime_error(
             "ResourceStateTracker did not retain all three probe textures.");
     }
@@ -377,12 +419,45 @@ std::uint64_t runTextureUavComputeSmoke(
     stateTracker.transitionAll(
         commands.Get(), target.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
     stateTracker.transitionAll(
-        commands.Get(), target1.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        commands.Get(), target1.Get(),
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     if (stateTracker.state(target.Get()) != D3D12_RESOURCE_STATE_COPY_SOURCE ||
-        stateTracker.state(target1.Get()) != D3D12_RESOURCE_STATE_COPY_SOURCE) {
-        throw std::runtime_error(
-            "ResourceStateTracker failed to update COPY_SOURCE resource states.");
+        stateTracker.state(target1.Get()) !=
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) {
+        throw new std::runtime_error(
+            "ResourceStateTracker failed to prepare compute outputs for readback and pixel sampling.");
     }
+
+    // Third pass: sample the compute-produced texture in a pixel shader and
+    // draw it to an off-screen render target.
+    ID3D12DescriptorHeap* sampleHeaps[] = {sampleHeap.heap()};
+    commands->SetDescriptorHeaps(1, sampleHeaps);
+    commands->SetGraphicsRootSignature(samplePipeline.rootSignature.Get());
+    commands->SetPipelineState(samplePipeline.state.Get());
+    commands->SetGraphicsRootDescriptorTable(
+        0, sampleAllocation.handle().gpu);
+    D3D12_VIEWPORT sampleViewport{};
+    sampleViewport.Width = static_cast<float>(TextureWidth);
+    sampleViewport.Height = static_cast<float>(TextureHeight);
+    sampleViewport.MinDepth = 0.0f;
+    sampleViewport.MaxDepth = 1.0f;
+    const D3D12_RECT sampleScissor{
+        0, 0, static_cast<LONG>(TextureWidth), static_cast<LONG>(TextureHeight)
+    };
+    commands->RSSetViewports(1, &sampleViewport);
+    commands->RSSetScissorRects(1, &sampleScissor);
+    const auto sampledRtvHandle = sampledRtv.handle().cpu;
+    commands->OMSetRenderTargets(1, &sampledRtvHandle, FALSE, nullptr);
+    commands->ClearRenderTargetView(
+        sampledRtvHandle, renderClear.Color, 0, nullptr);
+    commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    commands->DrawInstanced(3, 1, 0, 0);
+
+    stateTracker.transitionAll(
+        commands.Get(), target1.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+    stateTracker.transitionAll(
+        commands.Get(), sampledRenderTarget.Get(),
+        D3D12_RESOURCE_STATE_COPY_SOURCE);
 
     D3D12_TEXTURE_COPY_LOCATION destination{};
     destination.pResource = readback.Get();
@@ -403,6 +478,16 @@ std::uint64_t runTextureUavComputeSmoke(
     origin1.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     origin1.SubresourceIndex = 0;
     commands->CopyTextureRegion(&destination1, 0, 0, 0, &origin1, nullptr);
+
+    D3D12_TEXTURE_COPY_LOCATION destination2{};
+    destination2.pResource = readback2.Get();
+    destination2.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    destination2.PlacedFootprint = footprint;
+    D3D12_TEXTURE_COPY_LOCATION origin2{};
+    origin2.pResource = sampledRenderTarget.Get();
+    origin2.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    origin2.SubresourceIndex = 0;
+    commands->CopyTextureRegion(&destination2, 0, 0, 0, &origin2, nullptr);
 
     hr = commands->Close();
     if (FAILED(hr)) {
@@ -479,11 +564,23 @@ std::uint64_t runTextureUavComputeSmoke(
         fail("Map Texture2D UAV readback 1", hr);
     }
     const auto* pixels1 = static_cast<const std::uint8_t*>(mapped1);
+    D3D12_RANGE readRange2{0, static_cast<SIZE_T>(totalBytes)};
+    void* mapped2{};
+    hr = readback2->Map(0, &readRange2, &mapped2);
+    if (FAILED(hr)) {
+        const D3D12_RANGE noWrites{0, 0};
+        readback->Unmap(0, &noWrites);
+        readback1->Unmap(0, &noWrites);
+        fail("Map Texture2D sampled render-target readback", hr);
+    }
+    const auto* pixels2 = static_cast<const std::uint8_t*>(mapped2);
     std::uint64_t verifiedPixels = 0;
     for (UINT y = 0; y < TextureHeight; ++y) {
         const auto* row0 = pixels0 +
             static_cast<SIZE_T>(y) * footprint.Footprint.RowPitch;
         const auto* row1 = pixels1 +
+            static_cast<SIZE_T>(y) * footprint.Footprint.RowPitch;
+        const auto* row2 = pixels2 +
             static_cast<SIZE_T>(y) * footprint.Footprint.RowPitch;
         for (UINT x = 0; x < TextureWidth; ++x) {
             const auto* pixel0 = row0 + static_cast<SIZE_T>(x) * BytesPerPixel;
@@ -497,15 +594,22 @@ std::uint64_t runTextureUavComputeSmoke(
                 std::abs(static_cast<int>(pixel0[1]) - expectedG) <= 1 &&
                 std::abs(static_cast<int>(pixel0[2]) - 64) <= 1 &&
                 pixel0[3] == 255;
+            const auto* pixel2 = row2 + static_cast<SIZE_T>(x) * BytesPerPixel;
             const bool secondMatches =
                 std::abs(static_cast<int>(pixel1[0]) - expectedR) <= 1 &&
                 std::abs(static_cast<int>(pixel1[1]) - expectedG) <= 1 &&
                 std::abs(static_cast<int>(pixel1[2]) - 128) <= 1 &&
                 pixel1[3] == 255;
-            if (!firstMatches || !secondMatches) {
+            const bool sampledMatches =
+                std::abs(static_cast<int>(pixel2[0]) - expectedR) <= 1 &&
+                std::abs(static_cast<int>(pixel2[1]) - expectedG) <= 1 &&
+                std::abs(static_cast<int>(pixel2[2]) - 128) <= 1 &&
+                pixel2[3] == 255;
+            if (!firstMatches || !secondMatches || !sampledMatches) {
                 const D3D12_RANGE noWrites{0, 0};
                 readback->Unmap(0, &noWrites);
                 readback1->Unmap(0, &noWrites);
+                readback2->Unmap(0, &noWrites);
                 throw std::runtime_error(
                     "Multi-UAV Texture2D readback mismatch at pixel (" +
                     std::to_string(x) + ", " + std::to_string(y) + ").");
@@ -516,7 +620,8 @@ std::uint64_t runTextureUavComputeSmoke(
     const D3D12_RANGE noWrites{0, 0};
     readback->Unmap(0, &noWrites);
     readback1->Unmap(0, &noWrites);
-    return verifiedPixels * 2;
+    readback2->Unmap(0, &noWrites);
+    return verifiedPixels * 3;
 }
 
 } // namespace nullvi
