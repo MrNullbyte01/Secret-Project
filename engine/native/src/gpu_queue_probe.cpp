@@ -3,6 +3,7 @@
 #include "nullvi/descriptor_heap.hpp"
 
 #include <array>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -112,8 +113,12 @@ std::uint64_t runGpuQueueSmoke(ID3D12Device* device) {
         destructionFenceValue = drainingContext.submit(drainLists, 1);
         destructionFence = drainingContext.queue().fence();
     }
+    const auto destructionCompleted =
+        destructionFence ? destructionFence->GetCompletedValue()
+                         : (std::numeric_limits<std::uint64_t>::max)();
     if (!destructionFence ||
-        destructionFence->GetCompletedValue() < destructionFenceValue) {
+        destructionCompleted == (std::numeric_limits<std::uint64_t>::max)() ||
+        destructionCompleted < destructionFenceValue) {
         throw std::runtime_error(
             "GpuCommandContext released tracked work before its last queue fence completed");
     }
