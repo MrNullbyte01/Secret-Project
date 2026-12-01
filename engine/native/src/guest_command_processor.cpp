@@ -42,6 +42,72 @@ GuestComputeDescriptorDimension reflectedDimension(const std::string& dimension)
         "DXC reflection contains a resource dimension unsupported by the NVC1 descriptor ABI.");
 }
 
+enum class TextureNumericClass {
+    Float,
+    UnsignedInteger,
+    SignedInteger,
+    Unsupported,
+};
+
+TextureNumericClass textureNumericClass(DXGI_FORMAT format) noexcept {
+    switch (format) {
+    // Float shader views: UNORM/SNORM are normalized to float; floating-point
+    // formats retain their floating-point interpretation.
+    case DXGI_FORMAT_R8_UNORM:
+    case DXGI_FORMAT_R8_SNORM:
+    case DXGI_FORMAT_R16_UNORM:
+    case DXGI_FORMAT_R16_SNORM:
+    case DXGI_FORMAT_R16_FLOAT:
+    case DXGI_FORMAT_R32_FLOAT:
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    case DXGI_FORMAT_R8G8B8A8_SNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    case DXGI_FORMAT_R16G16_FLOAT:
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+    case DXGI_FORMAT_R32G32_FLOAT:
+    case DXGI_FORMAT_R32G32B32A32_FLOAT:
+        return TextureNumericClass::Float;
+    case DXGI_FORMAT_R8_UINT:
+    case DXGI_FORMAT_R16_UINT:
+    case DXGI_FORMAT_R32_UINT:
+    case DXGI_FORMAT_R8G8B8A8_UINT:
+    case DXGI_FORMAT_R16G16_UINT:
+    case DXGI_FORMAT_R16G16B16A16_UINT:
+    case DXGI_FORMAT_R32G32_UINT:
+    case DXGI_FORMAT_R32G32B32A32_UINT:
+        return TextureNumericClass::UnsignedInteger;
+    case DXGI_FORMAT_R8_SINT:
+    case DXGI_FORMAT_R16_SINT:
+    case DXGI_FORMAT_R32_SINT:
+    case DXGI_FORMAT_R8G8B8A8_SINT:
+    case DXGI_FORMAT_R16G16_SINT:
+    case DXGI_FORMAT_R16G16B16A16_SINT:
+    case DXGI_FORMAT_R32G32_SINT:
+    case DXGI_FORMAT_R32G32B32A32_SINT:
+        return TextureNumericClass::SignedInteger;
+    default:
+        return TextureNumericClass::Unsupported;
+    }
+}
+
+bool reflectedTextureFormatMatches(
+    const std::string& reflectedFormat, DXGI_FORMAT guestFormat) {
+    std::string normalized;
+    normalized.reserve(reflectedFormat.size());
+    for (const unsigned char ch : reflectedFormat)
+        normalized.push_back(static_cast<char>(std::tolower(ch)));
+    const auto numericClass = textureNumericClass(guestFormat);
+    if (numericClass == TextureNumericClass::Unsupported)
+        return false;
+    if (numericClass == TextureNumericClass::Float)
+        return normalized == "f32" || normalized == "f16";
+    if (numericClass == TextureNumericClass::UnsignedInteger)
+        return normalized == "u32" || normalized == "u16" || normalized == "u8";
+    return normalized == "i32" || normalized == "i16" || normalized == "i8";
+}
+
 bool isValidD3D12TransitionState(std::uint32_t state) noexcept {
     constexpr std::uint32_t knownBits =
         D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
@@ -296,6 +362,30 @@ void GuestCommandProcessor::registerComputePipeline(
              hostDesc.MipLevels == 0 || hostDesc.Format == DXGI_FORMAT_UNKNOWN)) {
             throw std::invalid_argument(
                 "NVC1 Texture2D bindings require a single-slice, non-MSAA typed host texture.");
+        }
+        if (descriptor.dimension == GuestComputeDescriptorDimension::Texture2D) {
+            if (descriptor.wireFormat == static_cast<std::uint32_t>(DXGI_FORMAT_UNKNOWN) ||
+                descriptor.wireFormat != static_cast<std::uint32_t>(hostDesc.Format)) {
+                throw std::invalid_argument(
+                    "NVC1 Texture2D descriptor format does not match the registered host texture format.");
+            }
+            const auto reflectedIt = std::find_if(
+                binding.reflectedBindings.begin(), binding.reflectedBindings.end(),
+                [&](const ShaderResourceBinding& reflected) {
+                    const auto expectedClass =
+                        descriptor.kind == GuestComputeAccessKind::ShaderRead
+                            ? ShaderRegisterClass::ShaderResource
+                            : ShaderRegisterClass::UnorderedAccess;
+                    return reflected.registerClass == expectedClass &&
+                           descriptor.shaderRegister >= reflected.shaderRegister &&
+                           descriptor.shaderRegister - reflected.shaderRegister < reflected.count;
+                });
+            if (reflectedIt == binding.reflectedBindings.end() ||
+                !reflectedTextureFormatMatches(
+                    reflectedIt->format, static_cast<DXGI_FORMAT>(descriptor.wireFormat))) {
+                throw std::invalid_argument(
+                    "Texture2D DXGI numeric interpretation is incompatible with the DXC reflected shader type.");
+            }
         }
         if (descriptor.resourceId != access.resourceId ||
             descriptor.kind != access.kind) {
