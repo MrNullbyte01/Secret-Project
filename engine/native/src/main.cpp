@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
             const auto verifiedPixels = nullvi::runTextureUavComputeSmoke(
                 gpu.device(), shader);
             std::cout << "D3D12 multi-pass compute + pixel-shader sampling + readback: "
-                      << verifiedPixels << " verified pixels across three outputs\\n";
+                      << verifiedPixels << " verified pixels across three outputs\n";
         } else if (textureMipSubresourceMode) {
             const std::filesystem::path shader = argc >= 3
                 ? std::filesystem::path(argv[2])
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
             const auto verifiedPixels = nullvi::runTextureMipSubresourceSmoke(
                 gpu.device(), shader);
             std::cout << "NVC1 four-mip Texture2D UAV dispatch + per-mip barriers + readback: "
-                      << verifiedPixels << " verified texels across four mip levels\\n";
+                      << verifiedPixels << " verified texels across four mip levels\n";
         } else if (bufferUavComputeMode) {
             const std::filesystem::path shader = argc >= 3
                 ? std::filesystem::path(argv[2])
