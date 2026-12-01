@@ -478,20 +478,38 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Completed tiled-resource tile slot was not reused.");
             }
 
+            const auto batchUnmapFence = tiled.unmapTileRect(1001, 1, 0, 2, 1);
+            tileResidency.markUsed(9001, tiled.mappingFence(), batchUnmapFence);
+            const auto beforeBatchUnmapCollect = tiled.stats();
+            if (beforeBatchUnmapCollect.freeTiles != TileCapacity - 2 ||
+                beforeBatchUnmapCollect.pendingTileReleases != 2 ||
+                beforeBatchUnmapCollect.mappedTiles != 0) {
+                throw std::runtime_error("Batch-unmapped tile slots were not held until fence completion.");
+            }
+            if (!tiled.waitForFence(batchUnmapFence, 30000) ||
+                tiled.collectCompleted() != 2) {
+                throw std::runtime_error("Batch-unmapped tile slots were not reclaimed after fence completion.");
+            }
+
+            if (info.tilesHigh < 2) {
+                throw std::runtime_error("Tiled smoke texture does not expose a second tile row.");
+            }
+            const auto finalMapping = tiled.mapTile(1001, 0, 1);
+            tileResidency.markUsed(9001, tiled.mappingFence(), finalMapping.mappingFenceValue);
             const auto destroyFence = tiled.destroyTexture(1001);
             tileResidency.markUsed(9001, tiled.mappingFence(), destroyFence);
             auto beforeDestroyCollect = tiled.stats();
             if (beforeDestroyCollect.liveTextures != 0 ||
                 beforeDestroyCollect.mappedTiles != 0 ||
-                beforeDestroyCollect.pendingTileReleases != 2 ||
-                beforeDestroyCollect.freeTiles != TileCapacity - 2) {
-                throw std::runtime_error("Tiled texture destruction did not defer both physical tile slots.");
+                beforeDestroyCollect.pendingTileReleases != 1 ||
+                beforeDestroyCollect.freeTiles != TileCapacity - 1) {
+                throw std::runtime_error("Tiled texture destruction did not defer its final physical tile slot.");
             }
             if (!tiled.waitForFence(destroyFence, 30000)) {
                 throw std::runtime_error("Timed out waiting for tiled texture destruction fence.");
             }
-            if (tiled.collectCompleted() != 2) {
-                throw std::runtime_error("Tiled texture destruction did not reclaim both physical tile slots.");
+            if (tiled.collectCompleted() != 1) {
+                throw std::runtime_error("Tiled texture destruction did not reclaim its final physical tile slot.");
             }
 
             const auto finalStats = tiled.stats();
