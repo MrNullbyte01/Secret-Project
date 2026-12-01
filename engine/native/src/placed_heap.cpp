@@ -24,19 +24,18 @@ std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
     return value + padding;
 }
 
-void returnRange(const std::shared_ptr<PlacedHeapState>& state,
-                 std::uint64_t offset, std::uint64_t size) noexcept {
-    if (!state || size == 0) return;
-    std::lock_guard<std::mutex> lock(state->mutex);
-    state->liveBytes -= std::min(state->liveBytes, size);
-    state->freeRanges.push_back({offset, size});
-    std::sort(state->freeRanges.begin(), state->freeRanges.end(),
+void insertFreeRangeLocked(PlacedHeapState& state,
+                            std::uint64_t offset, std::uint64_t size) {
+    if (size == 0) return;
+    state.liveBytes -= std::min(state.liveBytes, size);
+    state.freeRanges.push_back({offset, size});
+    std::sort(state.freeRanges.begin(), state.freeRanges.end(),
         [](const HeapFreeRange& a, const HeapFreeRange& b) {
             return a.offset < b.offset;
         });
     std::vector<HeapFreeRange> merged;
-    merged.reserve(state->freeRanges.size());
-    for (const auto& range : state->freeRanges) {
+    merged.reserve(state.freeRanges.size());
+    for (const auto& range : state.freeRanges) {
         if (!merged.empty() &&
             merged.back().offset + merged.back().size == range.offset) {
             merged.back().size += range.size;
@@ -44,8 +43,14 @@ void returnRange(const std::shared_ptr<PlacedHeapState>& state,
             merged.push_back(range);
         }
     }
-    state->freeRanges.swap(merged);
+    state.freeRanges.swap(merged);
 }
+
+void returnRange(const std::shared_ptr<PlacedHeapState>& state,
+                 std::uint64_t offset, std::uint64_t size) noexcept {
+    if (!state || size == 0) return;
+    std::lock_guard<std::mutex> lock(state->mutex);
+    insertFreeRangeLocked(*state, offset, size);
 }
 
 PlacedAllocation::PlacedAllocation(
@@ -77,6 +82,29 @@ PlacedAllocation& PlacedAllocation::operator=(PlacedAllocation&& other) noexcept
 
 PlacedAllocation::~PlacedAllocation() {
     reset();
+}
+
+void PlacedAllocation::retireAfter(ID3D12Fence* fence, std::uint64_t fenceValue) {
+    if (!resource_ || !state_) {
+        throw std::logic_error("Cannot defer-release an empty placed allocation.");
+    }
+    if (!fence || fenceValue == 0) {
+        throw std::invalid_argument("Deferred release requires a fence and a non-zero fence value.");
+    }
+
+    PendingPlacedRelease pending{};
+    pending.resource = std::move(resource_);
+    pending.fence = fence;
+    pending.fenceValue = fenceValue;
+    pending.offset = offsetBytes_;
+    pending.size = sizeBytes_;
+    {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        state_->pendingReleases.push_back(std::move(pending));
+    }
+    state_.reset();
+    offsetBytes_ = 0;
+    sizeBytes_ = 0;
 }
 
 void PlacedAllocation::reset() noexcept {
@@ -230,6 +258,29 @@ PlacedAllocation PlacedHeapArena::allocate(
                                 alignedOffset, info.SizeInBytes);
     }
     throw std::runtime_error("NULL-VI placed heap is full or fragmented; allocation rejected.");
+}
+
+std::size_t PlacedHeapArena::collectCompleted() {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    std::size_t reclaimed = 0;
+    auto it = state_->pendingReleases.begin();
+    while (it != state_->pendingReleases.end()) {
+        const UINT64 completed = it->fence->GetCompletedValue();
+        // UINT64_MAX means device removal; do not recycle memory on an ambiguous completion state.
+        if (completed != UINT64_MAX && completed >= it->fenceValue) {
+            insertFreeRangeLocked(*state_, it->offset, it->size);
+            it = state_->pendingReleases.erase(it);
+            ++reclaimed;
+        } else {
+            ++it;
+        }
+    }
+    return reclaimed;
+}
+
+std::size_t PlacedHeapArena::pendingReleaseCount() const noexcept {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->pendingReleases.size();
 }
 
 std::uint64_t PlacedHeapArena::capacityBytes() const noexcept {
