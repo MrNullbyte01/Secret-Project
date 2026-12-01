@@ -18,6 +18,7 @@ add_library(nullvi_core
   src/shader_compiler.cpp
   src/pipeline.cpp
   src/render_probe.cpp
+  src/texture_uav_probe.cpp
 )
 target_include_directories(nullvi_core PUBLIC include)
 target_compile_features(nullvi_core PUBLIC cxx_std_20)
