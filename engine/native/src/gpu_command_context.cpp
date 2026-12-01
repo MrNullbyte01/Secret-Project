@@ -1,5 +1,6 @@
 #include "nullvi/gpu_command_context.hpp"
 #include "nullvi/residency_manager.hpp"
+#include "nullvi/descriptor_heap.hpp"
 
 #include <stdexcept>
 
@@ -31,6 +32,15 @@ void GpuCommandContext::markResidencyUse(ResidencyManager& residency,
             "Residency use requires a fence value submitted by this command context");
     }
     residency.markUsed(pageableId, queue_.fence(), submissionFenceValue);
+}
+
+void GpuCommandContext::retireDescriptor(
+    DescriptorAllocation&& allocation, std::uint64_t submissionFenceValue) {
+    if (!queue_.isSubmitted(submissionFenceValue)) {
+        throw std::invalid_argument(
+            "Descriptor retirement requires a fence value submitted by this command context");
+    }
+    allocation.retireAfter(queue_.fence(), submissionFenceValue);
 }
 
 } // namespace nullvi
