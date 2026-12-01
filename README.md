@@ -62,6 +62,22 @@ When the debug layer is active, the native host enables D3D12 InfoQueue breaks o
 
 The `--resource-smoke` command also reports live committed default/upload/transient allocation bytes and the refreshed local-memory plan. It checks move-only allocation ownership and verifies that the ledger returns to zero after RAII release.
 
+## Run the native validation suite
+
+After a local build, run all core D3D12 smoke tests with one command:
+
+```powershell
+.\scripts\run-native-smokes.ps1
+```
+
+To configure/build the host, run CTest, then execute the GPU smoke tests in one pass:
+
+```powershell
+.\scripts\run-native-smokes.ps1 -Build
+```
+
+For validation diagnostics, add `-DebugLayer` or `-GpuValidation`. The latter has high overhead and requires the Windows Graphics Tools optional feature. The runner stops at the first failure and restores its process environment variables when it exits.
+
 ## Hardware and compatibility limits
 
 The low-memory policy observes DXGI's local-memory budget; system RAM is not equivalent to GPU VRAM. The RTX 3050 Ti target has not yet been validated by a recorded hardware smoke run. No GTA VI launch, frame rate, title compatibility, or 30 FPS result is claimed.
