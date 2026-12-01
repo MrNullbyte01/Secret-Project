@@ -272,7 +272,7 @@ int main(int argc, char** argv) {
                 arena.freeBytes() != capacity) {
                 throw std::runtime_error("GPU VA placed allocation was not reclaimed after fence completion.");
             }
-            std::cout << "Guest GPU VA unmap + fence-deferred placed-resource release: OK\\n";
+            std::cout << "Guest GPU VA unmap + fence-deferred placed-resource release: OK\n";
         } else if (descriptorDeferredMode) {
             nullvi::DescriptorHeapArena heap(
                 gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, true);
