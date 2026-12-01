@@ -22,6 +22,7 @@ add_library(nullvi_core
   src/descriptor_heap.cpp
   src/guest_descriptor.cpp
   src/shader_compiler.cpp
+  src/dxil_reflection.cpp
   src/pipeline.cpp
   src/render_probe.cpp
   src/texture_uav_probe.cpp
@@ -67,4 +68,12 @@ if(BUILD_TESTING)
   target_include_directories(nullvi-guest-command-stream-tests PRIVATE include)
   target_compile_features(nullvi-guest-command-stream-tests PRIVATE cxx_std_20)
   add_test(NAME nullvi-guest-command-stream-parser COMMAND nullvi-guest-command-stream-tests)
+
+  add_executable(nullvi-dxil-reflection-tests
+    tests/dxil_reflection_tests.cpp
+    src/dxil_reflection.cpp
+  )
+  target_include_directories(nullvi-dxil-reflection-tests PRIVATE include)
+  target_compile_features(nullvi-dxil-reflection-tests PRIVATE cxx_std_20)
+  add_test(NAME nullvi-dxil-reflection-parser COMMAND nullvi-dxil-reflection-tests)
 endif()
