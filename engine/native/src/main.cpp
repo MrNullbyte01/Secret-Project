@@ -191,8 +191,8 @@ int main(int argc, char** argv) {
                 : std::filesystem::path("engine/native/shaders/texture_uav_fill.hlsl");
             const auto verifiedPixels = nullvi::runTexture2DArraySubresourceSmoke(
                 gpu.device(), shader);
-            std::cout << "NVC1 Texture2DArray per-slice/per-mip UAV dispatch + readback: "
-                      << verifiedPixels << " verified texels across two slices and three mips\n";
+            std::cout << "NVC1 Texture2DArray UAV fill + SRV-to-UAV copy + readback: "
+                      << verifiedPixels << " verified texels across both compute passes\n";
         } else if (bufferUavComputeMode) {
             const std::filesystem::path shader = argc >= 3
                 ? std::filesystem::path(argv[2])
