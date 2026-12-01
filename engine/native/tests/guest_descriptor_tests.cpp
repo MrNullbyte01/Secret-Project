@@ -20,6 +20,20 @@ void put32(Wire& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i)
         b[o + i] = static_cast<std::byte>((v >> (i * 8)) & 0xffu);
 }
+Wire validTexture2DDescriptor() {
+    Wire b{};
+    put32(b, 0, nullvi::GuestDescriptorMagic);
+    put16(b, 4, 1);
+    b[6] = static_cast<std::byte>(
+        static_cast<std::uint8_t>(nullvi::GuestDescriptorKind::SrvTexture2D));
+    b[7] = static_cast<std::byte>(2); // texture2D dimension
+    put32(b, 8, static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM));
+    put32(b, 12, 19); // resource ID
+    put32(b, 16, 0);  // most detailed mip
+    put32(b, 20, 1);  // mip count
+    put32(b, 24, 0);  // plane slice
+    return b;
+}
 Wire validDescriptor() {
     Wire b{};
     put32(b, 0, nullvi::GuestDescriptorMagic);
@@ -41,6 +55,38 @@ template<class F> void mustReject(F&& fn) {
 }
 
 int main() {
+    const auto goodTexture = validTexture2DDescriptor();
+    const auto decodedTexture = nullvi::decodeGuestTexture2DDescriptor(goodTexture);
+    require(decodedTexture.resourceId == 19, "texture resource ID mismatch");
+    require(decodedTexture.format == DXGI_FORMAT_R8G8B8A8_UNORM, "texture format mismatch");
+    require(decodedTexture.mostDetailedMip == 0, "texture most-detailed-mip mismatch");
+    require(decodedTexture.mipLevels == 1, "texture mip count mismatch");
+    require(decodedTexture.planeSlice == 0, "texture plane slice mismatch");
+
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(
+        std::span<const std::byte>(goodTexture.data(), goodTexture.size() - 1)); });
+    auto badTexture = goodTexture;
+    put32(badTexture, 0, 0);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; put16(badTexture, 4, 2);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; badTexture[6] = static_cast<std::byte>(1);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; badTexture[7] = static_cast<std::byte>(1);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; put32(badTexture, 8, 0);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; put32(badTexture, 12, 0);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; put32(badTexture, 20, 0);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; put32(badTexture, 24, 1);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; put32(badTexture, 16, 0xfffffff0u); put32(badTexture, 20, 32);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+    badTexture = goodTexture; put32(badTexture, 28, 1);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+
     const auto good = validDescriptor();
     const auto decoded = nullvi::decodeGuestBufferDescriptor(good);
     require(decoded.kind == nullvi::GuestDescriptorKind::SrvBuffer, "kind mismatch");
