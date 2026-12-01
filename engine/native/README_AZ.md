@@ -130,3 +130,8 @@ Hazırda oyun üçün upstream compatibility runtime istifadə olunur; öz D3D12
 ### Məhdud vaxtlı queue fence gözləməsi
 
 `GpuQueue::wait(value, timeoutMs)` standart olaraq maksimum 30 saniyə gözləyir; istəyə görə `INFINITE` verilə bilər. Hər event siqnalından sonra faktiki fence dəyərini yenidən yoxlayır və lazım gələrsə event qeydiyyatını təzələyir. Bu, əvvəlki timeout-dan sonra gecikmiş auto-reset event siqnalının növbəti fence tamamlanması kimi səhv qəbul edilməsinin qarşısını alır. Funksiya yalnız tələb olunan fence dəyəri tamamlandıqda qayıdır; timeout, device removal və ya Win32 xətasında exception verir.
+
+
+### Command Context ilə əlaqəli descriptor retirement
+
+`GpuCommandContext::retireDescriptor(allocation, fenceValue)` yalnız həmin context tərəfindən submit edilmiş, sıfırdan fərqli fence dəyərini qəbul edir və descriptor allocation-un deferred-release mexanizminə context-in öz queue fence-ini ötürür. Beləliklə descriptor-u başqa queue timeline-ına səhv bağlamaq mümkün olmur. `--queue-smoke` testi artıq submit edilməmiş fence-in rədd edilməsini və allocation-un saxlanmasını, düzgün submission-dan sonra descriptor slotunun pending qalmasını, yalnız fence tamamlandıqdan sonra slotun geri qaytarılmasını yoxlayır. Bu host lifecycle testidir; Xbox descriptor packet-lərini və guest queue semantikasını emulyasiya etmir.
