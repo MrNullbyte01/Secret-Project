@@ -275,9 +275,7 @@ std::uint64_t runNvc1UploadRingSmoke(
             "Upload ring accepted an earlier queue fence that did not cover its copy submission.");
     }
 
-    for (const auto& slice : slices) {
-        uploadRing.retire(slice, fenceValue);
-    }
+    uploadRing.retireBatch(slices, fenceValue);
     context.wait(fenceValue);
 
     void* readbackMemory = nullptr;
