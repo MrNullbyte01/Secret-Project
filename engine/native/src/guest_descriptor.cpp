@@ -259,6 +259,103 @@ DescriptorAllocation GuestDescriptorTable::createBufferView(
 }
 
 
+
+std::vector<DescriptorAllocation> GuestDescriptorTable::createBufferViewTable(
+    std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
+    DescriptorHeapArena& destinationHeap) const {
+    if (wireDescriptors.empty() || wireDescriptors.size() > 64) {
+        throw std::invalid_argument(
+            "Buffer view table must contain between 1 and 64 descriptors.");
+    }
+    if (destinationHeap.heap() == nullptr ||
+        destinationHeap.heap()->GetDesc().Type !=
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+        destinationHeap.heap()->GetDesc().Flags !=
+            D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) {
+        throw std::invalid_argument(
+            "Buffer view tables require a shader-visible CBV/SRV/UAV heap.");
+    }
+
+    std::vector<GuestBufferDescriptor> guests;
+    std::vector<ResourceEntry> entries;
+    guests.reserve(wireDescriptors.size());
+    entries.reserve(wireDescriptors.size());
+
+    // Validate every descriptor before reserving any heap slots.
+    for (const auto& wire : wireDescriptors) {
+        const auto guest = decodeGuestBufferDescriptor(wire);
+        ResourceEntry entry{};
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = resources_.find(guest.resourceId);
+            if (it == resources_.end()) {
+                throw std::invalid_argument(
+                    "Buffer view table references an unregistered resource ID.");
+            }
+            entry = it->second;
+        }
+        if (entry.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
+            throw std::invalid_argument(
+                "Buffer view table entry references a non-buffer resource.");
+        }
+        const std::uint64_t elementBytes =
+            guest.format == GuestBufferFormat::Structured
+                ? guest.structureStride : typedElementBytes(guest.format);
+        const std::uint64_t first = guest.firstElement;
+        const std::uint64_t count = guest.elementCount;
+        if (first > std::numeric_limits<std::uint64_t>::max() / elementBytes ||
+            count > std::numeric_limits<std::uint64_t>::max() / elementBytes) {
+            throw std::invalid_argument(
+                "Buffer view table element range overflows.");
+        }
+        const std::uint64_t byteOffset = first * elementBytes;
+        const std::uint64_t byteCount = count * elementBytes;
+        if (byteOffset > entry.byteWidth ||
+            byteCount > entry.byteWidth - byteOffset) {
+            throw std::out_of_range(
+                "Buffer view table entry exceeds its registered resource.");
+        }
+        if (guest.kind == GuestDescriptorKind::UavBuffer &&
+            (entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
+            throw std::invalid_argument(
+                "Buffer view table UAV resource lacks ALLOW_UNORDERED_ACCESS.");
+        }
+        guests.push_back(guest);
+        entries.push_back(std::move(entry));
+    }
+
+    auto allocations = destinationHeap.allocateContiguous(
+        static_cast<std::uint32_t>(guests.size()));
+    for (std::size_t i = 0; i < guests.size(); ++i) {
+        const auto& guest = guests[i];
+        if (guest.kind == GuestDescriptorKind::SrvBuffer) {
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+            srv.Shader4ComponentMapping =
+                D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srv.Format = toDxgiFormat(guest.format);
+            srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+            srv.Buffer.FirstElement = guest.firstElement;
+            srv.Buffer.NumElements = guest.elementCount;
+            srv.Buffer.StructureByteStride = guest.structureStride;
+            srv.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
+            destinationHeap.writeShaderResourceView(
+                allocations[i], entries[i].resource.Get(), &srv);
+        } else {
+            D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+            uav.Format = toDxgiFormat(guest.format);
+            uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+            uav.Buffer.FirstElement = guest.firstElement;
+            uav.Buffer.NumElements = guest.elementCount;
+            uav.Buffer.StructureByteStride = guest.structureStride;
+            uav.Buffer.CounterOffsetInBytes = 0;
+            uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
+            destinationHeap.writeUnorderedAccessView(
+                allocations[i], entries[i].resource.Get(), &uav);
+        }
+    }
+    return allocations;
+}
+
 DescriptorAllocation GuestDescriptorTable::createBufferViewFromGuestAddress(
     std::span<const std::byte> wireDescriptor,
     DescriptorHeapArena& destinationHeap,
