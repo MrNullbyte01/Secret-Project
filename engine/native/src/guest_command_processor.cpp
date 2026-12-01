@@ -224,6 +224,44 @@ void GuestCommandProcessor::record(
             operations.push_back(std::move(op));
             continue;
         }
+        if (command.opcode == GuestCommandOpcode::CopyBufferVa) {
+            const auto sourceVa =
+                (static_cast<std::uint64_t>(command.arg0) << 32) | command.objectId;
+            const auto destinationVa =
+                (static_cast<std::uint64_t>(command.arg2) << 32) | command.arg1;
+            const auto byteCount = static_cast<std::uint64_t>(command.arg3);
+            const auto source = guestAddressSpace_.resolve(sourceVa, byteCount);
+            const auto destination = guestAddressSpace_.resolve(destinationVa, byteCount);
+            if (!source.resource || !destination.resource)
+                throw std::runtime_error("NVC1 VA-copy resolved a null backing resource.");
+            if (source.resource.Get() == destination.resource.Get())
+                throw std::invalid_argument("NVC1 VA-copy currently rejects same-resource copies to avoid overlapping D3D12 copy regions.");
+            if (source.resource->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+                destination.resource->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
+                throw std::invalid_argument("NVC1 VA-copy requires buffer-backed guest mappings.");
+
+            auto* sourceResource = source.resource.Get();
+            auto* destinationResource = destination.resource.Get();
+            const auto sourceStateIt = simulatedStates.find(sourceResource);
+            const auto sourceState = sourceStateIt == simulatedStates.end()
+                ? states.state(sourceResource) : sourceStateIt->second;
+            const auto destinationStateIt = simulatedStates.find(destinationResource);
+            const auto destinationState = destinationStateIt == simulatedStates.end()
+                ? states.state(destinationResource) : destinationStateIt->second;
+            if (sourceState != D3D12_RESOURCE_STATE_COPY_SOURCE ||
+                destinationState != D3D12_RESOURCE_STATE_COPY_DEST)
+                throw std::invalid_argument("NVC1 VA-copy requires COPY_SOURCE and COPY_DEST resource states.");
+
+            Operation op{};
+            op.opcode = GuestCommandOpcode::CopyBufferVa;
+            op.source = source.resource;
+            op.resource = destination.resource;
+            op.sourceOffset = source.resourceOffset;
+            op.destinationOffset = destination.resourceOffset;
+            op.byteCount = byteCount;
+            operations.push_back(std::move(op));
+            continue;
+        }
         if (command.opcode == GuestCommandOpcode::Dispatch) {
             const auto it = pipelines_.find(command.objectId);
             if (it == pipelines_.end())
@@ -248,6 +286,7 @@ void GuestCommandProcessor::record(
             states.transitionAll(commandList, op.resource.Get(), op.after);
             break;
         case GuestCommandOpcode::CopyBuffer:
+        case GuestCommandOpcode::CopyBufferVa:
             commandList->CopyBufferRegion(op.resource.Get(), op.destinationOffset,
                                           op.source.Get(), op.sourceOffset,
                                           op.byteCount);
