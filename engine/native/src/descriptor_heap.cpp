@@ -12,7 +12,8 @@ DescriptorAllocation::DescriptorAllocation(
     : state_(std::move(state)), handle_(handle) {}
 
 DescriptorAllocation::DescriptorAllocation(DescriptorAllocation&& other) noexcept
-    : state_(std::move(other.state_)), handle_(other.handle_) {
+    : state_(std::move(other.state_)), handle_(other.handle_),
+      retainedResource_(std::move(other.retainedResource_)) {
     other.handle_ = {};
 }
 
@@ -21,6 +22,7 @@ DescriptorAllocation& DescriptorAllocation::operator=(DescriptorAllocation&& oth
         reset();
         state_ = std::move(other.state_);
         handle_ = other.handle_;
+        retainedResource_ = std::move(other.retainedResource_);
         other.handle_ = {};
     }
     return *this;
@@ -41,6 +43,7 @@ void DescriptorAllocation::retireAfter(ID3D12Fence* fence, std::uint64_t fenceVa
     auto state = state_;
     DescriptorHeapState::PendingRelease pending{};
     pending.fence = fence;
+    pending.retainedResource = retainedResource_;
     pending.index = handle_.index;
     pending.generation = handle_.generation;
     pending.fenceValue = fenceValue;
@@ -54,13 +57,18 @@ void DescriptorAllocation::retireAfter(ID3D12Fence* fence, std::uint64_t fenceVa
         }
         state->pendingReleases.push_back(std::move(pending));
     }
+    retainedResource_.Reset();
     state_.reset();
     handle_ = {};
 }
 
 void DescriptorAllocation::reset() noexcept {
     auto state = std::move(state_);
-    if (!state) return;
+    auto retainedResource = std::move(retainedResource_);
+    if (!state) {
+        handle_ = {};
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(state->mutex);
         const auto index = handle_.index;
@@ -72,7 +80,7 @@ void DescriptorAllocation::reset() noexcept {
             if (state->liveCount != 0) --state->liveCount;
         }
     }
-    // Keep the shared state alive until after the mutex has been unlocked.
+    // Resource COM release occurs after the descriptor heap mutex is unlocked.
     handle_ = {};
 }
 
@@ -219,6 +227,7 @@ void DescriptorHeapArena::writeShaderResourceView(
     validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     if (!resource) throw std::invalid_argument("SRV requires a backing resource.");
     device_->CreateShaderResourceView(resource, desc, allocation.handle_.cpu);
+    allocation.retainedResource_ = resource;
 }
 
 void DescriptorHeapArena::writeUnorderedAccessView(
@@ -227,6 +236,7 @@ void DescriptorHeapArena::writeUnorderedAccessView(
     validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     if (!resource) throw std::invalid_argument("UAV requires a backing resource.");
     device_->CreateUnorderedAccessView(resource, nullptr, desc, allocation.handle_.cpu);
+    allocation.retainedResource_ = resource;
 }
 
 void DescriptorHeapArena::writeConstantBufferView(
@@ -257,6 +267,7 @@ void DescriptorHeapArena::writeRenderTargetView(
     validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     if (!resource) throw std::invalid_argument("RTV requires a backing resource.");
     device_->CreateRenderTargetView(resource, desc, allocation.handle_.cpu);
+    allocation.retainedResource_ = resource;
 }
 
 void DescriptorHeapArena::writeDepthStencilView(
@@ -265,6 +276,7 @@ void DescriptorHeapArena::writeDepthStencilView(
     validateAllocation(allocation, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     if (!resource) throw std::invalid_argument("DSV requires a backing resource.");
     device_->CreateDepthStencilView(resource, desc, allocation.handle_.cpu);
+    allocation.retainedResource_ = resource;
 }
 
 } // namespace nullvi
