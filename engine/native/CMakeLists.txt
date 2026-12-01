@@ -9,6 +9,7 @@ add_library(nullvi_core
   src/gpu_context.cpp
   src/gpu_queue.cpp
   src/gpu_command_context.cpp
+  src/guest_command_stream.cpp
   src/gpu_queue_probe.cpp
   src/memory_policy.cpp
   src/resource_allocator.cpp
@@ -53,4 +54,12 @@ if(BUILD_TESTING)
   target_compile_definitions(nullvi-guest-descriptor-tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_libraries(nullvi-guest-descriptor-tests PRIVATE d3d12 dxgi dxguid)
   add_test(NAME nullvi-guest-descriptor-parser COMMAND nullvi-guest-descriptor-tests)
+
+  add_executable(nullvi-guest-command-stream-tests
+    tests/guest_command_stream_tests.cpp
+    src/guest_command_stream.cpp
+  )
+  target_include_directories(nullvi-guest-command-stream-tests PRIVATE include)
+  target_compile_features(nullvi-guest-command-stream-tests PRIVATE cxx_std_20)
+  add_test(NAME nullvi-guest-command-stream-parser COMMAND nullvi-guest-command-stream-tests)
 endif()
