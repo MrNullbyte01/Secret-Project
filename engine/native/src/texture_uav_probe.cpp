@@ -111,21 +111,47 @@ std::uint64_t runTextureUavComputeSmoke(
     }
 
     DescriptorHeapArena descriptors(
-        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, true);
+
+    // Deliberately fragment the heap: two free slots are separated by live owners.
+    // A failed contiguous request must leave every free/live count unchanged.
+    std::array<DescriptorAllocation, 4> heapOccupants;
+    for (auto& occupant : heapOccupants) {
+        occupant = descriptors.allocate();
+    }
+    heapOccupants[0].reset();
+    heapOccupants[2].reset();
+    bool fragmentedRangeRejected = false;
+    try {
+        (void)descriptors.allocateContiguous(2);
+    } catch (const std::runtime_error&) {
+        fragmentedRangeRejected = true;
+    }
+    if (!fragmentedRangeRejected || descriptors.freeCount() != 2 ||
+        descriptors.liveCount() != 2) {
+        throw std::runtime_error(
+            "Fragmented contiguous allocation must reject atomically without changing heap counts.");
+    }
+    heapOccupants[1].reset();
+
     GuestDescriptorTable guestTable;
     constexpr std::uint32_t TextureResourceId0 = 0x4e560001u;
     constexpr std::uint32_t TextureResourceId1 = 0x4e560002u;
     guestTable.registerTexture2D(TextureResourceId0, target.Get());
     guestTable.registerTexture2D(TextureResourceId1, target1.Get());
-    const auto guestWire0 = makeTextureUavDescriptor(TextureResourceId0);
-    const auto guestWire1 = makeTextureUavDescriptor(TextureResourceId1);
-    auto uavAllocation0 = guestTable.createTexture2DUav(guestWire0, descriptors);
-    auto uavAllocation1 = guestTable.createTexture2DUav(guestWire1, descriptors);
-    if (!uavAllocation0.hasRetainedResource() ||
-        !uavAllocation1.hasRetainedResource() ||
-        uavAllocation1.handle().index != uavAllocation0.handle().index + 1) {
+    const std::array guestWires{
+        makeTextureUavDescriptor(TextureResourceId0),
+        makeTextureUavDescriptor(TextureResourceId1)
+    };
+    auto uavAllocations =
+        guestTable.createTexture2DUavTable(guestWires, descriptors);
+    if (uavAllocations.size() != 2 ||
+        !uavAllocations[0].hasRetainedResource() ||
+        !uavAllocations[1].hasRetainedResource() ||
+        uavAllocations[1].handle().index !=
+            uavAllocations[0].handle().index + 1) {
         throw std::runtime_error(
-            "Translated Texture2D UAV descriptors must retain resources in one contiguous table.");
+            "Translated Texture2D UAV batch must retain resources in one contiguous table.");
     }
 
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -194,7 +220,7 @@ std::uint64_t runTextureUavComputeSmoke(
     commands->SetDescriptorHeaps(1, heaps);
     commands->SetComputeRootSignature(pipeline.rootSignature.Get());
     commands->SetPipelineState(pipeline.state.Get());
-    commands->SetComputeRootDescriptorTable(0, uavAllocation0.handle().gpu);
+    commands->SetComputeRootDescriptorTable(0, uavAllocations[0].handle().gpu);
 
     D3D12_RESOURCE_BARRIER toUav[2]{};
     for (UINT i = 0; i < 2; ++i) {
