@@ -85,8 +85,11 @@ bool GuestCommandProcessor::unmapGuestBufferAddress(std::uint64_t guestBase) noe
 
 void GuestCommandProcessor::unmapGuestBufferAddressAndRetire(
     std::uint64_t guestBase, PlacedAllocation& allocation,
-    ID3D12Fence* fence, std::uint64_t fenceValue) {
-    guestAddressSpace_.unmapAndRetire(guestBase, allocation, fence, fenceValue);
+    const GpuQueue& queue, std::uint64_t fenceValue) {
+    if (!queue.isSubmitted(fenceValue))
+        throw std::invalid_argument("Guest GPU VA retirement requires a fence submitted to the supplied queue.");
+    guestAddressSpace_.unmapAndRetire(
+        guestBase, allocation, queue.fence(), fenceValue);
 }
 
 GpuVaTranslation GuestCommandProcessor::resolveGuestAddress(
