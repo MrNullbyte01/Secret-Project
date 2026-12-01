@@ -30,6 +30,8 @@ struct GuestComputeResourceAccess {
 struct GuestComputeDescriptorBinding {
     std::uint32_t resourceId{};
     GuestComputeAccessKind kind{GuestComputeAccessKind::ShaderRead};
+    std::uint32_t shaderRegister{};
+    std::uint32_t registerSpace{};
 };
 
 struct GuestComputePipelineBinding {
