@@ -191,3 +191,7 @@ Pipeline registration additionally validates the GPU descriptor-table start hand
 
 
 The compute descriptor metadata now records each slot's shader register and register space. Registration enforces the current root-table ABI: register space 0, consecutive SRV slots beginning at t0 before any UAV slots, and consecutive UAV slots beginning at u0. A negative smoke case maps the first SRV to t1 and confirms rejection. This validates the declared host table layout against the pipeline's expected root-table convention; it is not yet DXIL reflection and does not prove that compiled shader bytecode actually references those bindings.
+
+### DXC resource reflection
+
+`ShaderCompiler` now asks DXC to emit both the DXIL object (`-Fo`) and its compiler assembly listing (`-Fc`). The listing's `Resource Bindings` table is parsed into resource name/type/format/dimension, register class (`b`, `t`, `u`, `s`), register index, register space, and binding count. The reflection output is cached alongside the DXIL; the cache namespace was bumped so older bytecode-only entries cannot be mistaken for reflected results. Parser tests cover tables with and without the DXC internal-ID column, all four register classes, register spaces, and malformed rows. This is DXC's HLSL/DXIL reflection listing for the supplied host shader; it does not decode Xbox shader containers, prove game shader semantics, or translate Xbox shaders.
