@@ -34,7 +34,30 @@ Microsoft DirectX Shader Compiler (DXC) must be installed and available as dxc.e
 .\engine\nullvi\target\release\nullvi.exe render-smoke --source .\engine\native\shaders\diagnostic.hlsl
 ~~~
 
-The render smoke test submits a real off-screen D3D12 triangle draw, waits on a GPU fence and checks the CPU readback for non-clear pixels. This validates our native shader and command-submission path on the active adapter. It does not render GTA VI and does not translate proprietary Xbox shader containers or RDNA 2 game machine code. GTA VI's Xbox-specific shader translation is still handled by the pinned compatibility runtime.
+The render smoke test submits a real off-screen D3D12 triangle draw, waits on a GPU fence and checks the CPU readback for non-clear pixels. This validates our native shader and command-submission path on the active adapter. It does not render GTA VI and does not translate proprietary Xbox shader containers or RDNA 2 game machine code. No current component in this branch supplies GTA VI's Xbox shader translation.
+
+
+## D3D12 diagnostics
+
+The host can enable Microsoft's D3D12 debug layer before device creation. On Windows, install the **Graphics Tools** optional feature, then run a focused smoke:
+
+~~~powershell
+$env:NULLVI_D3D12_DEBUG = "1"
+.\engine\native\build\Release\nullvi-host.exe --queue-smoke
+Remove-Item Env:NULLVI_D3D12_DEBUG
+~~~
+
+For deeper validation, set `NULLVI_GPU_VALIDATION=1`. This also enables the debug layer and synchronized command-queue validation; it has substantial CPU/GPU overhead and should be used for a single diagnostic run, not normal gameplay:
+
+~~~powershell
+$env:NULLVI_GPU_VALIDATION = "1"
+.\engine\native\build\Release\nullvi-host.exe --nvc1-upload-ring-smoke
+Remove-Item Env:NULLVI_GPU_VALIDATION
+~~~
+
+When the debug layer is active, the native host enables D3D12 InfoQueue breaks on corruption and error severity. If the optional Windows Graphics Tools feature is unavailable, the program reports that explicitly rather than silently pretending validation is enabled.
+
+The `--resource-smoke` command also reports live committed default/upload/transient allocation bytes and the refreshed local-memory plan. It checks move-only allocation ownership and verifies that the ledger returns to zero after RAII release.
 
 ## Current execution status
 
