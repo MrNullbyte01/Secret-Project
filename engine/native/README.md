@@ -15,12 +15,13 @@ This is the independently authored Windows graphics/host subsystem of NULL-VI. I
 - A guest GPU virtual-address map for D3D12 buffer resources. It translates guest addresses into host GPU virtual addresses with overflow, overlap, unmapped-range, and access-boundary checks while retaining backing resources.
 - A generation-tracked D3D12 descriptor heap arena with move-only RAII allocations, CPU/GPU handle calculation, exhaustion checks, slot reuse, and generation-checked writes for SRV, UAV, CBV, sampler, RTV and DSV descriptors. CBV alignment/size limits and cross-heap allocation misuse are rejected. Shader-visible CBV/SRV/UAV and sampler heaps are supported; RTV/DSV heaps are CPU-only.
 - A NULL-VI guest descriptor wire ABI (32-byte, versioned, little-endian) with strict parser validation, resource-ID registry, buffer-range checks, and translation into host D3D12 SRV/UAV descriptors. This is our own bridge format, not a reverse-engineered Xbox descriptor layout.
+- A host-side D3D12 residency manager for registered `ID3D12Pageable` objects. It uses the live DXGI local-memory budget, a configurable safety ceiling, priority/LRU eviction, and per-resource fence tracking so in-flight objects are not evicted.
 - DXC command-line HLSL-to-DXIL compilation and SHA-256 content-addressed shader cache using Windows CNG.
 - Diagnostic D3D12 root-signature and graphics Pipeline State Object creation.
 - Actual off-screen triangle draw, command-queue submission, fence synchronization and CPU readback validation.
 - Unit tests for memory policy and exhausted-budget behavior.
 
-The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. The guest GPU VA map currently supports buffer resources only; it is a translation primitive, not Xbox page-table or residency emulation. The descriptor arena allocates host D3D12 descriptor slots but does not yet decode Xbox descriptor formats or rewrite guest descriptor contents. The guest descriptor wire ABI is NULL-VI's own versioned buffer-view format and must not be mistaken for Xbox/XG descriptor bytes. The translator currently supports buffer SRV/UAV views only; texture, sampler, CBV, RTV/DSV guest formats and actual Xbox descriptor decoding remain future work. Aliasing barriers, residency paging, multiple heap pools, and budget-change notifications are still missing.
+The placed heap is a bounded baseline arena, not a complete Xbox memory manager. Callers must ensure GPU work using a resource has completed before releasing its allocation. The guest GPU VA map currently supports buffer resources only; it is a translation primitive, not Xbox page-table or residency emulation. The descriptor arena allocates host D3D12 descriptor slots but does not yet decode Xbox descriptor formats or rewrite guest descriptor contents. The guest descriptor wire ABI is NULL-VI's own versioned buffer-view format and must not be mistaken for Xbox/XG descriptor bytes. The translator currently supports buffer SRV/UAV views only; texture, sampler, CBV, RTV/DSV guest formats and actual Xbox descriptor decoding remain future work. The residency manager is a host-side coordinator for explicitly registered objects, not Xbox guest paging or page-table emulation. It uses synchronous `MakeResident`/`Evict`; the caller must mark GPU submissions with a fence, and this initial implementation conservatively tracks one queue fence per object at a time. Aliasing barriers, multi-queue fence sets, multiple heap pools, automatic budget-change notifications, and Xbox-specific paging semantics are still missing.
 
 ## Build and test (Windows 10/11, Visual Studio 2022)
 
@@ -38,6 +39,10 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\\engine\\native\\build\\Release\\nullvi-host.exe --descriptor-deferred-smoke
 ~~~
 
+
+### D3D12 residency manager
+
+`ResidencyManager` tracks registered `ID3D12Pageable` objects and their allocation sizes. `makeResident()` re-queries DXGI's local-memory budget, keeps the configured safety margin, and evicts lower-priority/older registered objects until the requested allocation can fit. `markUsed(id, fence, value)` records the latest queue fence; an object cannot be evicted until that fence completes. `--residency-smoke` creates a small default-heap buffer and checks that an in-flight object is protected, that it can be evicted after fence completion, and that it can be made resident again. The smoke test uses a CPU-signaled fence and is not a game workload. Callers must mark every GPU submission and must serialize fence changes between queues; the manager does not infer GPU use automatically.
 
 ### Guest GPU VA + fence-deferred resource retirement
 
