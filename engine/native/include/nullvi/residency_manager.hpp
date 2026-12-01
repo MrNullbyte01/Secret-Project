@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <vector>
 
 namespace nullvi {
 
@@ -47,11 +48,17 @@ public:
     ResidencyStats stats() const;
 
 private:
+    struct QueueUseFence {
+        Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+        std::uint64_t value{};
+    };
+
     struct Entry {
         Microsoft::WRL::ComPtr<ID3D12Pageable> pageable;
-        Microsoft::WRL::ComPtr<ID3D12Fence> lastUseFence;
+        // A pageable may be referenced by multiple independent D3D12 queues.
+        // Every queue timeline must complete before the object can be evicted.
+        std::vector<QueueUseFence> lastUseFences;
         std::uint64_t allocationBytes{};
-        std::uint64_t lastUseFenceValue{};
         std::uint64_t lastTouch{};
         std::uint32_t priority{};
         bool resident{};
