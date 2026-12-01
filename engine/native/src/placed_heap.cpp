@@ -94,7 +94,7 @@ void PlacedAllocation::retireAfter(ID3D12Fence* fence, std::uint64_t fenceValue)
     }
 
     PendingPlacedRelease pending{};
-    pending.resource = std::move(resource_);
+    pending.resource = resource_;
     pending.fence = fence;
     pending.fenceValue = fenceValue;
     pending.offset = offsetBytes_;
@@ -103,6 +103,7 @@ void PlacedAllocation::retireAfter(ID3D12Fence* fence, std::uint64_t fenceValue)
         std::lock_guard<std::mutex> lock(state_->mutex);
         state_->pendingReleases.push_back(std::move(pending));
     }
+    resource_.Reset();
     state_.reset();
     offsetBytes_ = 0;
     sizeBytes_ = 0;
@@ -268,7 +269,7 @@ std::size_t PlacedHeapArena::collectCompleted() {
     while (it != state_->pendingReleases.end()) {
         const UINT64 completed = it->fence->GetCompletedValue();
         // UINT64_MAX means device removal; do not recycle memory on an ambiguous completion state.
-        if (completed != UINT64_MAX && completed >= it->fenceValue) {
+        if (completed != std::numeric_limits<UINT64>::max() && completed >= it->fenceValue) {
             insertFreeRangeLocked(*state_, it->offset, it->size);
             it = state_->pendingReleases.erase(it);
             ++reclaimed;
