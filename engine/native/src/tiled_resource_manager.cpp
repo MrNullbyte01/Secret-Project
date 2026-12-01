@@ -320,6 +320,106 @@ std::uint64_t TiledResourceManager::unmapTile(
     return fenceValue;
 }
 
+void TiledResourceManager::copyTileFromBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t tileX, std::uint32_t tileY,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument("CopyTiles upload requires a command list and buffer.");
+    }
+    if ((bufferOffsetBytes % TileBytes) != 0) {
+        throw std::invalid_argument("CopyTiles buffer offset must be 64 KiB aligned.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    const auto mapping = entry.mappings.find(tileKey(tileX, tileY));
+    if (mapping == entry.mappings.end()) {
+        throw std::out_of_range("Cannot upload to a tiled texture coordinate that is not mapped.");
+    }
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        TileBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range("CopyTiles upload buffer does not contain a complete 64 KiB tile at the requested offset.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument("CopyTiles source buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = tileX;
+    coordinate.Y = tileY;
+    coordinate.Z = 0;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = 1;
+    region.UseBox = TRUE;
+    region.Width = 1;
+    region.Height = 1;
+    region.Depth = 1;
+
+    // The caller is responsible for COPY_SOURCE on the linear buffer and
+    // COPY_DEST on the reserved texture, including any resource barriers.
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
+}
+
+void TiledResourceManager::copyTileToBuffer(
+    ID3D12GraphicsCommandList* commandList, std::uint64_t textureId,
+    std::uint32_t tileX, std::uint32_t tileY,
+    ID3D12Resource* buffer, std::uint64_t bufferOffsetBytes) {
+    if (!commandList || !buffer) {
+        throw std::invalid_argument("CopyTiles readback requires a command list and buffer.");
+    }
+    if ((bufferOffsetBytes % TileBytes) != 0) {
+        throw std::invalid_argument("CopyTiles buffer offset must be 64 KiB aligned.");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    auto& entry = requireTextureLocked(textureId);
+    const auto mapping = entry.mappings.find(tileKey(tileX, tileY));
+    if (mapping == entry.mappings.end()) {
+        throw std::out_of_range("Cannot read back a tiled texture coordinate that is not mapped.");
+    }
+    const auto bufferDesc = buffer->GetDesc();
+    if (bufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        bufferOffsetBytes > bufferDesc.Width ||
+        TileBytes > bufferDesc.Width - bufferOffsetBytes) {
+        throw std::out_of_range("CopyTiles readback buffer does not contain a complete 64 KiB tile at the requested offset.");
+    }
+    if (buffer == entry.resource.Get()) {
+        throw std::invalid_argument("CopyTiles destination buffer cannot be the tiled texture itself.");
+    }
+
+    D3D12_TILED_RESOURCE_COORDINATE coordinate{};
+    coordinate.X = tileX;
+    coordinate.Y = tileY;
+    coordinate.Z = 0;
+    coordinate.Subresource = 0;
+    D3D12_TILE_REGION_SIZE region{};
+    region.NumTiles = 1;
+    region.UseBox = TRUE;
+    region.Width = 1;
+    region.Height = 1;
+    region.Depth = 1;
+
+    // The caller is responsible for COPY_SOURCE on the reserved texture and
+    // COPY_DEST on the linear buffer, including any resource barriers.
+    commandList->CopyTiles(
+        entry.resource.Get(), &coordinate, &region, buffer, bufferOffsetBytes,
+        D3D12_TILE_COPY_FLAG_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER);
+}
+
+std::uint64_t TiledResourceManager::signalQueueWork() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ensureHealthyLocked();
+    return signalQueueLocked();
+}
+
 std::uint64_t TiledResourceManager::destroyTexture(std::uint64_t textureId) {
     std::lock_guard<std::mutex> lock(mutex_);
     ensureHealthyLocked();
