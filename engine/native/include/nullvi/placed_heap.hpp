@@ -75,6 +75,16 @@ public:
                                        DXGI_FORMAT format,
                                        D3D12_RESOURCE_STATES initialState,
                                        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
+    PlacedAllocation allocateTexture2DArray(
+        std::uint32_t width, std::uint32_t height,
+        std::uint16_t arraySize, std::uint16_t mipLevels,
+        DXGI_FORMAT format, D3D12_RESOURCE_STATES initialState,
+        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
+    PlacedAllocation allocateTexture3D(
+        std::uint32_t width, std::uint32_t height,
+        std::uint16_t depth, std::uint16_t mipLevels,
+        DXGI_FORMAT format, D3D12_RESOURCE_STATES initialState,
+        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
 
     // Borrowed pointer to the arena's backing pageable heap; valid while the arena lives.
     ID3D12Heap* pageableHeap();
