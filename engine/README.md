@@ -52,7 +52,7 @@ A larger page file may increase Windows commit limit but does not create physica
 
 ## Current scope
 
-**Implemented:** native DXGI/D3D12 host bootstrap, adapter and VRAM telemetry, shader model/mesh shader capability queries, low-memory budget policy, HLSL-to-DXIL compiler/cache, diagnostic D3D12 graphics PSO creation, an off-screen draw/fence/readback test, Rust supervisor, upstream runtime build integration, memory CSV telemetry and shader/pipeline preparation commands.
+**Implemented:** unified GPU command context (queue + resource-state tracker), fence-linked residency marks and a native queue smoke command.  native DXGI/D3D12 host bootstrap, adapter and VRAM telemetry, shader model/mesh shader capability queries, low-memory budget policy, HLSL-to-DXIL compiler/cache, diagnostic D3D12 graphics PSO creation, an off-screen draw/fence/readback test, Rust supervisor, upstream runtime build integration, memory CSV telemetry and shader/pipeline preparation commands.
 
 **Still required for a standalone clean-room Xbox emulator:** Xbox kernel/GDK import compatibility, title image loading, Xbox GPU virtual-address/resource virtualization, proprietary Xbox/RDNA2 shader decoding and translation, command-list/descriptor/fence semantics, audio/input/storage/platform services, and full title-level compatibility validation.
 
