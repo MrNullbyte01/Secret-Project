@@ -477,7 +477,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("NVC1 CopyBuffer GPU readback did not match the uploaded source bytes.");
 
             std::cout << "NVC1 CopyBuffer command -> D3D12 CopyBufferRegion -> GPU readback: "
-                      << CopyBytes << " bytes verified\\n";
+                      << CopyBytes << " bytes verified\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
