@@ -357,6 +357,27 @@ std::uint64_t runTextureMipSubresourceSmoke(
             throw std::runtime_error(
                 "NVC1 accepted a subresource barrier beyond the texture mip count.");
         }
+
+        const std::vector<Nvc1Packet> invalidAfterValidBarrier{
+            {GuestCommandOpcode::BarrierSubresource, TextureResourceId,
+             0, D3D12_RESOURCE_STATE_COMMON,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0},
+            {GuestCommandOpcode::Dispatch, FirstPipelineId + 1,
+             (BaseWidth / 2) / ThreadGroupSize,
+             (BaseHeight / 2) / ThreadGroupSize, 1, 0}};
+        bool rejectedWholeStream = false;
+        try {
+            processor.record(
+                makeStream(invalidAfterValidBarrier), commands.Get(), states);
+        } catch (const std::invalid_argument&) {
+            rejectedWholeStream = true;
+        }
+        if (!rejectedWholeStream ||
+            states.state(texture.Get(), 0) != D3D12_RESOURCE_STATE_COMMON ||
+            states.state(texture.Get(), 1) != D3D12_RESOURCE_STATE_COMMON) {
+            throw std::runtime_error(
+                "NVC1 partially applied a valid mip barrier before rejecting a later invalid dispatch.");
+        }
     }
 
     std::vector<Nvc1Packet> transitionToUav;
