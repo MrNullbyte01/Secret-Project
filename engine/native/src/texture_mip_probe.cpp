@@ -650,6 +650,38 @@ std::uint64_t runTexture2DArraySubresourceSmoke(
             "Texture2DArray SRV accepted an out-of-range slice range or consumed a slot.");
     }
 
+    // Exercise the mixed table path with a Texture2DArray SRV followed by
+    // a Texture2DArray UAV. Both entries must be translated atomically.
+    auto mixedArrayWires = std::array{
+        srvWire,
+        wires[0],
+    };
+    DescriptorHeapArena mixedArrayHeap(
+        device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
+    auto invalidMixedArrayWires = mixedArrayWires;
+    writeWire32(invalidMixedArrayWires[1], 24, ArraySliceCount);
+    bool rejectedMixedArrayRange = false;
+    try {
+        (void)guestDescriptors.createTexture2DViewTable(
+            invalidMixedArrayWires, mixedArrayHeap);
+    } catch (const std::out_of_range&) {
+        rejectedMixedArrayRange = true;
+    }
+    if (!rejectedMixedArrayRange || mixedArrayHeap.liveCount() != 0 ||
+        mixedArrayHeap.freeCount() != 2) {
+        throw std::runtime_error(
+            "Mixed Texture2DArray view table accepted an invalid slice or consumed descriptors.");
+    }
+    auto mixedArrayViews = guestDescriptors.createTexture2DViewTable(
+        mixedArrayWires, mixedArrayHeap);
+    if (mixedArrayViews.size() != 2 ||
+        !mixedArrayViews[0].hasRetainedResource() ||
+        !mixedArrayViews[1].hasRetainedResource() ||
+        mixedArrayViews[1].handle().index != mixedArrayViews[0].handle().index + 1) {
+        throw std::runtime_error(
+            "Mixed Texture2DArray SRV/UAV table did not create two retained contiguous views.");
+    }
+
     GuestCommandProcessor processor;
     processor.registerResource(ArrayResourceId, texture.Get());
     ResourceStateTracker states;
