@@ -111,6 +111,10 @@ bool ResidencyManager::evictLocked(Entry& entry) {
     const HRESULT hr = device_->Evict(1, &object);
     if (FAILED(hr)) fail("ID3D12Device::Evict", hr);
     entry.resident = false;
+    // All tracked queue fences are complete at this point. Drop their COM
+    // references so resources reused across many residency cycles do not
+    // accumulate fence objects from queues that are no longer active.
+    entry.lastUseFences.clear();
     return true;
 }
 
