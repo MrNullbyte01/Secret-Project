@@ -32,12 +32,13 @@ MemoryPlan makeMemoryPlan(const GpuMemorySnapshot& s) noexcept {
     // lazily and release resources when the DXGI budget changes.
     const auto upload = std::min(256ull * MiB, mulDiv(usable, 15, 100));
     const auto transient = std::min(384ull * MiB, mulDiv(usable, 20, 100));
-    const auto committed = std::min(usable, upload + transient);
+    const auto safetyReserve = available > usable
+        ? available - usable : 0ull;
     return MemoryPlan{
         usable,
         upload,
         transient,
-        budget > committed ? budget - committed : 0ull
+        safetyReserve
     };
 }
 bool fitsAllocationBudget(std::uint64_t liveBytes,
