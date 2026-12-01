@@ -52,6 +52,7 @@ void returnRange(const std::shared_ptr<PlacedHeapState>& state,
     std::lock_guard<std::mutex> lock(state->mutex);
     insertFreeRangeLocked(*state, offset, size);
 }
+}
 
 PlacedAllocation::PlacedAllocation(
     Microsoft::WRL::ComPtr<ID3D12Resource> resource,
