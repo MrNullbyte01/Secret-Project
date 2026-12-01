@@ -206,8 +206,18 @@ std::vector<DescriptorAllocation> DescriptorHeapArena::allocateContiguous(
         gpuStart = state_->heap->GetGPUDescriptorHandleForHeapStart();
     }
 
-    // Construct all RAII owners before mutating the free list. Capacity is reserved,
-    // and DescriptorAllocation's move constructor is noexcept.
+    const auto rangeEnd = static_cast<std::uint64_t>(firstIndex) + count;
+    const auto newFreeEnd = std::remove_if(
+        state_->freeSlots.begin(), state_->freeSlots.end(),
+        [firstIndex, rangeEnd](std::uint32_t slot) {
+            return slot >= firstIndex &&
+                static_cast<std::uint64_t>(slot) < rangeEnd;
+        });
+    state_->freeSlots.erase(newFreeEnd, state_->freeSlots.end());
+    state_->liveCount += count;
+
+    // Capacity was reserved before locking; the owner constructor and move are
+    // noexcept, so no allocation failure can strand the just-reserved slots.
     for (std::uint32_t offset = 0; offset < count; ++offset) {
         const auto index = firstIndex + offset;
         DescriptorHandle handle{};
@@ -224,20 +234,6 @@ std::vector<DescriptorAllocation> DescriptorHeapArena::allocateContiguous(
         DescriptorAllocation allocation(state_, handle);
         allocations.push_back(std::move(allocation));
     }
-
-    for (std::uint32_t offset = 0; offset < count; ++offset) {
-        const auto index = firstIndex + offset;
-        const auto freeSlot = std::find(
-            state_->freeSlots.begin(), state_->freeSlots.end(), index);
-        // The sorted snapshot was made under this same lock, so every selected
-        // index must still exist in the original free list.
-        if (freeSlot == state_->freeSlots.end()) {
-            throw std::logic_error(
-                "Descriptor free-list changed during contiguous allocation.");
-        }
-        state_->freeSlots.erase(freeSlot);
-    }
-    state_->liveCount += count;
     return allocations;
 }
 
