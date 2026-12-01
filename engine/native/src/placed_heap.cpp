@@ -262,6 +262,12 @@ PlacedAllocation PlacedHeapArena::allocate(
     throw std::runtime_error("NULL-VI placed heap is full or fragmented; allocation rejected.");
 }
 
+ID3D12Heap* PlacedHeapArena::pageableHeap() {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    ensureHeapLocked();
+    return state_->heap.Get();
+}
+
 std::size_t PlacedHeapArena::collectCompleted() {
     std::lock_guard<std::mutex> lock(state_->mutex);
     std::size_t reclaimed = 0;
