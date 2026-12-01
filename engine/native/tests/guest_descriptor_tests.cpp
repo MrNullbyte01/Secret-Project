@@ -64,6 +64,34 @@ int main() {
     require(decodedTexture.mostDetailedMip == 0, "texture most-detailed-mip mismatch");
     require(decodedTexture.mipLevels == 1, "texture mip count mismatch");
     require(decodedTexture.planeSlice == 0, "texture plane slice mismatch");
+    require(decodedTexture.dimension == nullvi::GuestTextureViewDimension::Texture2D &&
+            decodedTexture.firstArraySlice == 0 && decodedTexture.arraySize == 1,
+            "non-array Texture2D dimension metadata mismatch");
+
+    // Texture2DArray uses the final two words for first slice and slice count.
+    auto arrayTexture = goodTexture;
+    arrayTexture[7] = static_cast<std::byte>(
+        static_cast<std::uint8_t>(nullvi::GuestTextureViewDimension::Texture2DArray));
+    put32(arrayTexture, 16, 1);
+    put32(arrayTexture, 20, 2);
+    put32(arrayTexture, 24, 3);
+    put32(arrayTexture, 28, 4);
+    const auto decodedArray =
+        nullvi::decodeGuestTexture2DDescriptor(arrayTexture);
+    require(decodedArray.dimension ==
+                nullvi::GuestTextureViewDimension::Texture2DArray &&
+            decodedArray.firstArraySlice == 3 && decodedArray.arraySize == 4 &&
+            decodedArray.mostDetailedMip == 1 && decodedArray.mipLevels == 2 &&
+            decodedArray.planeSlice == 0,
+            "Texture2DArray descriptor fields were not decoded");
+
+    auto invalidArray = arrayTexture;
+    put32(invalidArray, 28, 0);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(invalidArray); });
+    invalidArray = arrayTexture;
+    put32(invalidArray, 24, 0xfffffff0u);
+    put32(invalidArray, 28, 32);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(invalidArray); });
 
     // A non-zero SRV mip window is valid at the wire-parser layer; the
     // registered resource's actual mip count is checked by the translator.
