@@ -136,3 +136,8 @@ These are separate engineering milestones. The current compatibility path remain
 ### Məhdud vaxtlı queue fence gözləməsi
 
 `GpuQueue::wait(value, timeoutMs)` standart olaraq maksimum 30 saniyə gözləyir; istəyə görə `INFINITE` verilə bilər. Hər event siqnalından sonra faktiki fence dəyərini yenidən yoxlayır və lazım gələrsə event qeydiyyatını təzələyir. Bu, əvvəlki timeout-dan sonra gecikmiş auto-reset event siqnalının növbəti fence tamamlanması kimi səhv qəbul edilməsinin qarşısını alır. Funksiya yalnız tələb olunan fence dəyəri tamamlandıqda qayıdır; timeout, device removal və ya Win32 xətasında exception verir.
+
+
+### Command-context-bound descriptor retirement
+
+`GpuCommandContext::retireDescriptor(allocation, fenceValue)` accepts only a non-zero fence value already submitted by that context, then forwards the context's own queue fence to the descriptor allocation's deferred-release path. This prevents accidentally pairing a descriptor with an unrelated queue timeline. The `--queue-smoke` probe now checks that an unsubmitted fence is rejected without consuming the allocation, that a valid submission keeps the descriptor slot live while pending, and that the slot is reclaimed only after the submitted fence completes. This is a host-side lifecycle test; it does not model Xbox descriptor packets or guest queue semantics.
