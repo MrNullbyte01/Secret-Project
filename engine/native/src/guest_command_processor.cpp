@@ -40,6 +40,8 @@ GuestComputeDescriptorDimension reflectedDimension(const std::string& dimension)
         return GuestComputeDescriptorDimension::Texture2D;
     if (normalized == "2darray" || normalized == "texture2darray")
         return GuestComputeDescriptorDimension::Texture2DArray;
+    if (normalized == "3d" || normalized == "texture3d")
+        return GuestComputeDescriptorDimension::Texture3D;
     throw std::invalid_argument(
         "DXC reflection contains a resource dimension unsupported by the NVC1 descriptor ABI.");
 }
@@ -355,10 +357,13 @@ void GuestCommandProcessor::registerComputePipeline(
             descriptor.dimension == GuestComputeDescriptorDimension::Texture2D;
         const bool texture2DArray =
             descriptor.dimension == GuestComputeDescriptorDimension::Texture2DArray;
-        const bool textureBinding = texture2D || texture2DArray;
-        const auto expectedHostDimension = textureBinding
-            ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
-            : D3D12_RESOURCE_DIMENSION_BUFFER;
+        const bool texture3D =
+            descriptor.dimension == GuestComputeDescriptorDimension::Texture3D;
+        const bool textureBinding = texture2D || texture2DArray || texture3D;
+        const auto expectedHostDimension = texture3D
+            ? D3D12_RESOURCE_DIMENSION_TEXTURE3D
+            : (textureBinding ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                              : D3D12_RESOURCE_DIMENSION_BUFFER);
         if (hostDesc.Dimension != expectedHostDimension) {
             throw std::invalid_argument(
                 "NVC1 descriptor dimension does not match the registered host resource.");
@@ -382,15 +387,41 @@ void GuestCommandProcessor::registerComputePipeline(
                     "NVC1 texture binding mip range or plane slice exceeds the supported resource layout.");
             }
             if (texture2D) {
-                if (descriptor.firstArraySlice != 0 || descriptor.arraySize != 1) {
+                if (descriptor.firstArraySlice != 0 || descriptor.arraySize != 1 ||
+                    descriptor.firstWSlice != 0 || descriptor.wSize != 0) {
                     throw std::invalid_argument(
                         "Non-array Texture2D binding must select the implicit single slice.");
                 }
-            } else if (descriptor.arraySize == 0 ||
-                       descriptor.firstArraySlice >= hostDesc.DepthOrArraySize ||
-                       descriptor.arraySize > hostDesc.DepthOrArraySize - descriptor.firstArraySlice) {
-                throw std::out_of_range(
-                    "NVC1 Texture2DArray slice range exceeds the registered host texture.");
+            } else if (texture2DArray) {
+                if (descriptor.arraySize == 0 ||
+                    descriptor.firstArraySlice >= hostDesc.DepthOrArraySize ||
+                    descriptor.arraySize > hostDesc.DepthOrArraySize - descriptor.firstArraySlice ||
+                    descriptor.firstWSlice != 0 || descriptor.wSize != 0) {
+                    throw std::out_of_range(
+                        "NVC1 Texture2DArray slice range or W-slice metadata is invalid.");
+                }
+            } else {
+                // Texture3D depth is mip-dependent W extent, never an array-slice count.
+                if (descriptor.firstArraySlice != 0 || descriptor.arraySize != 1) {
+                    throw std::invalid_argument(
+                        "Texture3D bindings must not carry 2D array-slice metadata.");
+                }
+                if (descriptor.kind == GuestComputeAccessKind::ShaderRead) {
+                    if (descriptor.firstWSlice != 0 || descriptor.wSize != 0) {
+                        throw std::invalid_argument(
+                            "Texture3D SRV currently exposes the full W extent and reserves W-slice metadata.");
+                    }
+                } else {
+                    const UINT mipDepth = std::max<UINT>(
+                        1u, static_cast<UINT>(hostDesc.DepthOrArraySize) >>
+                            std::min<UINT>(descriptor.mostDetailedMip, 31u));
+                    if (descriptor.wSize == 0 ||
+                        descriptor.firstWSlice >= mipDepth ||
+                        descriptor.wSize > mipDepth - descriptor.firstWSlice) {
+                        throw std::out_of_range(
+                            "Texture3D UAV W-slice range exceeds the selected mip depth.");
+                    }
+                }
             }
             if (descriptor.kind == GuestComputeAccessKind::UnorderedWrite &&
                 descriptor.mipLevels != 1) {
@@ -399,9 +430,10 @@ void GuestCommandProcessor::registerComputePipeline(
             }
         } else if (descriptor.mostDetailedMip != 0 ||
                    descriptor.mipLevels != 1 || descriptor.planeSlice != 0 ||
-                   descriptor.firstArraySlice != 0 || descriptor.arraySize != 1) {
+                   descriptor.firstArraySlice != 0 || descriptor.arraySize != 1 ||
+                   descriptor.firstWSlice != 0 || descriptor.wSize != 0) {
             throw std::invalid_argument(
-                "NVC1 buffer descriptors must use canonical mip and array metadata.");
+                "NVC1 buffer descriptors must use canonical mip, array and W-slice metadata.");
         }
         if (textureBinding) {
             if (descriptor.wireFormat == static_cast<std::uint32_t>(DXGI_FORMAT_UNKNOWN) ||
