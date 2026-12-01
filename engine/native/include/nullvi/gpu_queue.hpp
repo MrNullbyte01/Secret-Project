@@ -27,6 +27,8 @@ public:
     std::uint64_t signal();
     void wait(std::uint64_t fenceValue, std::uint32_t timeoutMs = 30000);
     std::uint64_t completedValue() const;
+    // Highest fence value successfully submitted to this queue, or zero if idle.
+    std::uint64_t lastSubmittedValue() const;
     bool isComplete(std::uint64_t fenceValue) const;
     bool isSubmitted(std::uint64_t fenceValue) const;
     ID3D12CommandQueue* queue() const noexcept { return queue_.Get(); }
