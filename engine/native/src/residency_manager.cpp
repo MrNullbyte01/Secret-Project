@@ -12,6 +12,13 @@ namespace {
     throw std::runtime_error(std::string(operation) + " failed (HRESULT " +
         std::to_string(static_cast<unsigned long>(hr)) + ")");
 }
+
+std::uint64_t saturatingAdd(
+    std::uint64_t left, std::uint64_t right) noexcept {
+    return right > std::numeric_limits<std::uint64_t>::max() - left
+        ? std::numeric_limits<std::uint64_t>::max()
+        : left + right;
+}
 }
 
 ResidencyManager::ResidencyManager(ID3D12Device* device, IDXGIAdapter3* adapter,
@@ -125,9 +132,8 @@ std::uint64_t ResidencyManager::residentBytesLocked() const noexcept {
     std::uint64_t total = 0;
     for (const auto& [id, entry] : entries_) {
         (void)id;
-        if (entry.resident &&
-            entry.allocationBytes <= std::numeric_limits<std::uint64_t>::max() - total) {
-            total += entry.allocationBytes;
+        if (entry.resident) {
+            total = saturatingAdd(total, entry.allocationBytes);
         }
     }
     return total;
@@ -248,10 +254,12 @@ ResidencyStats ResidencyManager::stats() const {
     result.safeBudgetBytes = percentage(memory.Budget, safeBudgetPercent_);
     for (const auto& [id, entry] : entries_) {
         (void)id;
-        result.trackedBytes += entry.allocationBytes;
+        result.trackedBytes =
+            saturatingAdd(result.trackedBytes, entry.allocationBytes);
         if (entry.resident) {
             ++result.residentCount;
-            result.residentBytes += entry.allocationBytes;
+            result.residentBytes =
+                saturatingAdd(result.residentBytes, entry.allocationBytes);
         }
     }
     return result;
