@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nullvi/guest_command_stream.hpp"
+#include "nullvi/gpu_va_space.hpp"
 #include "nullvi/resource_state_tracker.hpp"
 
 #include <cstdint>
@@ -23,6 +24,17 @@ public:
     void registerResource(std::uint32_t guestResourceId,
                           ID3D12Resource* hostResource);
     bool unregisterResource(std::uint32_t guestResourceId) noexcept;
+
+    // Guest buffer address ranges are explicitly mapped to registered host buffers.
+    // A resource cannot be unregistered while any guest VA mapping still references it.
+    void mapGuestBufferAddress(std::uint32_t guestResourceId,
+                               std::uint64_t guestBase,
+                               std::uint64_t resourceOffset,
+                               std::uint64_t sizeBytes);
+    bool unmapGuestBufferAddress(std::uint64_t guestBase) noexcept;
+    GpuVaTranslation resolveGuestAddress(std::uint64_t guestAddress,
+                                         std::uint64_t accessBytes) const;
+    std::size_t guestAddressMappingCount() const noexcept;
 
     // NVC1 dispatch assumes root parameter 0 is one descriptor table.
     // The shader-visible CBV/SRV/UAV heap and descriptor table are retained.
@@ -48,6 +60,7 @@ private:
     std::unordered_map<std::uint32_t,
                        Microsoft::WRL::ComPtr<ID3D12Resource>> resources_;
     std::unordered_map<std::uint32_t, GuestComputePipelineBinding> pipelines_;
+    GpuVirtualAddressSpace guestAddressSpace_;
 };
 
 } // namespace nullvi
