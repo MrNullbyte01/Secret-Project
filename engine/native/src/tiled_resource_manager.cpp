@@ -43,10 +43,6 @@ TiledResourceManager::TiledResourceManager(
         throw std::runtime_error("Selected adapter does not support D3D12 tiled resources Tier 1 or newer.");
     }
 
-    if (physicalTileCapacity >
-        std::numeric_limits<std::uint64_t>::max() / TileBytes) {
-        throw std::overflow_error("Tiled resource heap byte size overflows 64-bit arithmetic.");
-    }
     const std::uint64_t heapBytes =
         static_cast<std::uint64_t>(physicalTileCapacity) * TileBytes;
 
@@ -135,7 +131,8 @@ TiledTextureInfo TiledResourceManager::createTexture2D(
     std::uint64_t id, std::uint64_t width, std::uint32_t height,
     DXGI_FORMAT format) {
     if (id == 0 || width == 0 || height == 0 || format == DXGI_FORMAT_UNKNOWN ||
-        width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
+        width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
         throw std::invalid_argument("Tiled texture ID, dimensions and format must be valid.");
     }
 
