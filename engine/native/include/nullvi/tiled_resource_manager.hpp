@@ -63,6 +63,22 @@ public:
     std::uint64_t unmapTile(std::uint64_t textureId,
                             std::uint32_t tileX, std::uint32_t tileY);
 
+    // The command list must use COPY_DEST for upload and COPY_SOURCE for readback
+    // on the tiled resource. The buffer must have the matching copy state.
+    // BufferStartOffsetInBytes must be 64 KiB aligned and cover one full tile.
+    void copyTileFromBuffer(ID3D12GraphicsCommandList* commandList,
+                            std::uint64_t textureId, std::uint32_t tileX,
+                            std::uint32_t tileY, ID3D12Resource* buffer,
+                            std::uint64_t bufferOffsetBytes);
+    void copyTileToBuffer(ID3D12GraphicsCommandList* commandList,
+                          std::uint64_t textureId, std::uint32_t tileX,
+                          std::uint32_t tileY, ID3D12Resource* buffer,
+                          std::uint64_t bufferOffsetBytes);
+
+    // Signal after command lists submitted to this same queue; the resulting
+    // value can be passed to waitForFence() or mark the pageable heap as used.
+    std::uint64_t signalQueueWork();
+
     // Removes all remaining tile mappings, then retires the texture object after
     // the queue fence. New submissions using the texture must stop before this call.
     std::uint64_t destroyTexture(std::uint64_t textureId);
