@@ -277,7 +277,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Residency manager failed final completed-fence heap eviction.");
             }
             residency.unregisterPageable(1);
-            std::cout << "D3D12 placed-heap MakeResident/Evict + fence-safe LRU tracking: OK\\n";
+            std::cout << "D3D12 placed-heap MakeResident/Evict + fence-safe LRU tracking: OK\n";
         } else if (vaDeferredMode) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             auto allocation = arena.allocateBuffer(
