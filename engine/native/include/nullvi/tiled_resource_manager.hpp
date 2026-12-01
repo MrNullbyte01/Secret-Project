@@ -95,6 +95,16 @@ public:
     std::uint64_t unmapTile3D(std::uint64_t textureId,
                               std::uint32_t tileX, std::uint32_t tileY,
                               std::uint32_t tileZ);
+    // Map/unmap a 3D box in X-major, then Y, then Z tile order. Returned
+    // physical slot indices use the same order.
+    TileBatchMappingResult mapTileBox3D(
+        std::uint64_t textureId, std::uint32_t startX,
+        std::uint32_t startY, std::uint32_t startZ,
+        std::uint32_t width, std::uint32_t height, std::uint32_t depth);
+    std::uint64_t unmapTileBox3D(
+        std::uint64_t textureId, std::uint32_t startX,
+        std::uint32_t startY, std::uint32_t startZ,
+        std::uint32_t width, std::uint32_t height, std::uint32_t depth);
 
     // Map/unmap a rectangular tile region with one UpdateTileMappings call.
     // Physical slots may be non-contiguous; the result lists them in row-major order.
