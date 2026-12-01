@@ -828,6 +828,57 @@ int main(int argc, char** argv) {
             }
             (void)tiled.collectCompleted();
 
+            if (info.tilesDeep > 1) {
+                // Exercise the global eviction path with two logical tiles
+                // that share XY but occupy different Z coordinates.
+                const auto globalZ0 =
+                    tiled.mapTile3D(TextureId, 0, 0, 0);
+                const auto globalZ1 =
+                    tiled.mapTile3D(TextureId, 0, 0, 1);
+                if (globalZ0.physicalTile == globalZ1.physicalTile) {
+                    throw std::runtime_error(
+                        "Global LRU test mapped two Z coordinates to the same physical tile.");
+                }
+                tiled.setTile3DPriority(TextureId, 0, 0, 0, 2);
+                tiled.setTile3DPriority(TextureId, 0, 0, 1, 2);
+                if (!tiled.waitForFence(globalZ1.mappingFenceValue, 30000)) {
+                    throw std::runtime_error(
+                        "Timed out waiting for Texture3D global LRU test mappings.");
+                }
+                tiled.markTile3DUsed(
+                    TextureId, 0, 0, 0, globalZ1.mappingFenceValue);
+                tiled.markTile3DUsed(
+                    TextureId, 0, 0, 1, globalZ1.mappingFenceValue);
+                const auto globalEviction =
+                    tiled.evictLeastRecentlyUsed(1, 2);
+                if (globalEviction.tilesEvicted != 1 ||
+                    !tiled.waitForFence(
+                        globalEviction.mappingFenceValue, 30000)) {
+                    throw std::runtime_error(
+                        "Global Texture3D LRU eviction did not retire exactly one XYZ tile.");
+                }
+                (void)tiled.collectCompleted();
+
+                bool globalZ0WasEvicted = false;
+                try {
+                    tiled.setTile3DPriority(TextureId, 0, 0, 0, 2);
+                } catch (const std::out_of_range&) {
+                    globalZ0WasEvicted = true;
+                }
+                if (!globalZ0WasEvicted) {
+                    throw std::runtime_error(
+                        "Global Texture3D LRU eviction removed the wrong Z coordinate.");
+                }
+                tiled.setTile3DPriority(TextureId, 0, 0, 1, 2);
+                const auto globalZ1Unmap =
+                    tiled.unmapTile3D(TextureId, 0, 0, 1);
+                if (!tiled.waitForFence(globalZ1Unmap, 30000)) {
+                    throw std::runtime_error(
+                        "Timed out unmapping the retained global-LRU Z tile.");
+                }
+                (void)tiled.collectCompleted();
+            }
+
             const std::uint32_t boxWidth =
                 std::min<std::uint32_t>(2, info.tilesWide);
             const std::uint32_t boxHeight =
@@ -1054,7 +1105,7 @@ int main(int argc, char** argv) {
                       << "; tile grid " << info.tilesWide << "x"
                       << info.tilesHigh << "x" << info.tilesDeep
                       << "; " << info.totalTiles
-                      << " logical tiles; XYZ mapping, CopyTiles, LRU eviction and batched box copy: OK\n";
+                      << " logical tiles; XYZ map/copy, local+global LRU, and batched boxes: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
