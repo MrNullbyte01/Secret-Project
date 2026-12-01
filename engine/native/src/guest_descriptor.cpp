@@ -139,22 +139,41 @@ GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
         throw std::invalid_argument("Guest texture descriptor version is unsupported.");
     }
     const auto kindValue = std::to_integer<std::uint8_t>(bytes[6]);
+    const auto dimensionValue = std::to_integer<std::uint8_t>(bytes[7]);
     if ((kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::SrvTexture2D) &&
          kindValue != static_cast<std::uint8_t>(GuestDescriptorKind::UavTexture2D)) ||
-        std::to_integer<std::uint8_t>(bytes[7]) != 2) {
-        throw std::invalid_argument("Guest texture descriptor must be an SRV or UAV 2D texture.");
-    }
-    if (readU32(bytes, 28) != 0) {
-        throw std::invalid_argument("Guest texture descriptor reserved field must be zero.");
+        (dimensionValue != static_cast<std::uint8_t>(GuestTextureViewDimension::Texture2D) &&
+         dimensionValue != static_cast<std::uint8_t>(GuestTextureViewDimension::Texture2DArray))) {
+        throw std::invalid_argument(
+            "Guest texture descriptor must be a supported Texture2D or Texture2DArray SRV/UAV.");
     }
 
     GuestTexture2DDescriptor result{};
     result.kind = static_cast<GuestDescriptorKind>(kindValue);
+    result.dimension = static_cast<GuestTextureViewDimension>(dimensionValue);
     result.format = static_cast<DXGI_FORMAT>(readU32(bytes, 8));
     result.resourceId = readU32(bytes, 12);
     result.mostDetailedMip = readU32(bytes, 16);
     result.mipLevels = readU32(bytes, 20);
-    result.planeSlice = readU32(bytes, 24);
+    if (result.dimension == GuestTextureViewDimension::Texture2D) {
+        result.planeSlice = readU32(bytes, 24);
+        result.firstArraySlice = 0;
+        result.arraySize = 1;
+        if (readU32(bytes, 28) != 0) {
+            throw std::invalid_argument(
+                "Guest Texture2D descriptor reserved field must be zero.");
+        }
+    } else {
+        // Array view uses the final two words for FirstArraySlice and ArraySize.
+        // Multi-plane Texture2DArray views remain intentionally unsupported.
+        result.planeSlice = 0;
+        result.firstArraySlice = readU32(bytes, 24);
+        result.arraySize = readU32(bytes, 28);
+        if (result.arraySize == 0) {
+            throw std::invalid_argument(
+                "Guest Texture2DArray descriptor array size must be non-zero.");
+        }
+    }
 
     if (result.resourceId == 0 || result.format == DXGI_FORMAT_UNKNOWN ||
         result.mipLevels == 0) {
@@ -162,6 +181,11 @@ GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
     }
     if (result.planeSlice != 0) {
         throw std::invalid_argument("Guest texture descriptor currently supports plane slice zero only.");
+    }
+    if (result.dimension == GuestTextureViewDimension::Texture2D &&
+        (result.firstArraySlice != 0 || result.arraySize != 1)) {
+        throw std::invalid_argument(
+            "Non-array Texture2D descriptors must select the implicit single slice.");
     }
     if (result.kind == GuestDescriptorKind::UavTexture2D && result.mipLevels != 1) {
         throw std::invalid_argument("A Texture2D UAV selects exactly one mip level.");
@@ -202,10 +226,10 @@ void GuestDescriptorTable::registerTexture2D(
     }
     const auto desc = resource->GetDesc();
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
-        desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 ||
+        desc.DepthOrArraySize == 0 || desc.SampleDesc.Count != 1 ||
         desc.MipLevels == 0 || desc.Format == DXGI_FORMAT_UNKNOWN) {
         throw std::invalid_argument(
-            "Guest texture registry currently supports single-slice, non-MSAA 2D textures only.");
+            "Guest texture registry requires a non-MSAA typed 2D texture or 2D array.");
     }
 
     ResourceEntry entry{};
