@@ -652,7 +652,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Tiled-resource heap could not be evicted and made resident again.");
             }
             tileResidency.unregisterPageable(9001);
-            std::cout << "D3D12 reserved 2D texture, batched 64 KiB tile mapping, single/batch CopyTiles round-trip, deferred unmap and tile-slot reuse: OK\n";
+            std::cout << "D3D12 reserved 2D texture, batched 64 KiB mapping, CopyTiles round-trip, fence-safe priority/LRU eviction, deferred unmap and tile-slot reuse: OK\n";
         } else if (residencyMode) {
             constexpr std::uint64_t MiBBytes = 1024ull * 1024ull;
             constexpr std::uint64_t HeapBytes = 8ull * MiBBytes;
