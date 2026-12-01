@@ -10,6 +10,7 @@ add_library(nullvi_core
   src/memory_policy.cpp
   src/resource_allocator.cpp
   src/placed_heap.cpp
+  src/residency_manager.cpp
   src/gpu_va_space.cpp
   src/descriptor_heap.cpp
   src/guest_descriptor.cpp
