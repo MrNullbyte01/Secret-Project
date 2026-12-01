@@ -92,11 +92,16 @@ int main() {
     expectReject([&]{(void)parseGuestCommandStream(bad);},"reserved field");
     bad=valid; put32(bad,packet(4)+4,0); put32(bad,packet(4)+8,0);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"zero VA-copy source");
+    bad=valid; put32(bad,packet(4)+12,0); put32(bad,packet(4)+16,0);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"zero VA-copy destination");
     bad=valid; put32(bad,packet(4)+20,0);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"zero VA-copy size");
     bad=valid; put32(bad,packet(4)+4,0xfffffff0u);
     put32(bad,packet(4)+8,0xffffffffu);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"VA-copy source overflow");
+    bad=valid; put32(bad,packet(4)+12,0xfffffff0u);
+    put32(bad,packet(4)+16,0xffffffffu);
+    expectReject([&]{(void)parseGuestCommandStream(bad);},"VA-copy destination overflow");
     bad=valid; bad.pop_back();
     expectReject([&]{(void)parseGuestCommandStream(bad);},"truncated packet");
     bad=valid; bad.push_back(std::byte{0});
