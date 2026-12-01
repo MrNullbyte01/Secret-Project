@@ -2019,31 +2019,43 @@ int main(int argc, char** argv) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             auto allocation = arena.allocateBuffer(
                 2ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
-            Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+            nullvi::GpuCommandContext context;
+            context.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+
+            // Gate the queue so the retirement fence cannot complete until
+            // after the deferred-release assertions have been checked.
+            Microsoft::WRL::ComPtr<ID3D12Fence> gate;
             HRESULT hr = gpu.device()->CreateFence(
-                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate));
             if (FAILED(hr)) {
                 throw std::runtime_error("CreateFence failed in deferred-release smoke test.");
             }
+            hr = context.queue().queue()->Wait(gate.Get(), 1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("Queue Wait failed in deferred-release smoke test.");
+            }
+            const auto fenceValue = context.queue().signal();
             const auto capacity = arena.capacityBytes();
             const auto allocated = arena.liveBytes();
-            allocation.retireAfter(fence.Get(), 5);
+            context.retirePlacedAllocation(std::move(allocation), fenceValue);
             if (arena.pendingReleaseCount() != 1 ||
                 arena.liveBytes() != allocated ||
                 arena.collectCompleted() != 0) {
-                throw std::runtime_error("Deferred allocation was reclaimed before its fence completed.");
+                throw std::runtime_error("Deferred allocation was reclaimed before its queue fence completed.");
             }
-            hr = fence->Signal(5);
+
+            hr = gate->Signal(1);
             if (FAILED(hr)) {
-                throw std::runtime_error("ID3D12Fence::Signal failed in deferred-release smoke test.");
+                throw std::runtime_error("CPU fence signal failed in deferred-release smoke test.");
             }
+            context.wait(fenceValue);
             if (arena.collectCompleted() != 1 ||
                 arena.pendingReleaseCount() != 0 ||
                 arena.liveBytes() != 0 ||
                 arena.freeBytes() != capacity) {
                 throw std::runtime_error("Completed deferred allocation was not reclaimed correctly.");
             }
-            std::cout << "Fence-deferred placed-resource release and range reclamation: OK\n";
+            std::cout << "Queue-fence-deferred placed-resource release and range reclamation: OK\n";
         } else if (guestDescriptorMode) {
             nullvi::PlacedHeapArena resourceArena(gpu.device(), gpu.adapter());
             auto backing = resourceArena.allocateBuffer(
