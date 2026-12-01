@@ -36,6 +36,29 @@ Microsoft DXC (DirectX Shader Compiler) PATH-də olmalıdır və ya NULLVI_DXC_P
 
 Render testi real D3D12 draw əmri göndərir, GPU fence-i gözləyir və readback texture-də clear olmayan pikselləri yoxlayır. Bu, öz shader və command submission zəncirimizin aktiv GPU-da işlədiyini yoxlayır; GTA VI render-i deyil və Xbox proprietary shader-lərini çevirmir.
 
+
+## D3D12 debug və GPU validation
+
+Host device yaradılmamışdan əvvəl Microsoft D3D12 Debug Layer-i aktiv edə bilər. Windows-da **Graphics Tools** optional feature quraşdır, sonra:
+
+~~~powershell
+$env:NULLVI_D3D12_DEBUG = "1"
+.\engine\native\build\Release\nullvi-host.exe --queue-smoke
+Remove-Item Env:NULLVI_D3D12_DEBUG
+~~~
+
+Daha dərin yoxlama üçün `NULLVI_GPU_VALIDATION=1` istifadə et. Bu parametr debug layer-i və synchronized command-queue validation-u da aktiv edir. CPU/GPU yükü xeyli artır; normal istifadə üçün deyil, bir diaqnostik run üçün nəzərdə tutulub:
+
+~~~powershell
+$env:NULLVI_GPU_VALIDATION = "1"
+.\engine\native\build\Release\nullvi-host.exe --nvc1-upload-ring-smoke
+Remove-Item Env:NULLVI_GPU_VALIDATION
+~~~
+
+Debug Layer aktiv olanda D3D12 InfoQueue corruption və error səviyyəli mesajlarda break təyin edir. Windows Graphics Tools mövcud deyilsə, proqram bunu açıq şəkildə bildirir.
+
+`--resource-smoke` əmri committed default/upload/transient allocation-ların canlı ölçülərini və yenilənmiş local-memory planını göstərir. Həmçinin move-only allocation ownership və RAII-dən sonra ledger-in sıfırlanmasını yoxlayır.
+
 ## Hazırkı icra vəziyyəti
 
 Native host oyun title loader-i deyil. NVC1 command stream resource mapping, command preflight, D3D12 copy/dispatch və queue-fence lifetime yoxlamaları üçün NULL-VI daxilində yaradılmış formatdır; Xbox packet decoder və ya oyunun uyğunluq sübutu deyil.
