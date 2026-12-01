@@ -125,8 +125,13 @@ std::uint64_t runBufferUavComputeSmoke(
         device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true);
     GuestDescriptorTable guestDescriptors;
     guestDescriptors.registerBuffer(BufferResourceId, output.Get());
+    constexpr std::uint64_t GuestOutputBase = 0x400000000ull;
+    GpuVirtualAddressSpace guestAddressSpace;
+    guestAddressSpace.mapBuffer(
+        GuestOutputBase, output.Get(), 0, BufferBytes);
     const auto wire = makeStructuredUavWire();
-    auto uav = guestDescriptors.createBufferView(wire, descriptorHeap);
+    auto uav = guestDescriptors.createBufferViewFromGuestAddress(
+        wire, descriptorHeap, guestAddressSpace, GuestOutputBase);
     if (!uav.hasRetainedResource() || !uav.handle().shaderVisible ||
         uav.handle().gpu.ptr == 0)
         throw std::runtime_error("Structured-buffer UAV translation did not retain its resource or GPU handle.");
