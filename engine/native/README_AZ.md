@@ -34,7 +34,8 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --va-smoke
 .\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
 .\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
-.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke` and `--descriptor-deferred-smoke
+.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
+.\\engine\\native\\build\\Release\\nullvi-host.exe --descriptor-deferred-smoke
 ~~~
 
 
@@ -88,3 +89,8 @@ Host 4 GiB VRAM-ın hamısını proses üçün əlçatan saymır; DXGI-nin dinam
 - Təkcə native host üzərindən end-to-end GTA VI launch.
 
 Hazırda oyun üçün upstream compatibility runtime istifadə olunur; öz D3D12 host qatımız isə sonradan inteqrasiya edə biləcəyimiz real başlanğıcdır.
+
+
+### Fence ilə gecikdirilmiş descriptor slot boşaltma
+
+`DescriptorAllocation::retireAfter(fence, value)` GPU işi descriptor-dan istifadə edə biləcəyi müddətdə slotun yenidən ayrılmasının qarşısını alır. Tamamlanmış slotları qaytarmaq üçün `DescriptorHeapArena::collectCompleted()` çağırılmalıdır. `nullvi-host.exe --descriptor-deferred-smoke` testi fence tamamlanmamış slotun istifadəyə verilmədiyini, tamamlandıqdan sonra qaytarıldığını və yenidən ayrılarkən generation dəyərinin dəyişdiyini yoxlayır. Bu test GPU işi deyil, CPU tərəfindən siqnallaşdırılan fence lifecycle yoxlamasıdır.
