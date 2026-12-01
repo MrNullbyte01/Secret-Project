@@ -11,9 +11,11 @@ class TiledResourceManager;
 
 // First unified host-side command context: one queue timeline and one
 // subresource-state tracker. Residency use marks are tied to this queue's fence.
+// Destruction waits for the last submitted fence before releasing tracked resources.
 class GpuCommandContext {
 public:
     GpuCommandContext() = default;
+    ~GpuCommandContext();
     GpuCommandContext(const GpuCommandContext&) = delete;
     GpuCommandContext& operator=(const GpuCommandContext&) = delete;
 
