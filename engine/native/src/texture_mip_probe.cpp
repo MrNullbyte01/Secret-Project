@@ -9,6 +9,7 @@
 #include "nullvi/shader_compiler.hpp"
 
 #include <windows.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -72,13 +73,6 @@ void write32(std::vector<std::byte>& bytes, std::size_t offset,
         bytes[offset + i] =
             static_cast<std::byte>((value >> (i * 8)) & 0xffu);
     }
-}
-
-std::array<std::byte, GuestDescriptorBytes> makeMipUavWire(
-    std::uint32_t resourceId, std::uint32_t mip) {
-    std::array<std::byte, GuestDescriptorBytes> bytes{};
-    write32(*reinterpret_cast<std::vector<std::byte>*>(nullptr), 0, 0); // unreachable
-    return bytes;
 }
 
 std::vector<std::byte> makeStream(const std::vector<Nvc1Packet>& packets) {
@@ -166,7 +160,7 @@ std::uint64_t runTextureMipSubresourceSmoke(
     device->GetCopyableFootprints(
         &textureDesc, 0, MipCount, 0, footprints.data(),
         rowCounts.data(), rowSizes.data(), &totalBytes);
-    if (totalBytes == 0 || totalBytes > std::numeric_limits<UINT64>::max() / 1u)
+    if (totalBytes == 0)
         throw std::runtime_error("D3D12 returned an invalid mip readback footprint size.");
 
     D3D12_RESOURCE_DESC readbackDesc{};
