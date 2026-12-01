@@ -308,12 +308,51 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("NVC1 guest GPU VA resolver accepted an out-of-range access.");
             }
 
-            if (!processor.unmapGuestBufferAddress(GuestBase) ||
-                processor.guestAddressMappingCount() != 0 ||
-                !processor.unregisterResource(ResourceId)) {
-                throw std::runtime_error("NVC1 guest GPU VA unmap/resource unregister lifecycle failed.");
+            nullvi::GpuCommandContext retirementContext;
+            retirementContext.initialize(gpu.device(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+
+            bool unsubmittedFenceRejected = false;
+            try {
+                processor.unmapGuestBufferAddressAndRetire(
+                    GuestBase, backingBuffer, retirementContext.queue(), 1);
+            } catch (const std::invalid_argument&) {
+                unsubmittedFenceRejected = true;
             }
-            std::cout << "NVC1 resource ID -> guest GPU VA -> host D3D12 buffer translation and lifetime checks: OK\n";
+            if (!unsubmittedFenceRejected ||
+                processor.guestAddressMappingCount() != 1 || !backingBuffer) {
+                throw std::runtime_error("NVC1 guest VA retirement accepted an unsubmitted fence or consumed the allocation.");
+            }
+
+            Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
+            HRESULT hr = gpu.device()->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+            if (FAILED(hr)) throw std::runtime_error("NVC1 VA smoke command allocator creation failed.");
+            Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commandList;
+            hr = gpu.device()->CreateCommandList(
+                0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                IID_PPV_ARGS(&commandList));
+            if (FAILED(hr)) throw std::runtime_error("NVC1 VA smoke command list creation failed.");
+            hr = commandList->Close();
+            if (FAILED(hr)) throw std::runtime_error("NVC1 VA smoke command list close failed.");
+            ID3D12CommandList* lists[] = {commandList.Get()};
+            const auto retireFence = retirementContext.submit(lists, 1);
+
+            processor.unmapGuestBufferAddressAndRetire(
+                GuestBase, backingBuffer, retirementContext.queue(), retireFence);
+            if (processor.guestAddressMappingCount() != 0 || backingBuffer ||
+                arena.pendingReleaseCount() != 1 || arena.liveBytes() == 0) {
+                throw std::runtime_error("NVC1 guest VA fence-deferred retirement did not preserve the placed heap range.");
+            }
+            if (!processor.unregisterResource(ResourceId)) {
+                throw std::runtime_error("NVC1 resource remained registered after its guest VA was unmapped.");
+            }
+
+            retirementContext.wait(retireFence);
+            if (arena.collectCompleted() != 1 || arena.pendingReleaseCount() != 0 ||
+                arena.liveBytes() != 0 || arena.freeBytes() != arena.capacityBytes()) {
+                throw std::runtime_error("NVC1 guest VA placed allocation was not reclaimed after its queue fence.");
+            }
+            std::cout << "NVC1 resource ID -> guest GPU VA translation, lifetime guard and fence-deferred release: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
