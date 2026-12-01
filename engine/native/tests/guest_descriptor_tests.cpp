@@ -20,17 +20,17 @@ void put32(Wire& b, std::size_t o, std::uint32_t v) {
     for (unsigned i = 0; i < 4; ++i)
         b[o + i] = static_cast<std::byte>((v >> (i * 8)) & 0xffu);
 }
-Wire validTexture2DDescriptor() {
+Wire validTexture2DDescriptor(
+    nullvi::GuestDescriptorKind kind = nullvi::GuestDescriptorKind::SrvTexture2D) {
     Wire b{};
     put32(b, 0, nullvi::GuestDescriptorMagic);
     put16(b, 4, 1);
-    b[6] = static_cast<std::byte>(
-        static_cast<std::uint8_t>(nullvi::GuestDescriptorKind::SrvTexture2D));
+    b[6] = static_cast<std::byte>(static_cast<std::uint8_t>(kind));
     b[7] = static_cast<std::byte>(2); // texture2D dimension
     put32(b, 8, static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM));
     put32(b, 12, 19); // resource ID
-    put32(b, 16, 0);  // most detailed mip
-    put32(b, 20, 1);  // mip count
+    put32(b, 16, 0);  // most detailed mip / UAV mip slice
+    put32(b, 20, 1);  // SRV mip count; a UAV must select exactly one mip
     put32(b, 24, 0);  // plane slice
     return b;
 }
@@ -57,11 +57,22 @@ template<class F> void mustReject(F&& fn) {
 int main() {
     const auto goodTexture = validTexture2DDescriptor();
     const auto decodedTexture = nullvi::decodeGuestTexture2DDescriptor(goodTexture);
+    require(decodedTexture.kind == nullvi::GuestDescriptorKind::SrvTexture2D,
+            "texture SRV kind mismatch");
     require(decodedTexture.resourceId == 19, "texture resource ID mismatch");
     require(decodedTexture.format == DXGI_FORMAT_R8G8B8A8_UNORM, "texture format mismatch");
     require(decodedTexture.mostDetailedMip == 0, "texture most-detailed-mip mismatch");
     require(decodedTexture.mipLevels == 1, "texture mip count mismatch");
     require(decodedTexture.planeSlice == 0, "texture plane slice mismatch");
+
+    const auto goodTextureUav =
+        validTexture2DDescriptor(nullvi::GuestDescriptorKind::UavTexture2D);
+    const auto decodedTextureUav =
+        nullvi::decodeGuestTexture2DDescriptor(goodTextureUav);
+    require(decodedTextureUav.kind == nullvi::GuestDescriptorKind::UavTexture2D,
+            "texture UAV kind mismatch");
+    require(decodedTextureUav.mipLevels == 1,
+            "texture UAV must select exactly one mip");
 
     mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(
         std::span<const std::byte>(goodTexture.data(), goodTexture.size() - 1)); });
@@ -85,6 +96,10 @@ int main() {
     badTexture = goodTexture; put32(badTexture, 16, 0xfffffff0u); put32(badTexture, 20, 32);
     mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
     badTexture = goodTexture; put32(badTexture, 28, 1);
+    mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
+
+    badTexture = goodTextureUav;
+    put32(badTexture, 20, 2);
     mustReject([&] { nullvi::decodeGuestTexture2DDescriptor(badTexture); });
 
     const auto good = validDescriptor();
@@ -127,7 +142,7 @@ int main() {
         static_cast<std::uint8_t>(nullvi::GuestDescriptorKind::UavBuffer));
     const auto uavDecoded = nullvi::decodeGuestBufferDescriptor(uav);
     require(uavDecoded.kind == nullvi::GuestDescriptorKind::UavBuffer,
-            "UAV kind decode failed");
+            "buffer UAV kind decode failed");
 
     std::cout << "NULL-VI guest descriptor parser tests passed\n";
     return 0;
