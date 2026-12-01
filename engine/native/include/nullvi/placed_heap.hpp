@@ -76,6 +76,9 @@ public:
                                        D3D12_RESOURCE_STATES initialState,
                                        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE);
 
+    // Borrowed pointer to the arena's backing pageable heap; valid while the arena lives.
+    ID3D12Heap* pageableHeap();
+
     // Reclaims ranges whose fences have completed. Returns number of reclaimed allocations.
     std::size_t collectCompleted();
     std::size_t pendingReleaseCount() const noexcept;
