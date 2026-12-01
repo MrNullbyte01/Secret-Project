@@ -2,7 +2,9 @@
 
 **Status: 0.4.0 native graphics foundation. This is not yet a complete Xbox emulator or a GTA VI compatibility runtime.**
 
-This is the independently authored Windows graphics/host subsystem of NULL-VI. It is separate from the pinned Xbox compatibility runtime in engine/vendor/vice-tay.
+This is the independently authored Windows graphics/host subsystem of NULL-VI. It does not implement a complete Xbox emulator or title loader.
+
+> **Upstream runtime status (2026-12-01):** The GitHub repository previously referenced by the `engine/vendor/vice-tay` submodule is currently unavailable; GitHub returns HTTP 403 and identifies a DMCA takedown notice. The workflow therefore does not initialize, build, bundle or attempt to mirror that third-party source. The native D3D12 host and NULL-VI supervisor are built independently. This project currently has no complete Xbox title-compatibility runtime or end-to-end GTA VI launch path.
 
 ## Implemented
 
@@ -127,7 +129,7 @@ The host reads DXGI's dynamic local-memory budget rather than assuming that the 
 - Audio, controller, storage and platform-service compatibility.
 - An end-to-end GTA VI launch path using only the native host.
 
-These are separate engineering milestones. The current compatibility path remains the pinned upstream runtime; NULL-VI's native D3D12 host is the hardware foundation that we can expand and integrate without pretending the missing Xbox subsystems already exist.
+These are separate engineering milestones. The previously referenced external compatibility runtime is unavailable as of 2026-12-01 and is not part of the current build. NULL-VI's native D3D12 host remains an independently built hardware foundation; it does not presently load or run GTA VI.
 
 
 ### Fence-deferred descriptor slot release
