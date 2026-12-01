@@ -143,6 +143,21 @@ std::uint64_t runTextureUavComputeSmoke(
         makeTextureUavDescriptor(TextureResourceId0),
         makeTextureUavDescriptor(TextureResourceId1)
     };
+    auto invalidGuestWires = guestWires;
+    put32(invalidGuestWires[1], 12, 0xdeadbeefu);
+    bool invalidBatchRejected = false;
+    try {
+        (void)guestTable.createTexture2DUavTable(
+            invalidGuestWires, descriptors);
+    } catch (const std::invalid_argument&) {
+        invalidBatchRejected = true;
+    }
+    if (!invalidBatchRejected || descriptors.freeCount() != 3 ||
+        descriptors.liveCount() != 1) {
+        throw std::runtime_error(
+            "Invalid guest UAV batch must be rejected before consuming descriptor slots.");
+    }
+
     auto uavAllocations =
         guestTable.createTexture2DUavTable(guestWires, descriptors);
     if (uavAllocations.size() != 2 ||
