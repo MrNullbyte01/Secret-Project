@@ -10,26 +10,44 @@
 
 namespace nullvi {
 
-// Maps NULL-VI NVC1 resource IDs to host resources and records decoded commands.
-// This is an internal host command processor, not an Xbox packet decoder.
+struct GuestComputePipelineBinding {
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> descriptorHeap;
+    D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable{};
+};
+
+// Maps NULL-VI NVC1 IDs to host objects. This is not an Xbox packet decoder.
 class GuestCommandProcessor {
 public:
     void registerResource(std::uint32_t guestResourceId,
                           ID3D12Resource* hostResource);
     bool unregisterResource(std::uint32_t guestResourceId) noexcept;
 
-    // Validates the full stream and expected before-states before recording any
-    // barriers. Queue submission and command-list lifetime remain caller-owned.
+    // NVC1 dispatch assumes root parameter 0 is one descriptor table.
+    // The shader-visible CBV/SRV/UAV heap and descriptor table are retained.
+    void registerComputePipeline(std::uint32_t pipelineId,
+                                 ID3D12PipelineState* pipeline,
+                                 ID3D12RootSignature* rootSignature,
+                                 ID3D12DescriptorHeap* descriptorHeap,
+                                 D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable);
+    bool unregisterComputePipeline(std::uint32_t pipelineId) noexcept;
+
+    // Preflights all packet IDs and barrier before-states before recording.
+    // Queue submission, heap/descriptor content lifetime and command-list
+    // synchronization remain the caller's responsibility.
     void record(std::span<const std::byte> stream,
                 ID3D12GraphicsCommandList* commandList,
                 ResourceStateTracker& states) const;
 
     std::size_t registeredResourceCount() const noexcept;
+    std::size_t registeredComputePipelineCount() const noexcept;
 
 private:
     mutable std::mutex mutex_;
     std::unordered_map<std::uint32_t,
                        Microsoft::WRL::ComPtr<ID3D12Resource>> resources_;
+    std::unordered_map<std::uint32_t, GuestComputePipelineBinding> pipelines_;
 };
 
 } // namespace nullvi
