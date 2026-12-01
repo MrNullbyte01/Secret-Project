@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
         if (queueSmokeMode) {
             const auto fenceValue = nullvi::runGpuQueueSmoke(gpu.device());
             std::cout << "D3D12 DIRECT queue submit + fence wait: OK (fence "
-                      << fenceValue << ")\\n";
+                      << fenceValue << ")\n";
         } else if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
