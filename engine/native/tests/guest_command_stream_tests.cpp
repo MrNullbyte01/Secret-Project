@@ -1,5 +1,4 @@
 #include "nullvi/guest_command_stream.hpp"
-#include <d3d12.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -58,7 +57,7 @@ int main() {
     put16(valid,packet(5),static_cast<std::uint16_t>(GuestCommandOpcode::BarrierSubresource));
     put32(valid,packet(5)+4,61); put32(valid,packet(5)+8,3);
     put32(valid,packet(5)+12,0); put32(valid,packet(5)+16,
-        static_cast<std::uint32_t>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
+        0x40u);
     const auto parsed=parseGuestCommandStream(valid);
     if(parsed.size()!=5 || parsed[0].opcode!=GuestCommandOpcode::Nop ||
        parsed[1].objectId!=17 || parsed[1].arg1!=4 ||
