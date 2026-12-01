@@ -201,6 +201,12 @@ GpuAllocation ResourceAllocator::create(
         throw std::runtime_error("D3D12 returned an invalid resource allocation size.");
     }
     const std::uint64_t bytes = allocationInfo.SizeInBytes;
+    if (resourceClass == ResourceClass::Default &&
+        bytes > std::numeric_limits<std::uint64_t>::max() -
+            ledger_->defaultBytes) {
+        throw std::overflow_error(
+            "NULL-VI default allocation ledger would overflow.");
+    }
 
     constexpr std::uint64_t UploadHardCeiling = 256ull * 1024ull * 1024ull;
     constexpr std::uint64_t TransientHardCeiling = 384ull * 1024ull * 1024ull;
