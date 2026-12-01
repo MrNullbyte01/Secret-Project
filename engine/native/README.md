@@ -34,7 +34,8 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --va-smoke
 .\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
 .\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
-.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke` and `--descriptor-deferred-smoke
+.\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
+.\\engine\\native\\build\\Release\\nullvi-host.exe --descriptor-deferred-smoke
 ~~~
 
 
@@ -88,3 +89,8 @@ The host reads DXGI's dynamic local-memory budget rather than assuming that the 
 - An end-to-end GTA VI launch path using only the native host.
 
 These are separate engineering milestones. The current compatibility path remains the pinned upstream runtime; NULL-VI's native D3D12 host is the hardware foundation that we can expand and integrate without pretending the missing Xbox subsystems already exist.
+
+
+### Fence-deferred descriptor slot release
+
+`DescriptorAllocation::retireAfter(fence, value)` prevents a descriptor slot from being recycled while submitted GPU work may still reference it. Call `DescriptorHeapArena::collectCompleted()` periodically. The smoke test `nullvi-host.exe --descriptor-deferred-smoke` verifies that the slot remains unavailable before fence completion, is reclaimed afterward, and receives a new generation on reuse. This test uses a CPU-signaled fence to validate lifecycle behavior, not a GPU workload.
