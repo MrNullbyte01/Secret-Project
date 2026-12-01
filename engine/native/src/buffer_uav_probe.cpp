@@ -295,6 +295,28 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error(
             "Compute pipeline accepted an SRV descriptor mapped to the wrong shader register.");
     }
+    auto wrongShaderReflection = pipeline.reflectedBindings;
+    bool changedReflectedSrv = false;
+    for (auto& reflected : wrongShaderReflection) {
+        if (reflected.registerClass == ShaderRegisterClass::ShaderResource) {
+            reflected.shaderRegister = 1; // Actual DXIL expects t0.
+            changedReflectedSrv = true;
+            break;
+        }
+    }
+    bool rejectedReflectionDescriptorMismatch = false;
+    try {
+        processor.registerComputePipeline(0x4e56020au, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
+            firstPassAccesses, firstPassDescriptors, wrongShaderReflection);
+    } catch (const std::invalid_argument&) {
+        rejectedReflectionDescriptorMismatch = true;
+    }
+    if (!changedReflectedSrv || !rejectedReflectionDescriptorMismatch ||
+        processor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "NVC1 registration accepted DXC reflection that disagrees with the descriptor table.");
+    }
     D3D12_GPU_DESCRIPTOR_HANDLE outsideHeapTable{};
     outsideHeapTable.ptr =
         tableHeap.heap()->GetGPUDescriptorHandleForHeapStart().ptr +
