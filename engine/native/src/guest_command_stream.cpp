@@ -97,6 +97,18 @@ std::vector<GuestCommand> parseGuestCommandStream(
             commands.push_back({GuestCommandOpcode::CopyBuffer,
                                 objectId, arg0, arg1, arg2, reserved});
             break;
+        case GuestCommandOpcode::CopyBufferVa: {
+            const auto sourceVa = (static_cast<std::uint64_t>(arg0) << 32) | objectId;
+            const auto destinationVa = (static_cast<std::uint64_t>(arg2) << 32) | arg1;
+            if (sourceVa == 0 || destinationVa == 0 || reserved == 0)
+                throw std::invalid_argument("NVC1 VA-copy packet has a zero address or byte count");
+            if (sourceVa > std::numeric_limits<std::uint64_t>::max() - reserved ||
+                destinationVa > std::numeric_limits<std::uint64_t>::max() - reserved)
+                throw std::invalid_argument("NVC1 VA-copy range overflows the 64-bit guest address space");
+            commands.push_back({GuestCommandOpcode::CopyBufferVa,
+                                objectId, arg0, arg1, arg2, reserved});
+            break;
+        }
         default:
             throw std::invalid_argument("NVC1 packet uses an unknown opcode");
         }
