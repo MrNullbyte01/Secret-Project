@@ -8,6 +8,7 @@
 #include "nullvi/residency_manager.hpp"
 #include "nullvi/resource_allocator.hpp"
 #include "nullvi/shader_compiler.hpp"
+#include "nullvi/tiled_resource_manager.hpp"
 #include <iostream>
 #include <array>
 #include <cstddef>
@@ -93,6 +94,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--va-deferred-release-smoke";
         const bool residencyMode =
             argc >= 2 && std::string(argv[1]) == "--residency-smoke";
+        const bool tiledResourceMode =
+            argc >= 2 && std::string(argv[1]) == "--tiled-resource-smoke";
         const bool descriptorMode =
             argc >= 2 && std::string(argv[1]) == "--descriptor-smoke";
         const bool guestDescriptorMode =
@@ -229,6 +232,87 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
+        } else if (tiledResourceMode) {
+            D3D12_COMMAND_QUEUE_DESC queueDesc{};
+            queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+            queueDesc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+            queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
+            queueDesc.NodeMask = 0;
+            Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
+            HRESULT hr = gpu.device()->CreateCommandQueue(
+                &queueDesc, IID_PPV_ARGS(&queue));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateCommandQueue failed in tiled-resource smoke test.");
+            }
+
+            constexpr std::uint32_t TileCapacity = 8;
+            nullvi::TiledResourceManager tiled(
+                gpu.device(), gpu.adapter(), queue.Get(), TileCapacity);
+            const auto info = tiled.createTexture2D(
+                1001, 512, 512, DXGI_FORMAT_R8G8B8A8_UNORM);
+            if (info.totalTiles == 0 || info.tilesWide < 3 ||
+                info.tilesHigh == 0 || info.tileWidthTexels == 0 ||
+                info.tileHeightTexels == 0) {
+                throw std::runtime_error("Tiled texture returned invalid tile-grid metadata.");
+            }
+
+            const auto first = tiled.mapTile(1001, 0, 0);
+            const auto second = tiled.mapTile(1001, 1, 0);
+            if (first.physicalTile == second.physicalTile) {
+                throw std::runtime_error("Tile allocator returned the same physical tile twice.");
+            }
+            bool duplicateRejected = false;
+            try {
+                (void)tiled.mapTile(1001, 0, 0);
+            } catch (const std::exception&) {
+                duplicateRejected = true;
+            }
+            if (!duplicateRejected) {
+                throw std::runtime_error("Tiled texture manager accepted a duplicate logical tile mapping.");
+            }
+
+            const auto unmapFence = tiled.unmapTile(1001, 0, 0);
+            auto beforeCollect = tiled.stats();
+            if (beforeCollect.freeTiles != TileCapacity - 2 ||
+                beforeCollect.pendingTileReleases != 1 ||
+                beforeCollect.mappedTiles != 1) {
+                throw std::runtime_error("Unmapped physical tile was recycled before explicit fence collection.");
+            }
+            if (!tiled.waitForFence(unmapFence, 30000)) {
+                throw std::runtime_error("Timed out waiting for tiled-resource unmap fence.");
+            }
+            if (tiled.collectCompleted() != 1) {
+                throw std::runtime_error("Completed tiled-resource tile was not reclaimed.");
+            }
+
+            const auto reused = tiled.mapTile(1001, 2, 0);
+            if (reused.physicalTile != first.physicalTile) {
+                throw std::runtime_error("Completed tiled-resource tile slot was not reused.");
+            }
+
+            const auto destroyFence = tiled.destroyTexture(1001);
+            auto beforeDestroyCollect = tiled.stats();
+            if (beforeDestroyCollect.liveTextures != 0 ||
+                beforeDestroyCollect.mappedTiles != 0 ||
+                beforeDestroyCollect.pendingTileReleases != 2 ||
+                beforeDestroyCollect.freeTiles != TileCapacity - 2) {
+                throw std::runtime_error("Tiled texture destruction did not defer both physical tile slots.");
+            }
+            if (!tiled.waitForFence(destroyFence, 30000)) {
+                throw std::runtime_error("Timed out waiting for tiled texture destruction fence.");
+            }
+            if (tiled.collectCompleted() != 2) {
+                throw std::runtime_error("Tiled texture destruction did not reclaim both physical tile slots.");
+            }
+
+            const auto finalStats = tiled.stats();
+            if (finalStats.freeTiles != TileCapacity ||
+                finalStats.pendingTileReleases != 0 ||
+                finalStats.liveTextures != 0 ||
+                finalStats.poisoned) {
+                throw std::runtime_error("Tiled resource pool did not return to its initial state.");
+            }
+            std::cout << "D3D12 reserved 2D texture, 64 KiB tile mapping, deferred unmap and tile-slot reuse: OK\n";
         } else if (residencyMode) {
             constexpr std::uint64_t MiBBytes = 1024ull * 1024ull;
             constexpr std::uint64_t HeapBytes = 8ull * MiBBytes;
