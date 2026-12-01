@@ -135,7 +135,7 @@ void GuestCommandProcessor::registerComputePipeline(
             "Compute pipeline descriptor table handle is not descriptor-aligned.");
     }
     const auto firstDescriptor = descriptorByteOffset / descriptorIncrement;
-    if (firstDescriptor > heapDesc.NumDescriptors ||
+    if (firstDescriptor >= heapDesc.NumDescriptors ||
         descriptorBindings.size() > heapDesc.NumDescriptors - firstDescriptor) {
         throw std::out_of_range(
             "Compute pipeline descriptor table extends beyond its shader-visible heap.");
