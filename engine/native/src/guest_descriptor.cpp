@@ -224,6 +224,16 @@ DescriptorAllocation GuestDescriptorTable::createBufferView(
     if (byteOffset > entry.byteWidth || byteCount > entry.byteWidth - byteOffset) {
         throw std::invalid_argument("Guest descriptor view exceeds its registered buffer.");
     }
+    if (guest.kind == GuestDescriptorKind::SrvBuffer &&
+        (entry.flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) != 0) {
+        throw std::invalid_argument(
+            "Guest SRV references a buffer created with DENY_SHADER_RESOURCE.");
+    }
+    if (guest.kind == GuestDescriptorKind::UavBuffer &&
+        (entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
+        throw std::invalid_argument(
+            "Guest UAV references a buffer not created with ALLOW_UNORDERED_ACCESS.");
+    }
     if (destinationHeap.heap() == nullptr ||
         destinationHeap.heap()->GetDesc().Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
         throw std::invalid_argument("Buffer views require an initialized CBV/SRV/UAV descriptor heap.");
@@ -314,6 +324,11 @@ std::vector<DescriptorAllocation> GuestDescriptorTable::createBufferViewTable(
             byteCount > entry.byteWidth - byteOffset) {
             throw std::out_of_range(
                 "Buffer view table entry exceeds its registered resource.");
+        }
+        if (guest.kind == GuestDescriptorKind::SrvBuffer &&
+            (entry.flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) != 0) {
+            throw std::invalid_argument(
+                "Buffer view table SRV resource has DENY_SHADER_RESOURCE.");
         }
         if (guest.kind == GuestDescriptorKind::UavBuffer &&
             (entry.flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
