@@ -92,6 +92,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--descriptor-smoke";
         const bool guestDescriptorMode =
             argc >= 2 && std::string(argv[1]) == "--guest-descriptor-smoke";
+        const bool deferredReleaseMode =
+            argc >= 2 && std::string(argv[1]) == "--deferred-release-smoke";
         if (compileMode) {
             const std::filesystem::path shader = argv[2];
             const std::wstring profile = argc >= 4
@@ -220,6 +222,35 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest GPU VA resolver accepted an unmapped address.");
             }
             std::cout << "Guest GPU VA -> host D3D12 buffer mapping, bounds and overlap checks: OK\n";
+        } else if (deferredReleaseMode) {
+            nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
+            auto allocation = arena.allocateBuffer(
+                2ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+            Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+            HRESULT hr = gpu.device()->CreateFence(
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateFence failed in deferred-release smoke test.");
+            }
+            const auto capacity = arena.capacityBytes();
+            const auto allocated = arena.liveBytes();
+            allocation.retireAfter(fence.Get(), 5);
+            if (arena.pendingReleaseCount() != 1 ||
+                arena.liveBytes() != allocated ||
+                arena.collectCompleted() != 0) {
+                throw std::runtime_error("Deferred allocation was reclaimed before its fence completed.");
+            }
+            hr = fence->Signal(5);
+            if (FAILED(hr)) {
+                throw std::runtime_error("ID3D12Fence::Signal failed in deferred-release smoke test.");
+            }
+            if (arena.collectCompleted() != 1 ||
+                arena.pendingReleaseCount() != 0 ||
+                arena.liveBytes() != 0 ||
+                arena.freeBytes() != capacity) {
+                throw std::runtime_error("Completed deferred allocation was not reclaimed correctly.");
+            }
+            std::cout << "Fence-deferred placed-resource release and range reclamation: OK\\n";
         } else if (guestDescriptorMode) {
             nullvi::PlacedHeapArena resourceArena(gpu.device(), gpu.adapter());
             auto backing = resourceArena.allocateBuffer(
