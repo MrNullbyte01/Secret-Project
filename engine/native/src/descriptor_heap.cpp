@@ -180,27 +180,34 @@ std::uint32_t DescriptorHeapArena::pendingReleaseCount() const noexcept {
 }
 
 std::uint32_t DescriptorHeapArena::collectCompleted() {
-    std::lock_guard<std::mutex> lock(state_->mutex);
+    std::vector<DescriptorHeapState::PendingRelease> completedReleases;
     std::uint32_t reclaimed = 0;
-    auto it = state_->pendingReleases.begin();
-    while (it != state_->pendingReleases.end()) {
-        const UINT64 completed = it->fence->GetCompletedValue();
-        // UINT64_MAX indicates device removal; never recycle on ambiguous completion.
-        if (completed != std::numeric_limits<UINT64>::max() && completed >= it->fenceValue) {
-            const auto index = it->index;
-            if (index < state_->generations.size() &&
-                state_->generations[index] == it->generation) {
-                state_->freeSlots.push_back(index);
-                ++state_->generations[index];
-                if (state_->generations[index] == 0) ++state_->generations[index];
-                if (state_->liveCount != 0) --state_->liveCount;
+    {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        // Reserve before mutating the pending list so allocation failure is atomic.
+        completedReleases.reserve(state_->pendingReleases.size());
+        auto it = state_->pendingReleases.begin();
+        while (it != state_->pendingReleases.end()) {
+            const UINT64 completed = it->fence->GetCompletedValue();
+            // UINT64_MAX indicates device removal; never recycle on ambiguous completion.
+            if (completed != std::numeric_limits<UINT64>::max() && completed >= it->fenceValue) {
+                const auto index = it->index;
+                if (index < state_->generations.size() &&
+                    state_->generations[index] == it->generation) {
+                    state_->freeSlots.push_back(index);
+                    ++state_->generations[index];
+                    if (state_->generations[index] == 0) ++state_->generations[index];
+                    if (state_->liveCount != 0) --state_->liveCount;
+                }
+                completedReleases.push_back(std::move(*it));
+                it = state_->pendingReleases.erase(it);
+                ++reclaimed;
+            } else {
+                ++it;
             }
-            it = state_->pendingReleases.erase(it);
-            ++reclaimed;
-        } else {
-            ++it;
         }
     }
+    // Drop fence/resource COM references only after releasing the heap mutex.
     return reclaimed;
 }
 
