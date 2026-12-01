@@ -1,8 +1,13 @@
 #include "nullvi/upload_ring_allocator.hpp"
 
+#include <algorithm>
+#include <array>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 void check(bool condition, const char* message) {
@@ -172,6 +177,78 @@ int main() {
               "Cancelled reservation was not reclaimed without a GPU fence.");
         check(cancellationRing.stats().availableBytes == 64,
               "Cancelled reservation did not restore all ring capacity.");
+
+
+        // Concurrent producers must receive unique, aligned, non-overlapping
+        // reservations. The allocator serializes its cursor and token state.
+        constexpr std::size_t WorkerCount = 4;
+        constexpr std::size_t AllocationsPerWorker = 64;
+        constexpr std::uint64_t ConcurrentAllocationBytes = 32;
+        constexpr std::uint64_t ConcurrentRingBytes =
+            WorkerCount * AllocationsPerWorker * ConcurrentAllocationBytes;
+        nullvi::UploadRingAllocator concurrentRing(ConcurrentRingBytes);
+        std::array<std::vector<nullvi::UploadRingReservation>, WorkerCount>
+            workerReservations;
+        std::array<std::exception_ptr, WorkerCount> workerErrors{};
+        std::array<std::thread, WorkerCount> workers;
+
+        for (std::size_t worker = 0; worker < WorkerCount; ++worker) {
+            workers[worker] = std::thread([&, worker] {
+                try {
+                    auto& local = workerReservations[worker];
+                    local.reserve(AllocationsPerWorker);
+                    for (std::size_t index = 0;
+                         index < AllocationsPerWorker; ++index) {
+                        local.push_back(concurrentRing.allocate(
+                            ConcurrentAllocationBytes, 16));
+                    }
+                } catch (...) {
+                    workerErrors[worker] = std::current_exception();
+                }
+            });
+        }
+        for (auto& worker : workers) worker.join();
+        for (const auto& error : workerErrors) {
+            if (error) std::rethrow_exception(error);
+        }
+
+        std::vector<std::uint64_t> concurrentTokens;
+        std::vector<std::uint64_t> concurrentOffsets;
+        concurrentTokens.reserve(WorkerCount * AllocationsPerWorker);
+        concurrentOffsets.reserve(WorkerCount * AllocationsPerWorker);
+        for (const auto& local : workerReservations) {
+            check(local.size() == AllocationsPerWorker,
+                  "A concurrent producer did not finish all allocations.");
+            for (const auto& reservation : local) {
+                check(reservation.offsetBytes % 16 == 0,
+                      "A concurrent reservation lost its requested alignment.");
+                concurrentTokens.push_back(reservation.token);
+                concurrentOffsets.push_back(reservation.offsetBytes);
+            }
+        }
+        std::sort(concurrentOffsets.begin(), concurrentOffsets.end());
+        check(std::adjacent_find(
+                  concurrentOffsets.begin(), concurrentOffsets.end()) ==
+                  concurrentOffsets.end(),
+              "Concurrent producers received overlapping physical offsets.");
+        const auto concurrentAllocatedStats = concurrentRing.stats();
+        check(concurrentAllocatedStats.activeReservations ==
+                  WorkerCount * AllocationsPerWorker &&
+              concurrentAllocatedStats.occupiedBytes == ConcurrentRingBytes &&
+              concurrentAllocatedStats.availableBytes == 0,
+              "Concurrent allocations corrupted ring occupancy accounting.");
+
+        concurrentRing.retireBatch(concurrentTokens, 77);
+        check(concurrentRing.collectCompleted(76) == 0,
+              "Concurrent reservations were reclaimed before their shared fence.");
+        check(concurrentRing.collectCompleted(77) ==
+                  WorkerCount * AllocationsPerWorker,
+              "Concurrent reservations were not reclaimed after their shared fence.");
+        const auto concurrentStats = concurrentRing.stats();
+        check(concurrentStats.activeReservations == 0 &&
+              concurrentStats.occupiedBytes == 0 &&
+              concurrentStats.availableBytes == ConcurrentRingBytes,
+              "Concurrent allocation/retirement did not restore the entire ring.");
 
         std::cout << "Upload ring allocator tests: OK\n";
         return 0;
