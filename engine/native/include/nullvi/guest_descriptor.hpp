@@ -59,6 +59,10 @@ public:
     DescriptorAllocation createBufferView(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap) const;
+    // Translates mixed buffer SRV/UAV descriptors into one contiguous shader-visible range.
+    std::vector<DescriptorAllocation> createBufferViewTable(
+        std::span<const std::array<std::byte, GuestDescriptorBytes>> wireDescriptors,
+        DescriptorHeapArena& destinationHeap) const;
     DescriptorAllocation createBufferViewFromGuestAddress(
         std::span<const std::byte> wireDescriptor,
         DescriptorHeapArena& destinationHeap,
