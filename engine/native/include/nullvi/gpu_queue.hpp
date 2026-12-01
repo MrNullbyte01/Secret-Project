@@ -38,6 +38,7 @@ public:
 
 private:
     friend class UploadRing;
+    friend class GpuCommandContext;
     std::unique_lock<std::mutex> lockSubmissionTimeline() const;
     std::uint64_t lastSubmittedValueLocked() const noexcept;
 
