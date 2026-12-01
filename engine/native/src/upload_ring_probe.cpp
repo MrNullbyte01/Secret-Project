@@ -254,8 +254,27 @@ std::uint64_t runNvc1UploadRingSmoke(
             "NVC1 upload-ring smoke failed to close its command list.");
     }
 
+    // A fence submitted before these copies must not be accepted as their
+    // retirement point, even though it belongs to the same queue timeline.
+    const auto staleFenceValue = context.queue().signal();
     ID3D12CommandList* lists[] = {commandList.Get()};
     const auto fenceValue = context.submit(lists, 1);
+    if (context.queue().lastSubmittedValue() != fenceValue) {
+        throw std::runtime_error(
+            "GpuQueue did not report the latest upload-ring copy submission fence.");
+    }
+
+    bool staleFenceRejected = false;
+    try {
+        uploadRing.retire(slices.front(), staleFenceValue);
+    } catch (const std::invalid_argument&) {
+        staleFenceRejected = true;
+    }
+    if (!staleFenceRejected) {
+        throw std::runtime_error(
+            "Upload ring accepted an earlier queue fence that did not cover its copy submission.");
+    }
+
     for (const auto& slice : slices) {
         uploadRing.retire(slice, fenceValue);
     }
