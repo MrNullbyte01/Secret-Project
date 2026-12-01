@@ -3,6 +3,7 @@
 #include "nullvi/descriptor_heap.hpp"
 #include "nullvi/tiled_resource_manager.hpp"
 #include "nullvi/placed_heap.hpp"
+#include "nullvi/gpu_va_space.hpp"
 
 #include <stdexcept>
 #include <limits>
@@ -80,6 +81,17 @@ void GpuCommandContext::retirePlacedAllocation(
             "Placed allocation retirement requires a fence value submitted by this command context");
     }
     allocation.retireAfter(queue_.fence(), submissionFenceValue);
+}
+
+void GpuCommandContext::unmapGpuVaAndRetire(
+    GpuVirtualAddressSpace& addressSpace, std::uint64_t guestBase,
+    PlacedAllocation& allocation, std::uint64_t submissionFenceValue) {
+    if (!queue_.isSubmitted(submissionFenceValue)) {
+        throw std::invalid_argument(
+            "GPU VA retirement requires a fence value submitted by this command context");
+    }
+    addressSpace.unmapAndRetire(
+        guestBase, allocation, queue_.fence(), submissionFenceValue);
 }
 
 } // namespace nullvi
