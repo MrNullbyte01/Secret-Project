@@ -129,6 +129,13 @@ bool GpuQueue::isComplete(std::uint64_t fenceValue) const {
     return fenceValue == 0 || completedValue() >= fenceValue;
 }
 
+bool GpuQueue::isSubmitted(std::uint64_t fenceValue) const {
+    if (!queue_ || !fence_) return false;
+    if (fenceValue == 0) return false;
+    std::lock_guard lock(submitMutex_);
+    return fenceValue < nextFenceValue_;
+}
+
 HRESULT GpuQueue::deviceRemovedReason() const noexcept {
     return device_ ? device_->GetDeviceRemovedReason() : E_POINTER;
 }
