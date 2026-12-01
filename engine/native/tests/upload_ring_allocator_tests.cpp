@@ -113,6 +113,23 @@ int main() {
               irregularCapacityRing.stats().occupiedBytes == 0,
               "Irregular-capacity FIFO reclamation did not fully drain.");
 
+        // Multiple command-list slices can share one queue submission fence.
+        nullvi::UploadRingAllocator sharedFenceRing(256);
+        const auto shared0 = sharedFenceRing.allocate(32, 16);
+        const auto shared1 = sharedFenceRing.allocate(64, 32);
+        const auto shared2 = sharedFenceRing.allocate(48, 16);
+        sharedFenceRing.retire(shared0.token, 9);
+        sharedFenceRing.retire(shared1.token, 9);
+        sharedFenceRing.retire(shared2.token, 9);
+        check(sharedFenceRing.collectCompleted(8) == 0,
+              "A batch of slices was reclaimed before its shared queue fence.");
+        check(sharedFenceRing.stats().activeReservations == 3,
+              "Shared-fence reservations disappeared before completion.");
+        check(sharedFenceRing.collectCompleted(9) == 3 &&
+              sharedFenceRing.stats().occupiedBytes == 0 &&
+              sharedFenceRing.stats().availableBytes == 256,
+              "Slices sharing one fence were not reclaimed together.");
+
         nullvi::UploadRingAllocator cancellationRing(64);
         const auto cancelled = cancellationRing.allocate(32, 1);
         cancellationRing.cancel(cancelled.token);
