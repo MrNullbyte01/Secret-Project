@@ -21,6 +21,10 @@ int main() {
         const auto p = nullvi::makeMemoryPlan(s);
         CHECK(p.usableBytes <= s.localBudgetBytes);
         CHECK(p.usableBytes <= (s.localBudgetBytes - s.localUsageBytes));
+        const auto absoluteSafetyCeiling =
+            (s.localBudgetBytes / 100) * 75 +
+            ((s.localBudgetBytes % 100) * 75) / 100;
+        CHECK(p.usableBytes <= absoluteSafetyCeiling - s.localUsageBytes);
         CHECK(p.uploadBytes <= 256 * MiB);
         CHECK(p.transientBytes <= 384 * MiB);
         CHECK(p.safetyBytes > 0);
@@ -70,6 +74,23 @@ int main() {
         CHECK(highPlan.usableBytes < lowPlan.usableBytes);
         CHECK(highPlan.uploadBytes < lowPlan.uploadBytes);
         CHECK(highPlan.transientBytes < lowPlan.transientBytes);
+    }
+
+
+    {
+        // Existing usage must reduce the remaining 75% process ceiling.
+        // Repeated allocations therefore cannot each consume a fresh 75%.
+        nullvi::GpuMemorySnapshot beforeAllocations{
+            4ull * 1024 * MiB, 4ull * 1024 * MiB, 0,
+            16ull * 1024 * MiB, 0
+        };
+        auto afterAllocations = beforeAllocations;
+        afterAllocations.localUsageBytes = 2ull * 1024 * MiB;
+        const auto initialPlan = nullvi::makeMemoryPlan(beforeAllocations);
+        const auto remainingPlan = nullvi::makeMemoryPlan(afterAllocations);
+        CHECK(initialPlan.usableBytes == 3ull * 1024 * MiB);
+        CHECK(remainingPlan.usableBytes <= 1ull * 1024 * MiB);
+        CHECK(remainingPlan.usableBytes < initialPlan.usableBytes);
     }
 
     std::cout << "NULL-VI memory policy tests passed\n";
