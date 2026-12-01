@@ -780,21 +780,51 @@ int main(int argc, char** argv) {
                 throw std::runtime_error(
                     "Texture3D CopyTiles upload/readback data did not match.");
             }
-            tiled.markTile3DUsed(
-                TextureId, 0, 0, testTileZ, volumeCopyFence);
             if (testTileZ != 0) {
+                // Make Z=0 the older eligible mapping, then make Z=1 newer.
+                // Local LRU eviction must unmap only the older Z coordinate.
                 tiled.markTile3DUsed(
                     TextureId, 0, 0, 0, volumeCopyFence);
+                tiled.markTile3DUsed(
+                    TextureId, 0, 0, testTileZ, volumeCopyFence);
+                const auto eviction =
+                    tiled.evictLeastRecentlyUsed(TextureId, 1, 3);
+                if (eviction.tilesEvicted != 1 ||
+                    !tiled.waitForFence(eviction.mappingFenceValue, 30000)) {
+                    throw std::runtime_error(
+                        "Texture3D LRU eviction did not retire one eligible XYZ tile.");
+                }
+                (void)tiled.collectCompleted();
+                const auto evictionStats = tiled.stats();
+                if (evictionStats.mappedTiles != 1 ||
+                    evictionStats.freeTiles != TileCapacity - 1 ||
+                    evictionStats.pendingTileReleases != 0) {
+                    throw std::runtime_error(
+                        "Texture3D LRU eviction corrupted tile-pool accounting.");
+                }
+
+                bool olderZWasEvicted = false;
+                try {
+                    tiled.setTile3DPriority(TextureId, 0, 0, 0, 3);
+                } catch (const std::out_of_range&) {
+                    olderZWasEvicted = true;
+                }
+                if (!olderZWasEvicted) {
+                    throw std::runtime_error(
+                        "Texture3D LRU eviction removed the wrong Z coordinate.");
+                }
+                tiled.setTile3DPriority(
+                    TextureId, 0, 0, testTileZ, 3);
+            } else {
+                tiled.markTile3DUsed(
+                    TextureId, 0, 0, testTileZ, volumeCopyFence);
             }
 
-            auto unmapFence = tiled.unmapTile3D(
+            const auto unmapFence = tiled.unmapTile3D(
                 TextureId, 0, 0, testTileZ);
-            if (testTileZ != 0) {
-                unmapFence = tiled.unmapTile3D(TextureId, 0, 0, 0);
-            }
             if (!tiled.waitForFence(unmapFence, 30000)) {
                 throw std::runtime_error(
-                    "Timed out waiting for the Texture3D XYZ tile unmap updates.");
+                    "Timed out waiting for the Texture3D XYZ tile unmap update.");
             }
             (void)tiled.collectCompleted();
 
@@ -1013,7 +1043,7 @@ int main(int argc, char** argv) {
                       << "; tile grid " << info.tilesWide << "x"
                       << info.tilesHigh << "x" << info.tilesDeep
                       << "; " << info.totalTiles
-                      << " logical tiles; XYZ tile round-trip and batched box mapping/copy: OK\n";
+                      << " logical tiles; XYZ mapping, CopyTiles, LRU eviction and batched box copy: OK\n";
         } else if (tiledResourceMode) {
             HRESULT hr = S_OK;
             nullvi::GpuCommandContext tiledContext;
