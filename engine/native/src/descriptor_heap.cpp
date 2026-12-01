@@ -67,6 +67,7 @@ void DescriptorAllocation::reset() noexcept {
     auto retainedResource = std::move(retainedResource_);
     if (!state) {
         handle_ = {};
+        retainedResource.Reset();
         return;
     }
     {
@@ -82,6 +83,7 @@ void DescriptorAllocation::reset() noexcept {
     }
     // Resource COM release occurs after the descriptor heap mutex is unlocked.
     handle_ = {};
+    retainedResource.Reset();
 }
 
 DescriptorHeapArena::DescriptorHeapArena(
