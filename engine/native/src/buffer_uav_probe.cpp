@@ -130,6 +130,20 @@ std::uint64_t runBufferUavComputeSmoke(
     guestAddressSpace.mapBuffer(
         GuestOutputBase, output.Get(), 0, BufferBytes);
     const auto wire = makeStructuredUavWire();
+    const auto freeBeforeBoundaryCheck = descriptorHeap.freeCount();
+    bool rejectedGuestVaOverrun = false;
+    try {
+        (void)guestDescriptors.createBufferViewFromGuestAddress(
+            wire, descriptorHeap, guestAddressSpace,
+            GuestOutputBase + BufferBytes - ElementBytes);
+    } catch (const std::out_of_range&) {
+        rejectedGuestVaOverrun = true;
+    }
+    if (!rejectedGuestVaOverrun ||
+        descriptorHeap.freeCount() != freeBeforeBoundaryCheck) {
+        throw std::runtime_error(
+            "Guest VA descriptor boundary check failed or consumed a descriptor slot.");
+    }
     auto uav = guestDescriptors.createBufferViewFromGuestAddress(
         wire, descriptorHeap, guestAddressSpace, GuestOutputBase);
     if (!uav.hasRetainedResource() || !uav.handle().shaderVisible ||
