@@ -1,0 +1,42 @@
+#pragma once
+
+#include <d3d12.h>
+#include <wrl/client.h>
+#include <cstdint>
+#include <mutex>
+
+namespace nullvi {
+
+// Owns one D3D12 queue and its monotonically increasing fence timeline.
+// submit() serializes ExecuteCommandLists + Signal so returned values describe
+// the exact submission order on this queue.
+class GpuQueue {
+public:
+    GpuQueue() = default;
+    ~GpuQueue();
+
+    GpuQueue(const GpuQueue&) = delete;
+    GpuQueue& operator=(const GpuQueue&) = delete;
+
+    void initialize(ID3D12Device* device,
+                    D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT);
+    std::uint64_t submit(ID3D12CommandList* const* commandLists,
+                         std::uint32_t count);
+    void wait(std::uint64_t fenceValue);
+    std::uint64_t completedValue() const;
+    bool isComplete(std::uint64_t fenceValue) const;
+    ID3D12CommandQueue* queue() const noexcept { return queue_.Get(); }
+    ID3D12Fence* fence() const noexcept { return fence_.Get(); }
+    HRESULT deviceRemovedReason() const noexcept;
+
+private:
+    Microsoft::WRL::ComPtr<ID3D12Device> device_;
+    Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_;
+    Microsoft::WRL::ComPtr<ID3D12Fence> fence_;
+    void* event_{};
+    std::uint64_t nextFenceValue_{1};
+    mutable std::mutex submitMutex_;
+    mutable std::mutex waitMutex_;
+};
+
+} // namespace nullvi
