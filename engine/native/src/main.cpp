@@ -625,15 +625,24 @@ int main(int argc, char** argv) {
                     "Texture3D mapping accepted an out-of-range Z tile or changed pool accounting.");
             }
 
-            const auto mapped3D = tiled.mapTile3D(
-                TextureId, 0, 0, testTileZ);
+            // Map the same XY address in Z=0 and (when available) Z=1.
+            // Both must remain independent logical tiles with distinct slots.
+            const auto mappedBaseZ = tiled.mapTile3D(TextureId, 0, 0, 0);
+            const auto mapped3D = testTileZ == 0
+                ? mappedBaseZ
+                : tiled.mapTile3D(TextureId, 0, 0, testTileZ);
+            const std::uint32_t expectedMappedTiles =
+                testTileZ == 0 ? 1u : 2u;
             auto mappedStats = tiled.stats();
-            if (mappedStats.mappedTiles != 1 ||
-                mappedStats.freeTiles != TileCapacity - 1 ||
-                mapped3D.physicalTile >= TileCapacity) {
+            if (mappedStats.mappedTiles != expectedMappedTiles ||
+                mappedStats.freeTiles != TileCapacity - expectedMappedTiles ||
+                mapped3D.physicalTile >= TileCapacity ||
+                (testTileZ != 0 &&
+                 mapped3D.physicalTile == mappedBaseZ.physicalTile)) {
                 throw std::runtime_error(
-                    "Texture3D XYZ mapping did not reserve exactly one physical tile.");
+                    "Texture3D XYZ mapping aliased different Z coordinates or corrupted tile-pool accounting.");
             }
+            tiled.setTile3DPriority(TextureId, 0, 0, 0, 3);
             tiled.setTile3DPriority(TextureId, 0, 0, testTileZ, 3);
             if (!tiled.waitForFence(mapped3D.mappingFenceValue, 30000)) {
                 throw std::runtime_error(
@@ -773,12 +782,19 @@ int main(int argc, char** argv) {
             }
             tiled.markTile3DUsed(
                 TextureId, 0, 0, testTileZ, volumeCopyFence);
+            if (testTileZ != 0) {
+                tiled.markTile3DUsed(
+                    TextureId, 0, 0, 0, volumeCopyFence);
+            }
 
-            const auto unmapFence = tiled.unmapTile3D(
+            auto unmapFence = tiled.unmapTile3D(
                 TextureId, 0, 0, testTileZ);
+            if (testTileZ != 0) {
+                unmapFence = tiled.unmapTile3D(TextureId, 0, 0, 0);
+            }
             if (!tiled.waitForFence(unmapFence, 30000)) {
                 throw std::runtime_error(
-                    "Timed out waiting for the Texture3D XYZ tile unmap update.");
+                    "Timed out waiting for the Texture3D XYZ tile unmap updates.");
             }
             (void)tiled.collectCompleted();
 
