@@ -56,6 +56,31 @@ bool GpuVirtualAddressSpace::unmap(std::uint64_t guestBase) noexcept {
     return mappings_.erase(guestBase) != 0;
 }
 
+void GpuVirtualAddressSpace::unmapAndRetire(
+    std::uint64_t guestBase, PlacedAllocation& allocation,
+    ID3D12Fence* fence, std::uint64_t fenceValue) {
+    if (!allocation) {
+        throw std::invalid_argument("GPU VA retirement requires a live placed allocation.");
+    }
+    if (!fence || fenceValue == 0) {
+        throw std::invalid_argument("GPU VA retirement requires a fence and non-zero fence value.");
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = mappings_.find(guestBase);
+        if (it == mappings_.end()) {
+            throw std::out_of_range("Cannot retire a guest GPU VA that is not mapped.");
+        }
+        if (it->second.resource.Get() != allocation.get()) {
+            throw std::invalid_argument("Guest GPU VA mapping does not reference the supplied placed allocation.");
+        }
+        mappings_.erase(it);
+    }
+    // If enqueueing throws, allocation remains owned by the caller; the guest
+    // mapping is gone and may be recreated without releasing the backing range.
+    allocation.retireAfter(fence, fenceValue);
+}
+
 GpuVaTranslation GpuVirtualAddressSpace::resolve(
     std::uint64_t guestAddress, std::uint64_t accessBytes) const {
     if (accessBytes == 0 ||
