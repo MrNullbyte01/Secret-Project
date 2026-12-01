@@ -33,6 +33,11 @@ struct TileBatchMappingResult {
     std::uint64_t mappingFenceValue{};
 };
 
+struct TileEvictionResult {
+    std::uint32_t tilesEvicted{};
+    std::uint64_t mappingFenceValue{};
+};
+
 struct TiledResourceStats {
     std::uint32_t tiledResourceTier{};
     std::uint32_t tileCapacity{};
@@ -76,6 +81,19 @@ public:
     std::uint64_t unmapTileRect(std::uint64_t textureId,
                                 std::uint32_t startX, std::uint32_t startY,
                                 std::uint32_t width, std::uint32_t height);
+
+    // Mark the most recent submission on the manager's DIRECT queue that reads
+    // or writes a mapped tile. Call after signalQueueWork() for that submission.
+    void markTileUsed(std::uint64_t textureId, std::uint32_t tileX,
+                      std::uint32_t tileY, std::uint64_t fenceValue);
+    // Lower numeric priority is less important and is evicted first.
+    void setTilePriority(std::uint64_t textureId, std::uint32_t tileX,
+                         std::uint32_t tileY, std::uint32_t priority);
+    // Evict up to maxTiles eligible tiles in this texture, preferring lower
+    // priority then least-recently-used. Only completed-fence tiles are eligible.
+    TileEvictionResult evictLeastRecentlyUsed(std::uint64_t textureId,
+                                               std::uint32_t maxTiles,
+                                               std::uint32_t maximumPriority);
 
     // The command list must use COPY_DEST for upload and COPY_SOURCE for readback
     // on the tiled resource. The buffer must have the matching copy state.
@@ -122,6 +140,9 @@ private:
         std::uint32_t x{};
         std::uint32_t y{};
         std::uint32_t physicalTile{};
+        std::uint32_t priority{};
+        std::uint64_t lastTouch{};
+        std::uint64_t lastUseFenceValue{};
     };
     struct TextureEntry {
         Microsoft::WRL::ComPtr<ID3D12Resource> resource;
@@ -152,6 +173,7 @@ private:
     std::uint32_t tiledResourceTier_{};
     std::uint32_t tileCapacity_{};
     std::uint64_t nextFenceValue_{};
+    std::uint64_t touchClock_{};
     bool poisoned_{};
     mutable std::mutex mutex_;
     std::vector<std::uint32_t> freeTiles_;
