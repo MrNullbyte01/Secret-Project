@@ -53,6 +53,7 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
     std::string line;
     bool inSection = false;
     bool sawHeader = false;
+    bool hasIdColumn = false;
     std::vector<ShaderResourceBinding> result;
 
     while (std::getline(input, line)) {
@@ -66,6 +67,7 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
             if (line.find("HLSL Bind") != std::string::npos &&
                 line.find("Count") != std::string::npos) {
                 sawHeader = true;
+                hasIdColumn = line.find("ID") != std::string::npos;
             }
             continue;
         }
@@ -89,25 +91,17 @@ std::vector<ShaderResourceBinding> parseDxcResourceBindings(std::string_view lis
         }
         if (fields.front().rfind("//", 0) == 0) continue;
 
-        // DXC listings have either six columns (without an internal ID) or
-        // seven columns (with the ID column). Locate the binding token rather
-        // than depending on the table's visual column widths.
-        std::size_t bindingIndex = fields.size();
-        ShaderResourceBinding binding;
-        for (std::size_t i = 1; i < fields.size(); ++i) {
-            if (parseRegister(fields[i], binding)) {
-                bindingIndex = i;
-                break;
-            }
-        }
-        if (bindingIndex == fields.size() || bindingIndex < 4 ||
-            bindingIndex + 1 >= fields.size()) {
-            // Ignore separator/comment lines, but fail closed for a row that
-            // looks like a resource declaration.
+        // DXC's ID column is not the HLSL register binding. Select the
+        // documented HLSL Bind column explicitly: index 5 with ID, 4 without.
+        const std::size_t bindingIndex = hasIdColumn ? 5u : 4u;
+        if (fields.size() != (hasIdColumn ? 7u : 6u)) {
             if (fields.size() >= 5 && fields.front().find_first_of("-=") == std::string::npos)
-                throw std::runtime_error("Unrecognized DXC resource binding row: " + line);
+                throw std::runtime_error("Unexpected DXC resource binding column count: " + line);
             continue;
         }
+        ShaderResourceBinding binding;
+        if (!parseRegister(fields[bindingIndex], binding))
+            throw std::runtime_error("Invalid HLSL register in DXC resource binding row: " + line);
 
         std::uint32_t count{};
         if (!parseUnsigned(fields.back(), count) || count == 0)
