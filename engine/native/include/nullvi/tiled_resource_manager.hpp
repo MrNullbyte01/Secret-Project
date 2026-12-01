@@ -164,6 +164,7 @@ private:
     TextureEntry& requireTextureLocked(std::uint64_t id);
     const TextureEntry& requireTextureLocked(std::uint64_t id) const;
     void ensureHealthyLocked() const;
+    std::uint64_t nextTouchLocked();
 
     Microsoft::WRL::ComPtr<ID3D12Device> device_;
     Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter_;
