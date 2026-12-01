@@ -104,6 +104,12 @@ int main(int argc, char** argv) {
         mib("Upload ceiling:", gpu.plan().uploadBytes);
         mib("Transient ceiling:", gpu.plan().transientBytes);
         mib("Uncommitted safety margin:", gpu.plan().safetyBytes);
+        if (gpu.debugLayerEnabled()) {
+            std::cout << "D3D12 debug layer: enabled\\n";
+        }
+        if (gpu.gpuValidationEnabled()) {
+            std::cout << "GPU-based validation: enabled (high overhead)\\n";
+        }
 
         const bool queueSmokeMode =
             argc >= 2 && std::string(argv[1]) == "--queue-smoke";
