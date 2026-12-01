@@ -336,6 +336,17 @@ int main(int argc, char** argv) {
                 afterOverlapCheck.mappedTiles != 2) {
                 throw std::runtime_error("Overlapping batch tile mapping changed allocator state.");
             }
+            bool oversizedMapHeightRejected = false;
+            try {
+                (void)tiled.mapTileRect(1001, 0, 0, 1, 65536);
+            } catch (const std::exception&) {
+                oversizedMapHeightRejected = true;
+            }
+            if (!oversizedMapHeightRejected ||
+                tiled.stats().mappedTiles != 2 ||
+                tiled.stats().freeTiles != TileCapacity - 2) {
+                throw std::runtime_error("Oversized batch-map height changed tile allocator state.");
+            }
 
             constexpr UINT64 TileBytes = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
             constexpr UINT64 TileRegionBytes = TileBytes * 2;
@@ -407,6 +418,17 @@ int main(int argc, char** argv) {
             }
 
             auto tiledTexture = tiled.texture(1001);
+            bool oversizedCopyHeightRejected = false;
+            try {
+                tiled.copyTileRectFromBuffer(
+                    tileCommandList.Get(), 1001, 0, 0, 1, 65536,
+                    uploadBuffer.Get(), 0);
+            } catch (const std::exception&) {
+                oversizedCopyHeightRejected = true;
+            }
+            if (!oversizedCopyHeightRejected) {
+                throw std::runtime_error("CopyTiles rectangle accepted a height beyond D3D12 tile-region limits.");
+            }
             D3D12_RESOURCE_BARRIER textureBarrier{};
             textureBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             textureBarrier.Transition.pResource = tiledTexture.Get();
@@ -488,6 +510,16 @@ int main(int argc, char** argv) {
             tileResidency.markUsed(9001, tiled.mappingFence(), reused.mappingFenceValue);
             if (reused.physicalTile != batchMap.physicalTiles[0]) {
                 throw std::runtime_error("Completed tiled-resource tile slot was not reused.");
+            }
+
+            bool oversizedUnmapHeightRejected = false;
+            try {
+                (void)tiled.unmapTileRect(1001, 1, 0, 1, 65536);
+            } catch (const std::exception&) {
+                oversizedUnmapHeightRejected = true;
+            }
+            if (!oversizedUnmapHeightRejected || tiled.stats().mappedTiles != 2) {
+                throw std::runtime_error("Oversized batch-unmap height changed tile allocator state.");
             }
 
             bool partialBatchUnmapRejected = false;
