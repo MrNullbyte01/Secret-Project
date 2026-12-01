@@ -430,10 +430,31 @@ std::uint64_t runTextureUavComputeSmoke(
     // The registered binding retains the PSO, root signature and descriptor heap.
     constexpr std::uint32_t Nvc1TextureFillPipelineId = 0x4e560101u;
     GuestCommandProcessor guestProcessor;
+    guestProcessor.registerResource(TextureResourceId0, target.Get());
+    guestProcessor.registerResource(TextureResourceId1, target1.Get());
+    const auto firstUavIdentity = decodeGuestTexture2DDescriptor(guestWires[0]);
+    const auto secondUavIdentity = decodeGuestTexture2DDescriptor(guestWires[1]);
+    const std::array<GuestComputeResourceAccess, 2> fillAccesses{{
+        {firstUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite},
+        {secondUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite},
+    }};
+    const std::array<GuestComputeDescriptorBinding, 2> fillBindings{{
+        {firstUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite,
+         0, 0, GuestComputeDescriptorDimension::Texture2D,
+         static_cast<std::uint32_t>(firstUavIdentity.format), false,
+         firstUavIdentity.mostDetailedMip, firstUavIdentity.mipLevels,
+         firstUavIdentity.planeSlice},
+        {secondUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite,
+         1, 0, GuestComputeDescriptorDimension::Texture2D,
+         static_cast<std::uint32_t>(secondUavIdentity.format), false,
+         secondUavIdentity.mostDetailedMip, secondUavIdentity.mipLevels,
+         secondUavIdentity.planeSlice},
+    }};
     guestProcessor.registerComputePipeline(
         Nvc1TextureFillPipelineId, pipeline.state.Get(),
         pipeline.rootSignature.Get(), descriptors.heap(),
-        uavAllocations[0].handle().gpu);
+        uavAllocations[0].handle().gpu, fillAccesses, fillBindings,
+        pipeline.reflectedBindings);
     const auto dispatchStream = makeNvc1DispatchStream(
         Nvc1TextureFillPipelineId, TextureWidth / 8, TextureHeight / 8, 1);
     guestProcessor.record(dispatchStream, commands.Get(), stateTracker);
