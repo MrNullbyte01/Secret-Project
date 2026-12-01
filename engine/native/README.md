@@ -102,18 +102,16 @@ The 32-byte little-endian record is an internal NULL-VI ABI, not Xbox/XG bytes:
 |---:|---:|---|
 | 0 | 4 | Magic `NVD1` |
 | 4 | 2 | Version (`1`) |
-| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer, `3` SRV 2D texture, `4` UAV 2D texture) |
-| 7 | 1 | Dimension (`1` buffer, `2` 2D texture) |
+| 6 | 1 | Kind (`1` SRV buffer, `2` UAV buffer, `3` SRV Texture2D, `4` UAV Texture2D, `5` SRV Texture3D, `6` UAV Texture3D) |
+| 7 | 1 | Dimension (`1` buffer, `2` Texture2D, `3` Texture2DArray, `4` Texture3D) |
 | 8 | 4 | Buffer: format (`0` structured, `1` R32 float, `2` R32 uint, `3` R32 sint, `4` R16 float, `5` R16 uint, `6` R8 uint). Texture: exact typed `DXGI_FORMAT` matching the registered resource |
 | 12 | 4 | Registered resource ID |
 | 16 | 4 | Buffer: first element. Texture: most detailed mip |
-| 20 | 4 | Buffer: element count. Texture: mip count |
-| 24 | 4 | Buffer: structure stride. Texture2D: plane slice. Texture2DArray: first array slice. Texture3D UAV: first W slice (Texture3D SRV: reserved zero) |
-| 28 | 4 | Buffer/Texture2D: reserved zero. Texture2DArray: array size. Texture3D UAV: W-slice count (Texture3D SRV: reserved zero) |
-| 24 | 4 | Buffer: structure stride (zero for typed formats). Texture: plane slice (currently zero only) |
-| 28 | 4 | Reserved; must be zero |
+| 20 | 4 | Buffer: element count. Texture: mip count (Texture UAVs select exactly one mip) |
+| 24 | 4 | Buffer: structure stride (zero for typed formats). Texture2D: plane slice (zero only). Texture2DArray: first array slice. Texture3D SRV: reserved zero. Texture3D UAV: first W slice |
+| 28 | 4 | Buffer/Texture2D: reserved zero. Texture2DArray: array size. Texture3D SRV: reserved zero. Texture3D UAV: W-slice count |
 
-Buffer SRV/UAV views are range-checked against the actual D3D12 buffer size; buffer UAV creation requires `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`. Texture SRV/UAV views accept single-slice, non-MSAA 2D textures and require the descriptor format to exactly match the registered resource format. SRVs reject resources created with `DENY_SHADER_RESOURCE`; UAVs require `ALLOW_UNORDERED_ACCESS`, a valid mip slice, and adapter support for typed 2D UAV stores. An SRV selects a mip range, while a UAV selects exactly one mip. This can create host views for a reserved tiled texture, but it does not decode Xbox/XG texture descriptors or emulate Xbox tile swizzles.
+Buffer SRV/UAV views are range-checked against the actual D3D12 buffer size; buffer UAV creation requires `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`. Texture2D and Texture2DArray SRV/UAV views accept non-MSAA textures and require the descriptor format to exactly match the registered resource format. Texture3D views require a true `TEXTURE3D` resource. SRVs reject resources created with `DENY_SHADER_RESOURCE`; UAVs require `ALLOW_UNORDERED_ACCESS`, a valid mip/W interval, and adapter support for typed UAV stores. An SRV selects a mip range, while a UAV selects exactly one mip. Texture3D state tracking is per mip subresource, not per W slice. These are host-side D3D12 views; they do not decode Xbox/XG texture descriptors or emulate Xbox tile swizzles.
 
 ## RTX 3050 Ti policy
 
