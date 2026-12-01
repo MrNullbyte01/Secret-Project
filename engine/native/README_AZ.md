@@ -36,14 +36,18 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --va-smoke
 .\engine\native\build\Release\nullvi-host.exe --descriptor-smoke
 .\engine\native\build\Release\nullvi-host.exe --guest-descriptor-smoke
+.\engine\native\build\Release\nullvi-host.exe --descriptor-deferred-smoke
 .\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
-.\\engine\\native\\build\\Release\\nullvi-host.exe --descriptor-deferred-smoke
+.\engine\native\build\Release\nullvi-host.exe --texture-uav-compute-smoke
 ~~~
 
 
 ### D3D12 tiled texture və 64 KiB tile streaming
 Tiled smoke test reserved texture-ı `GuestDescriptorTable`-a qeydiyyata alır və daxili `NVD1` descriptor-dan host D3D12 Texture2D SRV yaradır. `--guest-descriptor-smoke` ayrıca buffer SRV/UAV və Texture2D SRV/UAV descriptor-larını yaradır; UAV flag-i olmayan texture və resursdan kənar UAV mip slice rədd edilməlidir.
 
+### Texture2D UAV compute dispatch və readback
+
+`--texture-uav-compute-smoke` `engine/native/shaders/texture_uav_fill.hlsl` faylını DXC ilə compile edir, bir root UAV descriptor table olan compute PSO yaradır, daxili `NVD1` Texture2D UAV descriptor-ını host D3D12 view-a çevirir və 128×128 RGBA8 texture-a compute dispatch ilə data yazır. Sonra texture COPY_SOURCE state-inə keçirilir, readback buffer-a kopyalanır və 16,384 pixel-in hamısında R/G gradient, blue və alpha dəyərləri yoxlanılır. Başqa working directory-dən başladıqda shader faylının yolunu ikinci arqument kimi verə bilərsən. Bu native D3D12 compute/descriptor/readback smoke testidir; Xbox shader translator və ya GTA VI asset yolu deyil. CI yalnız kodu compile edir, GPU smoke-u icra etmir. Testi DXC quraşdırılmış Windows adapterində işə salmaq lazımdır. Descriptor translator view yaratmazdan əvvəl typed UAV store dəstəyini yoxlayır.
 
 `TiledResourceManager` əvvəlcə `TiledResourcesTier` və formatın `D3D12_FORMAT_SUPPORT2_TILED` imkanını yoxlayır. Birinci versiya yalnız standart (packed olmayan), bir-mipli, bir-slice 2D texture-ları dəstəkləyir. Reserved texture virtual sahə tutur, fiziki yaddaş isə məhdud default-heap tile pool-dan ayrılır. `mapTile`/`unmapTile` tək tile, `mapTileRect`/`unmapTileRect` isə düzbucaqlı region üçün bir `UpdateTileMappings` çağırışı edir. Regionun fiziki tile indeksləri ardıcıl olmasa da, manager hər slotu ayrıca heap range kimi ötürür. Fiziki slot fence tamamlanana qədər pending siyahıda saxlanılır. `copyTileFromBuffer`/`copyTileToBuffer` tək 64 KiB tile, `copyTileRectFromBuffer`/`copyTileRectToBuffer` isə düzbucaqlı region üçün bir `CopyTiles` çağırır. Resource state keçidlərini caller etməlidir: upload üçün texture COPY_DEST, buffer COPY_SOURCE; readback üçün texture COPY_SOURCE, buffer COPY_DEST olmalıdır. Manager-ə verilən DIRECT queue texture-dan istifadə edən command-ləri də sıralamalıdır; əks halda xarici sinxronizasiya tələb olunur.
 
