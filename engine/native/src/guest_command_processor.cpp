@@ -9,89 +9,163 @@ namespace nullvi {
 
 void GuestCommandProcessor::registerResource(
     std::uint32_t guestResourceId, ID3D12Resource* hostResource) {
-    if (guestResourceId == 0 || !hostResource) {
-        throw std::invalid_argument(
-            "Guest command resource registration requires a nonzero ID and host resource.");
-    }
+    if (guestResourceId == 0 || !hostResource)
+        throw std::invalid_argument("Resource registration requires a nonzero ID and host resource.");
     Microsoft::WRL::ComPtr<ID3D12Resource> retained = hostResource;
     std::lock_guard lock(mutex_);
-    const auto [it, inserted] =
-        resources_.emplace(guestResourceId, std::move(retained));
-    if (!inserted) {
-        throw std::invalid_argument(
-            "Guest command resource ID is already registered.");
-    }
+    if (!resources_.emplace(guestResourceId, std::move(retained)).second)
+        throw std::invalid_argument("Guest command resource ID is already registered.");
 }
 
-bool GuestCommandProcessor::unregisterResource(
-    std::uint32_t guestResourceId) noexcept {
-    if (guestResourceId == 0) {
-        return false;
-    }
+bool GuestCommandProcessor::unregisterResource(std::uint32_t id) noexcept {
+    if (id == 0) return false;
     std::lock_guard lock(mutex_);
-    return resources_.erase(guestResourceId) != 0;
+    return resources_.erase(id) != 0;
+}
+
+void GuestCommandProcessor::registerComputePipeline(
+    std::uint32_t pipelineId, ID3D12PipelineState* pipeline,
+    ID3D12RootSignature* rootSignature, ID3D12DescriptorHeap* descriptorHeap,
+    D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable) {
+    if (pipelineId == 0 || !pipeline || !rootSignature || !descriptorHeap ||
+        descriptorTable.ptr == 0)
+        throw std::invalid_argument("Compute pipeline registration has a null or zero argument.");
+
+    const auto heapDesc = descriptorHeap->GetDesc();
+    if (heapDesc.Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+        (heapDesc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) == 0)
+        throw std::invalid_argument("Compute pipeline requires a shader-visible CBV/SRV/UAV heap.");
+
+    GuestComputePipelineBinding binding;
+    binding.pipeline = pipeline;
+    binding.rootSignature = rootSignature;
+    binding.descriptorHeap = descriptorHeap;
+    binding.descriptorTable = descriptorTable;
+
+    std::lock_guard lock(mutex_);
+    if (!pipelines_.emplace(pipelineId, std::move(binding)).second)
+        throw std::invalid_argument("Guest compute pipeline ID is already registered.");
+}
+
+bool GuestCommandProcessor::unregisterComputePipeline(std::uint32_t id) noexcept {
+    if (id == 0) return false;
+    std::lock_guard lock(mutex_);
+    return pipelines_.erase(id) != 0;
 }
 
 void GuestCommandProcessor::record(
     std::span<const std::byte> stream,
     ID3D12GraphicsCommandList* commandList,
     ResourceStateTracker& states) const {
-    if (!commandList) {
-        throw std::invalid_argument(
-            "Guest command processor requires a D3D12 graphics command list.");
-    }
+    if (!commandList)
+        throw std::invalid_argument("Guest command processor requires a D3D12 graphics command list.");
 
     const auto commands = parseGuestCommandStream(stream);
-    struct BarrierOperation {
+    struct Operation {
+        GuestCommandOpcode opcode{};
         Microsoft::WRL::ComPtr<ID3D12Resource> resource;
         D3D12_RESOURCE_STATES after{};
+        GuestComputePipelineBinding compute;
+        UINT x{}, y{}, z{};
     };
-    std::vector<BarrierOperation> operations;
+    std::vector<Operation> operations;
     operations.reserve(commands.size());
 
     std::lock_guard lock(mutex_);
     std::unordered_map<ID3D12Resource*, D3D12_RESOURCE_STATES> simulatedStates;
 
-    // Preflight the entire stream before emitting the first native barrier.
+    // Full preflight: no native command is emitted until every packet is valid.
     for (const auto& command : commands) {
         if (command.opcode == GuestCommandOpcode::Nop) {
+            operations.push_back({GuestCommandOpcode::Nop});
             continue;
         }
-        if (command.opcode != GuestCommandOpcode::BarrierAll) {
-            throw std::invalid_argument(
-                "Guest command processor encountered an unsupported decoded opcode.");
-        }
+        if (command.opcode == GuestCommandOpcode::BarrierAll) {
+            const auto it = resources_.find(command.objectId);
+            if (it == resources_.end())
+                throw std::invalid_argument("NVC1 barrier references an unregistered resource ID.");
 
-        const auto resourceIt = resources_.find(command.resourceId);
-        if (resourceIt == resources_.end()) {
-            throw std::invalid_argument(
-                "NVC1 command references an unregistered guest resource ID.");
-        }
-        auto* hostResource = resourceIt->second.Get();
-        auto stateIt = simulatedStates.find(hostResource);
-        const auto currentState =
-            stateIt == simulatedStates.end()
-                ? states.state(hostResource)
-                : stateIt->second;
-        if (static_cast<std::uint32_t>(currentState) != command.beforeState) {
-            throw std::invalid_argument(
-                "NVC1 barrier before-state does not match tracked host resource state.");
-        }
+            auto* resource = it->second.Get();
+            const auto stateIt = simulatedStates.find(resource);
+            const auto before = stateIt == simulatedStates.end()
+                ? states.state(resource) : stateIt->second;
+            if (static_cast<std::uint32_t>(before) != command.arg0)
+                throw std::invalid_argument("NVC1 barrier before-state mismatches ResourceStateTracker.");
 
-        const auto after = static_cast<D3D12_RESOURCE_STATES>(command.afterState);
-        simulatedStates[hostResource] = after;
-        operations.push_back({resourceIt->second, after});
+            constexpr std::uint32_t KnownStateBits =
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+                D3D12_RESOURCE_STATE_INDEX_BUFFER |
+                D3D12_RESOURCE_STATE_RENDER_TARGET |
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS |
+                D3D12_RESOURCE_STATE_DEPTH_WRITE |
+                D3D12_RESOURCE_STATE_DEPTH_READ |
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                D3D12_RESOURCE_STATE_STREAM_OUT |
+                D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT |
+                D3D12_RESOURCE_STATE_COPY_DEST |
+                D3D12_RESOURCE_STATE_COPY_SOURCE |
+                D3D12_RESOURCE_STATE_RESOLVE_DEST |
+                D3D12_RESOURCE_STATE_RESOLVE_SOURCE |
+                D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE |
+                D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE;
+            if ((command.arg1 & ~KnownStateBits) != 0 ||
+                command.arg1 == D3D12_RESOURCE_STATE_GENERIC_READ ||
+                command.arg1 == D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE)
+                throw std::invalid_argument("NVC1 barrier requests unsupported resource-state bits.");
+
+            const auto after = static_cast<D3D12_RESOURCE_STATES>(command.arg1);
+            simulatedStates[resource] = after;
+            Operation op{};
+            op.opcode = GuestCommandOpcode::BarrierAll;
+            op.resource = it->second;
+            op.after = after;
+            operations.push_back(std::move(op));
+            continue;
+        }
+        if (command.opcode == GuestCommandOpcode::Dispatch) {
+            const auto it = pipelines_.find(command.objectId);
+            if (it == pipelines_.end())
+                throw std::invalid_argument("NVC1 dispatch references an unregistered compute pipeline ID.");
+            Operation op{};
+            op.opcode = GuestCommandOpcode::Dispatch;
+            op.compute = it->second;
+            op.x = command.arg0;
+            op.y = command.arg1;
+            op.z = command.arg2;
+            operations.push_back(std::move(op));
+            continue;
+        }
+        throw std::invalid_argument("Guest command processor encountered an unsupported opcode.");
     }
 
-    for (const auto& operation : operations) {
-        states.transitionAll(commandList, operation.resource.Get(),
-                             operation.after);
+    for (const auto& op : operations) {
+        switch (op.opcode) {
+        case GuestCommandOpcode::Nop:
+            break;
+        case GuestCommandOpcode::BarrierAll:
+            states.transitionAll(commandList, op.resource.Get(), op.after);
+            break;
+        case GuestCommandOpcode::Dispatch: {
+            ID3D12DescriptorHeap* heaps[] = {op.compute.descriptorHeap.Get()};
+            commandList->SetDescriptorHeaps(1, heaps);
+            commandList->SetComputeRootSignature(op.compute.rootSignature.Get());
+            commandList->SetPipelineState(op.compute.pipeline.Get());
+            commandList->SetComputeRootDescriptorTable(0, op.compute.descriptorTable);
+            commandList->Dispatch(op.x, op.y, op.z);
+            break;
+        }
+        }
     }
 }
 
 std::size_t GuestCommandProcessor::registeredResourceCount() const noexcept {
     std::lock_guard lock(mutex_);
     return resources_.size();
+}
+std::size_t GuestCommandProcessor::registeredComputePipelineCount() const noexcept {
+    std::lock_guard lock(mutex_);
+    return pipelines_.size();
 }
 
 } // namespace nullvi
