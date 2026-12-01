@@ -258,7 +258,7 @@ int main(int argc, char** argv) {
                 reused.handle().generation == originalGeneration) {
                 throw std::runtime_error("Reclaimed descriptor slot did not advance its generation.");
             }
-            std::cout << "Fence-deferred descriptor slot reclamation and generation safety: OK\\n";
+            std::cout << "Fence-deferred descriptor slot reclamation and generation safety: OK\n";
         } else if (deferredReleaseMode) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             auto allocation = arena.allocateBuffer(
