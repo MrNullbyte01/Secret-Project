@@ -1,6 +1,7 @@
 #include "nullvi/guest_command_processor.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -8,6 +9,19 @@
 
 namespace nullvi {
 namespace {
+
+GuestComputeDescriptorDimension reflectedDimension(const std::string& dimension) {
+    std::string normalized;
+    normalized.reserve(dimension.size());
+    for (const unsigned char ch : dimension)
+        normalized.push_back(static_cast<char>(std::tolower(ch)));
+    if (normalized == "buf" || normalized == "buffer")
+        return GuestComputeDescriptorDimension::Buffer;
+    if (normalized == "2d" || normalized == "texture2d")
+        return GuestComputeDescriptorDimension::Texture2D;
+    throw std::invalid_argument(
+        "DXC reflection contains a resource dimension unsupported by the NVC1 descriptor ABI.");
+}
 
 bool isValidD3D12TransitionState(std::uint32_t state) noexcept {
     constexpr std::uint32_t knownBits =
@@ -172,7 +186,8 @@ void GuestCommandProcessor::registerComputePipeline(
                 "NVC1 compute root table currently supports reflected SRV and UAV resources only.");
         for (std::uint32_t i = 0; i < reflected.count; ++i) {
             reflectedSlots.push_back({
-                0, kind, reflected.shaderRegister + i, reflected.registerSpace
+                0, kind, reflected.shaderRegister + i, reflected.registerSpace,
+                reflectedDimension(reflected.dimension)
             });
         }
     }
@@ -188,7 +203,8 @@ void GuestCommandProcessor::registerComputePipeline(
     for (std::size_t i = 0; i < reflectedSlots.size(); ++i) {
         if (reflectedSlots[i].kind != binding.descriptorBindings[i].kind ||
             reflectedSlots[i].shaderRegister != binding.descriptorBindings[i].shaderRegister ||
-            reflectedSlots[i].registerSpace != binding.descriptorBindings[i].registerSpace) {
+            reflectedSlots[i].registerSpace != binding.descriptorBindings[i].registerSpace ||
+            reflectedSlots[i].dimension != binding.descriptorBindings[i].dimension) {
             throw std::invalid_argument(
                 "DXC reflected register layout does not match the NVD1 descriptor table.");
         }
