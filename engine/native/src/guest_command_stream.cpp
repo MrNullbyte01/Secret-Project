@@ -81,6 +81,13 @@ std::vector<GuestCommand> parseGuestCommandStream(
             commands.push_back({GuestCommandOpcode::BarrierAll,
                                 objectId, arg0, arg1, 0});
             break;
+        case GuestCommandOpcode::BarrierSubresource:
+            if (objectId == 0 || arg1 == arg2 || arg3 != 0)
+                throw std::invalid_argument(
+                    "NVC1 subresource barrier packet has invalid operands");
+            commands.push_back({GuestCommandOpcode::BarrierSubresource,
+                                objectId, arg0, arg1, arg2, 0});
+            break;
         case GuestCommandOpcode::Dispatch:
             if (objectId == 0 || arg0 == 0 || arg1 == 0 || arg2 == 0 ||
                 arg0 > 65535 || arg1 > 65535 || arg2 > 65535 || arg3 != 0)
