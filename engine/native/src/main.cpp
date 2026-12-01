@@ -137,6 +137,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--texture-uav-compute-smoke";
         const bool textureMipSubresourceMode =
             argc >= 2 && std::string(argv[1]) == "--texture-mip-subresource-smoke";
+        const bool texture2DArraySubresourceMode =
+            argc >= 2 && std::string(argv[1]) == "--texture-array-subresource-smoke";
         const bool bufferUavComputeMode =
             argc >= 2 && std::string(argv[1]) == "--buffer-uav-compute-smoke";
         if (queueSmokeMode) {
@@ -183,6 +185,14 @@ int main(int argc, char** argv) {
                 gpu.device(), shader);
             std::cout << "NVC1 four-mip Texture2D UAV dispatch + per-mip barriers + readback: "
                       << verifiedPixels << " verified texels across four mip levels\n";
+        } else if (texture2DArraySubresourceMode) {
+            const std::filesystem::path shader = argc >= 3
+                ? std::filesystem::path(argv[2])
+                : std::filesystem::path("engine/native/shaders/texture_uav_fill.hlsl");
+            const auto verifiedPixels = nullvi::runTexture2DArraySubresourceSmoke(
+                gpu.device(), shader);
+            std::cout << "NVC1 Texture2DArray per-slice/per-mip UAV dispatch + readback: "
+                      << verifiedPixels << " verified texels across two slices and three mips\n";
         } else if (bufferUavComputeMode) {
             const std::filesystem::path shader = argc >= 3
                 ? std::filesystem::path(argv[2])
