@@ -18,6 +18,7 @@
 #include "nullvi/texture_mip_probe.hpp"
 #include "nullvi/texture_3d_probe.hpp"
 #include "nullvi/buffer_uav_probe.hpp"
+#include <algorithm>
 #include <iostream>
 #include <array>
 #include <cstddef>
