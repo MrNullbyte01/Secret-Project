@@ -39,6 +39,10 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 ~~~
 
 
+### Guest GPU VA + fence-deferred resource retirement
+
+`GpuVirtualAddressSpace::unmapAndRetire()` verifies that the guest mapping refers to the supplied placed allocation, removes the guest mapping, then queues the allocation for fence-deferred release. The caller must stop new GPU submissions for that mapping and signal the fence only after its final GPU use. The `--va-deferred-release-smoke` mode checks that address translation fails after unmap, the heap range remains unavailable before fence completion, and the range is reclaimed afterward. This is a CPU-signaled fence lifecycle test, not a guest GPU workload.
+
 ### Fence-deferred placed resource release
 
 `PlacedAllocation::retireAfter(fence, value)` retains both the D3D12 resource and its heap range until `GetCompletedValue()` reaches the supplied fence value. Call `PlacedHeapArena::collectCompleted()` periodically to reclaim completed ranges. The caller is responsible for signaling the fence after the final GPU use; immediate `reset()` remains an immediate release and is only safe when no queued GPU work references the resource. If `GetCompletedValue()` reports the device-removed sentinel, the range is deliberately not recycled.
