@@ -27,6 +27,7 @@ add_library(nullvi_core
   src/render_probe.cpp
   src/texture_uav_probe.cpp
   src/texture_mip_probe.cpp
+  src/texture_3d_probe.cpp
   src/buffer_uav_probe.cpp
 )
 target_include_directories(nullvi_core PUBLIC include)
