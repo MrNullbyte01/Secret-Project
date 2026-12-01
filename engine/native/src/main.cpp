@@ -481,35 +481,104 @@ int main(int argc, char** argv) {
             const D3D12_RANGE noReadbackWrite{0, 0};
             readbackBuffer->Unmap(0, &noReadbackWrite);
 
-            bool duplicateRejected = false;
-            try {
-                (void)tiled.mapTile(1001, 0, 0);
-            } catch (const std::exception&) {
-                duplicateRejected = true;
+            // Mark tile (0,0) as completed, then deliberately stall the DIRECT
+            // queue before tile (1,0)'s last-use fence to test safe LRU eviction.
+            tiled.setTilePriority(1001, 0, 0, 0);
+            tiled.setTilePriority(1001, 1, 0, 5);
+            tiled.markTileUsed(1001, 0, 0, copyFence);
+
+            Microsoft::WRL::ComPtr<ID3D12Fence> residencyGate;
+            hr = gpu.device()->CreateFence(
+                0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&residencyGate));
+            if (FAILED(hr)) {
+                throw std::runtime_error("CreateFence failed for deterministic tile LRU test.");
             }
-            if (!duplicateRejected) {
-                throw std::runtime_error("Tiled texture manager accepted a duplicate logical tile mapping.");
+            hr = queue->Wait(residencyGate.Get(), 1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("DIRECT queue Wait failed for deterministic tile LRU test.");
+            }
+            const auto blockedTileFence = tiled.signalQueueWork();
+            tileResidency.markUsed(9001, tiled.mappingFence(), blockedTileFence);
+            tiled.markTileUsed(1001, 1, 0, blockedTileFence);
+
+            const auto fenceProtectedEviction =
+                tiled.evictLeastRecentlyUsed(1001, 2, 10);
+            const auto afterFenceProtectedEviction = tiled.stats();
+            if (fenceProtectedEviction.tilesEvicted != 1 ||
+                fenceProtectedEviction.mappingFenceValue <= blockedTileFence ||
+                afterFenceProtectedEviction.mappedTiles != 1 ||
+                afterFenceProtectedEviction.pendingTileReleases != 1 ||
+                afterFenceProtectedEviction.freeTiles != TileCapacity - 2) {
+                throw std::runtime_error("Tile LRU eviction failed to protect the tile whose last-use fence is pending.");
             }
 
-            const auto unmapFence = tiled.unmapTile(1001, 0, 0);
-            tileResidency.markUsed(9001, tiled.mappingFence(), unmapFence);
-            auto beforeCollect = tiled.stats();
-            if (beforeCollect.freeTiles != TileCapacity - 2 ||
-                beforeCollect.pendingTileReleases != 1 ||
-                beforeCollect.mappedTiles != 1) {
-                throw std::runtime_error("Unmapped physical tile was recycled before explicit fence collection.");
+            hr = residencyGate->Signal(1);
+            if (FAILED(hr)) {
+                throw std::runtime_error("CPU fence signal failed for deterministic tile LRU test.");
             }
-            if (!tiled.waitForFence(unmapFence, 30000)) {
-                throw std::runtime_error("Timed out waiting for tiled-resource unmap fence.");
-            }
-            if (tiled.collectCompleted() != 1) {
-                throw std::runtime_error("Completed tiled-resource tile was not reclaimed.");
+            if (!tiled.waitForFence(fenceProtectedEviction.mappingFenceValue, 30000) ||
+                tiled.collectCompleted() != 1) {
+                throw std::runtime_error("Fence-protected LRU tile was not reclaimed after the queue wait completed.");
             }
 
             const auto reused = tiled.mapTile(1001, 2, 0);
             tileResidency.markUsed(9001, tiled.mappingFence(), reused.mappingFenceValue);
             if (reused.physicalTile != batchMap.physicalTiles[0]) {
-                throw std::runtime_error("Completed tiled-resource tile slot was not reused.");
+                throw std::runtime_error("LRU-evicted tile slot was not reused after fence completion.");
+            }
+            tiled.setTilePriority(1001, 1, 0, 100);
+            tiled.setTilePriority(1001, 2, 0, 0);
+            tiled.markTileUsed(1001, 2, 0, reused.mappingFenceValue);
+            if (!tiled.waitForFence(reused.mappingFenceValue, 30000)) {
+                throw std::runtime_error("Timed out waiting for the remapped tile before priority eviction.");
+            }
+
+            const auto priorityEviction =
+                tiled.evictLeastRecentlyUsed(1001, 1, 0);
+            if (priorityEviction.tilesEvicted != 1) {
+                throw std::runtime_error("Tile eviction did not reclaim the eligible low-priority tile.");
+            }
+            tileResidency.markUsed(9001, tiled.mappingFence(), priorityEviction.mappingFenceValue);
+            if (!tiled.waitForFence(priorityEviction.mappingFenceValue, 30000) ||
+                tiled.collectCompleted() != 1) {
+                throw std::runtime_error("Low-priority tile was not reclaimed after its eviction fence.");
+            }
+
+            const auto reusedAfterPriority = tiled.mapTile(1001, 2, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(),
+                                   reusedAfterPriority.mappingFenceValue);
+            if (reusedAfterPriority.physicalTile != reused.physicalTile) {
+                throw std::runtime_error("Priority-evicted physical tile slot was not reused.");
+            }
+
+            const auto singleUnmapFence = tiled.unmapTile(1001, 2, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(), singleUnmapFence);
+            const auto afterSingleUnmap = tiled.stats();
+            if (afterSingleUnmap.mappedTiles != 1 ||
+                afterSingleUnmap.pendingTileReleases != 1 ||
+                afterSingleUnmap.freeTiles != TileCapacity - 2) {
+                throw std::runtime_error("Single-tile unmap did not defer the physical tile slot.");
+            }
+            if (!tiled.waitForFence(singleUnmapFence, 30000) ||
+                tiled.collectCompleted() != 1) {
+                throw std::runtime_error("Single-unmapped tile was not reclaimed after its fence.");
+            }
+
+            const auto remappedForBatch = tiled.mapTile(1001, 2, 0);
+            tileResidency.markUsed(9001, tiled.mappingFence(),
+                                   remappedForBatch.mappingFenceValue);
+            if (remappedForBatch.physicalTile != reusedAfterPriority.physicalTile) {
+                throw std::runtime_error("Single-unmapped physical tile slot was not reused.");
+            }
+
+            bool duplicateRejected = false;
+            try {
+                (void)tiled.mapTile(1001, 1, 0);
+            } catch (const std::exception&) {
+                duplicateRejected = true;
+            }
+            if (!duplicateRejected) {
+                throw std::runtime_error("Tiled texture manager accepted a duplicate logical tile mapping.");
             }
 
             bool oversizedUnmapHeightRejected = false;
@@ -524,8 +593,8 @@ int main(int argc, char** argv) {
 
             bool partialBatchUnmapRejected = false;
             try {
-                // Tile (0,0) was already unmapped; (1,0) is still mapped.
-                // The batch must reject the full region without unmapping (1,0).
+                // Tile (0,0) was evicted; (1,0) is still mapped.
+                // The batch must reject the region without unmapping (1,0).
                 (void)tiled.unmapTileRect(1001, 0, 0, 2, 1);
             } catch (const std::exception&) {
                 partialBatchUnmapRejected = true;
