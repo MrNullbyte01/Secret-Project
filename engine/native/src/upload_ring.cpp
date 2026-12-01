@@ -30,13 +30,16 @@ UploadRing::UploadRing(ResourceAllocator& allocator, GpuQueue& queue,
 }
 
 UploadRing::~UploadRing() {
-    // Keep the upload allocation alive until the last explicitly retired GPU
-    // read has completed. Device removal is terminal, so the resource can then
-    // be released without waiting for an impossible completion value.
-    if (queue_ && lastFenceValue_ != 0) {
+    // Flush every submission already placed on the owning queue before the
+    // mapped upload resource is released. This also protects destruction when
+    // a caller forgot to retire a slice explicitly. Device removal is terminal.
+    if (queue_) {
         try {
-            queue_->wait(lastFenceValue_,
-                std::numeric_limits<std::uint32_t>::max());
+            const auto latestSubmitted = queue_->lastSubmittedValue();
+            if (latestSubmitted != 0) {
+                queue_->wait(latestSubmitted,
+                    std::numeric_limits<std::uint32_t>::max());
+            }
         } catch (...) {
         }
     }
@@ -85,7 +88,6 @@ void UploadRing::retire(const UploadRingSlice& slice,
             "Upload ring slice must retire against the latest submitted fence of its owning GpuQueue.");
     }
     allocator_.retire(slice.token, fenceValue);
-    if (fenceValue > lastFenceValue_) lastFenceValue_ = fenceValue;
 }
 
 void UploadRing::cancel(const UploadRingSlice& slice) {
