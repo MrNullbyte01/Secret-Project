@@ -129,6 +129,7 @@ ShaderCompileResult ShaderCompiler::compile(const std::filesystem::path& source,
         std::error_code ignored;
         std::filesystem::remove(output, ignored);
         throw std::runtime_error("DXC did not produce the requested -Fc assembly listing");
-    }\n    return {output, false, parseDxcResourceBindings(readFile(assembly))};
+    }
+    return {output, false, parseDxcResourceBindings(readFile(assembly))};
 }
 }
