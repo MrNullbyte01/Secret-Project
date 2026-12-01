@@ -308,6 +308,23 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error(
             "NVC1 registration accepted a Texture2D descriptor for a reflected buffer resource.");
     }
+    auto wrongTypedBufferFormat = firstPassDescriptors;
+    wrongTypedBufferFormat[0].typedBufferFormat = true;
+    wrongTypedBufferFormat[0].wireFormat =
+        static_cast<std::uint32_t>(GuestBufferFormat::R32Sint);
+    bool rejectedTypedFormatMismatch = false;
+    try {
+        processor.registerComputePipeline(0x4e56020cu, pipeline.state.Get(),
+            pipeline.rootSignature.Get(), tableHeap.heap(), firstTable[0].handle().gpu,
+            firstPassAccesses, wrongTypedBufferFormat, pipeline.reflectedBindings);
+    } catch (const std::invalid_argument&) {
+        rejectedTypedFormatMismatch = true;
+    }
+    if (!rejectedTypedFormatMismatch ||
+        processor.registeredComputePipelineCount() != 0) {
+        throw std::runtime_error(
+            "NVC1 registration accepted an incompatible typed-buffer scalar format.");
+    }
     auto invalidRegisterLayout = firstPassDescriptors;
     invalidRegisterLayout[0].shaderRegister = 1; // First SRV must be t0.
     bool rejectedWrongShaderRegister = false;
