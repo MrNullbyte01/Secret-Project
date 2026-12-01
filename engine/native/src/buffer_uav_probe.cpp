@@ -251,13 +251,17 @@ std::uint64_t runBufferUavComputeSmoke(
         {OutputAId, GuestComputeAccessKind::ShaderRead},
         {OutputBId, GuestComputeAccessKind::UnorderedWrite},
     }};
+    const auto firstSrvIdentity = decodeGuestBufferDescriptor(wireInput);
+    const auto firstUavIdentity = decodeGuestBufferDescriptor(wireA);
+    const auto secondSrvIdentity = decodeGuestBufferDescriptor(wireAAsSrv);
+    const auto secondUavIdentity = decodeGuestBufferDescriptor(secondTableWire[1]);
     const std::array<GuestComputeDescriptorBinding, 2> firstPassDescriptors{{
-        {InputId, GuestComputeAccessKind::ShaderRead},
-        {OutputAId, GuestComputeAccessKind::UnorderedWrite},
+        {firstSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead},
+        {firstUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite},
     }};
     const std::array<GuestComputeDescriptorBinding, 2> secondPassDescriptors{{
-        {OutputAId, GuestComputeAccessKind::ShaderRead},
-        {OutputBId, GuestComputeAccessKind::UnorderedWrite},
+        {secondSrvIdentity.resourceId, GuestComputeAccessKind::ShaderRead},
+        {secondUavIdentity.resourceId, GuestComputeAccessKind::UnorderedWrite},
     }};
     const std::array<GuestComputeDescriptorBinding, 2> mismatchedDescriptors{{
         {OutputAId, GuestComputeAccessKind::ShaderRead},
