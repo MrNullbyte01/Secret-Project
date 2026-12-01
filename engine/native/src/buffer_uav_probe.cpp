@@ -555,6 +555,6 @@ std::uint64_t runBufferUavComputeSmoke(
         throw std::runtime_error(
             "Completed GPU descriptor allocations were not fully reclaimed.");
     }
-    return static_cast<std::uint64_t>(ElementCount) * 2;
+    return static_cast<std::uint64_t>(ElementCount) * 3;
 }
 } // namespace nullvi
