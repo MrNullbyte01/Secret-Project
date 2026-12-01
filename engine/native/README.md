@@ -42,11 +42,16 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --descriptor-deferred-smoke
 .\engine\native\build\Release\nullvi-host.exe --deferred-release-smoke
 .\engine\native\build\Release\nullvi-host.exe --texture-uav-compute-smoke
+.\engine\native\build\Release\nullvi-host.exe --buffer-uav-compute-smoke
 ~~~
 
 
 ### D3D12 tiled textures and 64 KiB tile streaming
 The tiled smoke test also registers its reserved texture with `GuestDescriptorTable` and creates a host D3D12 Texture2D SRV from the internal `NVD1` descriptor. The separate `--guest-descriptor-smoke` path now creates real buffer SRV/UAV and Texture2D SRV/UAV descriptors, and checks rejection of a non-UAV-capable texture and an out-of-range UAV mip slice.
+
+### Structured-buffer UAV compute through NVC1
+
+`--buffer-uav-compute-smoke` creates a 1,024-element structured UAV buffer, translates an NVD1 buffer descriptor, registers the resulting compute PSO/table with `GuestCommandProcessor`, and records an NVC1 `Dispatch` packet. The shader writes a deterministic uint32 sequence; the host applies a UAV barrier, copies the buffer to readback, and verifies every element after the queue fence. This is the first end-to-end NVC1 compute dispatch using a buffer descriptor rather than a Texture2D UAV. It remains a NULL-VI host ABI and does not decode Xbox packets or GTA VI shader metadata.
 
 ### Texture2D UAV compute dispatch and readback
 
