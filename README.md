@@ -27,6 +27,8 @@ cargo build --release --manifest-path engine/nullvi/Cargo.toml
 
 GitHub Actions runs the native Windows build, native tests, Rust formatting/tests/build, and assembles a Windows x64 artifact. The workflow uses `submodules: false`; it validates the native host and supervisor only.
 
+The native resource allocator now covers multi-mip Texture2DArray and Texture3D resources under live DXGI budgeting, with per-class allocation telemetry and move-safe RAII release. The `--resource-smoke` command exercises these paths on a real local D3D12 adapter.
+
 ## GPU smoke tests
 
 After a successful local build on a D3D12-capable Windows machine, run a host-side test such as:
