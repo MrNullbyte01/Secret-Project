@@ -53,6 +53,22 @@ std::array<std::byte, nullvi::GuestDescriptorBytes> makeGuestBufferDescriptor(
     put32(bytes, 24, stride);
     return bytes;
 }
+std::array<std::byte, nullvi::GuestDescriptorBytes> makeGuestTexture2DDescriptor(
+    nullvi::GuestDescriptorKind kind, std::uint32_t resourceId,
+    DXGI_FORMAT format, std::uint32_t mostDetailedMip,
+    std::uint32_t mipLevels) {
+    std::array<std::byte, nullvi::GuestDescriptorBytes> bytes{};
+    put32(bytes, 0, nullvi::GuestDescriptorMagic);
+    put16(bytes, 4, 1);
+    bytes[6] = static_cast<std::byte>(static_cast<std::uint8_t>(kind));
+    bytes[7] = static_cast<std::byte>(2); // Texture2D
+    put32(bytes, 8, static_cast<std::uint32_t>(format));
+    put32(bytes, 12, resourceId);
+    put32(bytes, 16, mostDetailedMip);
+    put32(bytes, 20, mipLevels);
+    put32(bytes, 24, 0); // Plane slice zero
+    return bytes;
+}
 }
 
 int main(int argc, char** argv) {
@@ -874,11 +890,20 @@ int main(int argc, char** argv) {
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             auto readOnlyBacking = resourceArena.allocateBuffer(
                 1ull * 1024ull * 1024ull, D3D12_RESOURCE_STATE_COMMON);
+            auto writableTexture = resourceArena.allocateTexture2D(
+                128, 128, DXGI_FORMAT_R8G8B8A8_UNORM,
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            auto readOnlyTexture = resourceArena.allocateTexture2D(
+                128, 128, DXGI_FORMAT_R8G8B8A8_UNORM,
+                D3D12_RESOURCE_STATE_COMMON);
             nullvi::DescriptorHeapArena destination(
                 gpu.device(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 16, true);
             nullvi::GuestDescriptorTable guestTable;
             guestTable.registerBuffer(77, backing.get());
             guestTable.registerBuffer(78, readOnlyBacking.get());
+            guestTable.registerTexture2D(79, writableTexture.get());
+            guestTable.registerTexture2D(80, readOnlyTexture.get());
             bool duplicateIdRejected = false;
             try { guestTable.registerBuffer(77, backing.get()); }
             catch (const std::exception&) { duplicateIdRejected = true; }
@@ -892,8 +917,18 @@ int main(int argc, char** argv) {
                 nullvi::GuestDescriptorKind::UavBuffer, 77, 128, 32, 16);
             auto srvAllocation = guestTable.createBufferView(srvWire, destination);
             auto uavAllocation = guestTable.createBufferView(uavWire, destination);
-            if (destination.liveCount() != 2 || guestTable.resourceCount() != 2) {
-                throw std::runtime_error("Guest descriptor translation did not allocate expected host descriptors.");
+            const auto textureSrvWire = makeGuestTexture2DDescriptor(
+                nullvi::GuestDescriptorKind::SrvTexture2D, 79,
+                DXGI_FORMAT_R8G8B8A8_UNORM, 0, 1);
+            const auto textureUavWire = makeGuestTexture2DDescriptor(
+                nullvi::GuestDescriptorKind::UavTexture2D, 79,
+                DXGI_FORMAT_R8G8B8A8_UNORM, 0, 1);
+            auto textureSrvAllocation =
+                guestTable.createTexture2DSrv(textureSrvWire, destination);
+            auto textureUavAllocation =
+                guestTable.createTexture2DUav(textureUavWire, destination);
+            if (destination.liveCount() != 4 || guestTable.resourceCount() != 4) {
+                throw std::runtime_error("Guest descriptor translation did not allocate expected buffer and texture views.");
             }
 
             auto outOfBounds = makeGuestBufferDescriptor(
@@ -923,17 +958,49 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Guest descriptor translator accepted UAV on a non-UAV resource.");
             }
 
+            const auto invalidTextureUavWire = makeGuestTexture2DDescriptor(
+                nullvi::GuestDescriptorKind::UavTexture2D, 80,
+                DXGI_FORMAT_R8G8B8A8_UNORM, 0, 1);
+            bool unsupportedTextureUavRejected = false;
+            try {
+                (void)guestTable.createTexture2DUav(
+                    invalidTextureUavWire, destination);
+            } catch (const std::exception&) {
+                unsupportedTextureUavRejected = true;
+            }
+            if (!unsupportedTextureUavRejected) {
+                throw std::runtime_error("Guest descriptor translator accepted texture UAV on a resource without ALLOW_UNORDERED_ACCESS.");
+            }
+
+            const auto outOfRangeTextureUavWire = makeGuestTexture2DDescriptor(
+                nullvi::GuestDescriptorKind::UavTexture2D, 79,
+                DXGI_FORMAT_R8G8B8A8_UNORM, 1, 1);
+            bool textureUavMipRejected = false;
+            try {
+                (void)guestTable.createTexture2DUav(
+                    outOfRangeTextureUavWire, destination);
+            } catch (const std::exception&) {
+                textureUavMipRejected = true;
+            }
+            if (!textureUavMipRejected) {
+                throw std::runtime_error("Guest descriptor translator accepted a texture UAV mip slice outside the resource.");
+            }
+
             srvAllocation.reset();
             uavAllocation.reset();
+            textureSrvAllocation.reset();
+            textureUavAllocation.reset();
             if (destination.liveCount() != 0 || destination.freeCount() != destination.capacity()) {
                 throw std::runtime_error("Guest descriptor host allocations did not release cleanly.");
             }
             if (!guestTable.unregisterResource(77) ||
                 !guestTable.unregisterResource(78) ||
+                !guestTable.unregisterResource(79) ||
+                !guestTable.unregisterResource(80) ||
                 guestTable.resourceCount() != 0) {
                 throw std::runtime_error("Guest descriptor resource unregister failed.");
             }
-            std::cout << "NULL-VI guest wire descriptor -> D3D12 SRV/UAV translation, bounds and resource-ID checks: OK\\n";
+            std::cout << "NULL-VI guest wire descriptor -> D3D12 buffer and Texture2D SRV/UAV translation, format/mip/flag checks: OK\\n";
         } else if (descriptorMode) {
             constexpr std::uint32_t DescriptorCount = 64;
             nullvi::DescriptorHeapArena descriptors(
