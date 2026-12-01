@@ -153,10 +153,11 @@ GpuAllocation ResourceAllocator::create(
         if (initialState != D3D12_RESOURCE_STATE_GENERIC_READ) {
             throw std::invalid_argument("Upload resources must start in GENERIC_READ state.");
         }
-        if (bytes > plan_.uploadBytes ||
-            bytes > UploadHardCeiling ||
-            ledger_->uploadBytes > UploadHardCeiling - bytes) {
-            throw std::runtime_error("NULL-VI upload heap budget exceeded; allocation rejected.");
+        if (!fitsAllocationBudget(
+                ledger_->uploadBytes, bytes, plan_.uploadBytes,
+                UploadHardCeiling)) {
+            throw std::runtime_error(
+                "NULL-VI aggregate upload heap budget exceeded; allocation rejected.");
         }
     } else {
         // QueryVideoMemoryInfo already includes the live resources above. Do not
@@ -167,9 +168,11 @@ GpuAllocation ResourceAllocator::create(
         const std::uint64_t transientCeiling =
             std::min(plan_.transientBytes, TransientHardCeiling);
         if (resourceClass == ResourceClass::Transient &&
-            (bytes > transientCeiling ||
-             ledger_->transientBytes > transientCeiling - bytes)) {
-            throw std::runtime_error("NULL-VI transient resource budget exceeded; allocation rejected.");
+            !fitsAllocationBudget(
+                ledger_->transientBytes, bytes, transientCeiling,
+                TransientHardCeiling)) {
+            throw std::runtime_error(
+                "NULL-VI aggregate transient resource budget exceeded; allocation rejected.");
         }
     }
 
@@ -202,6 +205,28 @@ std::uint64_t ResourceAllocator::liveBytes(ResourceClass resourceClass) const no
     case ResourceClass::Transient: return ledger_->transientBytes;
     }
     return 0;
+}
+
+ResourceAllocatorStats ResourceAllocator::stats() {
+    std::lock_guard<std::mutex> lock(ledger_->mutex);
+    refreshPlanLocked();
+
+    ResourceAllocatorStats result{};
+    result.defaultBytes = ledger_->defaultBytes;
+    result.uploadBytes = ledger_->uploadBytes;
+    result.transientBytes = ledger_->transientBytes;
+    // Transient allocations are DEFAULT-heap resources and are reported in
+    // their own class to avoid double-counting them in this telemetry total.
+    const auto addSaturating = [](std::uint64_t left, std::uint64_t right) {
+        return right > std::numeric_limits<std::uint64_t>::max() - left
+            ? std::numeric_limits<std::uint64_t>::max()
+            : left + right;
+    };
+    result.totalTrackedBytes = addSaturating(
+        addSaturating(result.defaultBytes, result.transientBytes),
+        result.uploadBytes);
+    result.currentPlan = plan_;
+    return result;
 }
 
 } // namespace nullvi
