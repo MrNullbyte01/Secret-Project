@@ -8,6 +8,8 @@ endif()
 add_library(nullvi_core
   src/gpu_context.cpp
   src/gpu_queue.cpp
+  src/upload_ring_allocator.cpp
+  src/upload_ring.cpp
   src/gpu_command_context.cpp
   src/guest_command_stream.cpp
   src/guest_command_processor.cpp
@@ -78,4 +80,12 @@ if(BUILD_TESTING)
   target_include_directories(nullvi-dxil-reflection-tests PRIVATE include)
   target_compile_features(nullvi-dxil-reflection-tests PRIVATE cxx_std_20)
   add_test(NAME nullvi-dxil-reflection-parser COMMAND nullvi-dxil-reflection-tests)
+
+  add_executable(nullvi-upload-ring-tests
+    tests/upload_ring_allocator_tests.cpp
+    src/upload_ring_allocator.cpp
+  )
+  target_include_directories(nullvi-upload-ring-tests PRIVATE include)
+  target_compile_features(nullvi-upload-ring-tests PRIVATE cxx_std_20)
+  add_test(NAME nullvi-upload-ring-allocator COMMAND nullvi-upload-ring-tests)
 endif()
