@@ -8,15 +8,27 @@
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 #include <wrl/client.h>
 
 namespace nullvi {
+
+enum class GuestComputeAccessKind : std::uint8_t {
+    ShaderRead,
+    UnorderedWrite,
+};
+
+struct GuestComputeResourceAccess {
+    std::uint32_t resourceId{};
+    GuestComputeAccessKind kind{GuestComputeAccessKind::ShaderRead};
+};
 
 struct GuestComputePipelineBinding {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> descriptorHeap;
     D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable{};
+    std::vector<GuestComputeResourceAccess> resourceAccesses;
 };
 
 // Maps NULL-VI NVC1 IDs to host objects. This is not an Xbox packet decoder.
@@ -47,7 +59,8 @@ public:
                                  ID3D12PipelineState* pipeline,
                                  ID3D12RootSignature* rootSignature,
                                  ID3D12DescriptorHeap* descriptorHeap,
-                                 D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable);
+                                 D3D12_GPU_DESCRIPTOR_HANDLE descriptorTable,
+                                 std::span<const GuestComputeResourceAccess> resourceAccesses = {});
     bool unregisterComputePipeline(std::uint32_t pipelineId) noexcept;
 
     // Preflights all packet IDs and barrier before-states before recording.
