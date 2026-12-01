@@ -13,6 +13,7 @@
 #include "nullvi/shader_compiler.hpp"
 #include "nullvi/tiled_resource_manager.hpp"
 #include "nullvi/texture_uav_probe.hpp"
+#include "nullvi/buffer_uav_probe.hpp"
 #include <iostream>
 #include <array>
 #include <cstddef>
@@ -133,6 +134,8 @@ int main(int argc, char** argv) {
             argc >= 2 && std::string(argv[1]) == "--descriptor-deferred-smoke";
         const bool textureUavComputeMode =
             argc >= 2 && std::string(argv[1]) == "--texture-uav-compute-smoke";
+        const bool bufferUavComputeMode =
+            argc >= 2 && std::string(argv[1]) == "--buffer-uav-compute-smoke";
         if (queueSmokeMode) {
             const auto fenceValue = nullvi::runGpuQueueSmoke(gpu.device());
             std::cout << "D3D12 DIRECT queue submit + fence wait: OK (fence "
@@ -169,6 +172,14 @@ int main(int argc, char** argv) {
                 gpu.device(), shader);
             std::cout << "D3D12 multi-pass compute + pixel-shader sampling + readback: "
                       << verifiedPixels << " verified pixels across three outputs\n";
+        } else if (bufferUavComputeMode) {
+            const std::filesystem::path shader = argc >= 3
+                ? std::filesystem::path(argv[2])
+                : std::filesystem::path("engine/native/shaders/buffer_uav_fill.hlsl");
+            const auto verifiedElements = nullvi::runBufferUavComputeSmoke(
+                gpu.device(), shader);
+            std::cout << "NVC1 Dispatch -> structured-buffer UAV compute -> readback: "
+                      << verifiedElements << " verified uint32 elements\n";
         } else if (resourceMode) {
             nullvi::ResourceAllocator allocator(gpu.device(), gpu.adapter(), gpu.plan());
             {
