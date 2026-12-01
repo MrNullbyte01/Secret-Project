@@ -174,6 +174,11 @@ GuestTexture2DDescriptor decodeGuestTexture2DDescriptor(
                 "Guest Texture2DArray descriptor array size must be non-zero.");
         }
     }
+    if (result.firstArraySlice >
+        std::numeric_limits<std::uint32_t>::max() - result.arraySize) {
+        throw std::invalid_argument(
+            "Guest Texture2DArray slice range overflows.");
+    }
 
     if (result.resourceId == 0 || result.format == DXGI_FORMAT_UNKNOWN ||
         result.mipLevels == 0) {
