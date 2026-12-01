@@ -94,6 +94,11 @@ public:
     TileEvictionResult evictLeastRecentlyUsed(std::uint64_t textureId,
                                                std::uint32_t maxTiles,
                                                std::uint32_t maximumPriority);
+    // Global variant: candidates are selected across all registered textures.
+    // Each texture gets its own NULL-mapping update; one final fence protects
+    // every selected physical tile slot.
+    TileEvictionResult evictLeastRecentlyUsed(std::uint32_t maxTiles,
+                                               std::uint32_t maximumPriority);
 
     // The command list must use COPY_DEST for upload and COPY_SOURCE for readback
     // on the tiled resource. The buffer must have the matching copy state.
