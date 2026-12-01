@@ -220,8 +220,10 @@ std::uint64_t runBufferUavComputeSmoke(
 
     const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> firstTableWire{
         wireInput, wireA};
+    const auto wireAAsSrv = makeStructuredBufferWire(
+        GuestDescriptorKind::SrvBuffer, OutputAId);
     const std::array<std::array<std::byte, GuestDescriptorBytes>, 2> secondTableWire{
-        wireA, makeStructuredBufferWire(GuestDescriptorKind::UavBuffer, OutputBId)};
+        wireAAsSrv, makeStructuredBufferWire(GuestDescriptorKind::UavBuffer, OutputBId)};
     auto firstTable = guestDescriptors.createBufferViewTable(firstTableWire, tableHeap);
     auto secondTable = guestDescriptors.createBufferViewTable(secondTableWire, tableHeap);
     if (firstTable.size() != 2 || secondTable.size() != 2 ||
