@@ -18,8 +18,9 @@ struct UploadRingSlice {
 };
 
 // Persistently mapped D3D12 UPLOAD buffer with FIFO fence-based reuse.
-// The GpuQueue is non-owning and must outlive this object. Every submitted
-// slice must be retired with that queue's fence before the ring is destroyed.
+// The GpuQueue is non-owning and must outlive this object. Retire a submitted
+// slice with the latest fence on that queue that covers all of its GPU uses.
+// Destruction waits for the latest submitted queue fence before unmapping.
 class UploadRing {
 public:
     UploadRing(ResourceAllocator& allocator, GpuQueue& queue,
@@ -46,7 +47,6 @@ private:
     GpuQueue* queue_{};
     std::byte* mapped_{};
     std::uint64_t capacityBytes_{};
-    std::uint64_t lastFenceValue_{};
 };
 
 } // namespace nullvi
