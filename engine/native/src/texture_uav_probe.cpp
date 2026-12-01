@@ -238,12 +238,48 @@ std::uint64_t runTextureUavComputeSmoke(
     commands->SetPipelineState(pipeline.state.Get());
     commands->SetComputeRootDescriptorTable(0, uavAllocations[0].handle().gpu);
 
+    D3D12_RESOURCE_DESC multiMipDesc = textureDesc;
+    multiMipDesc.MipLevels = 2;
+    multiMipDesc.Flags = D3D12_RESOURCE_FLAG_NONE;
+    Microsoft::WRL::ComPtr<ID3D12Resource> multiMipProbe;
+    hr = device->CreateCommittedResource(
+        &defaultHeap, D3D12_HEAP_FLAG_NONE, &multiMipDesc,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&multiMipProbe));
+    if (FAILED(hr)) {
+        fail("CreateCommittedResource(multi-subresource state probe)", hr);
+    }
+
     ResourceStateTracker stateTracker;
     stateTracker.registerResource(target.Get(), D3D12_RESOURCE_STATE_COMMON);
     stateTracker.registerResource(target1.Get(), D3D12_RESOURCE_STATE_COMMON);
-    if (stateTracker.trackedResourceCount() != 2) {
+    stateTracker.registerResource(
+        multiMipProbe.Get(), D3D12_RESOURCE_STATE_COMMON);
+    if (stateTracker.trackedResourceCount() != 3) {
         throw std::runtime_error(
-            "ResourceStateTracker did not retain both compute output textures.");
+            "ResourceStateTracker did not retain all three probe textures.");
+    }
+
+    // Force divergent mip states, then transition the whole resource. The tracker
+    // must emit one barrier per subresource with the correct individual before-state.
+    stateTracker.transitionSubresource(
+        commands.Get(), multiMipProbe.Get(), 1,
+        D3D12_RESOURCE_STATE_COPY_DEST);
+    if (stateTracker.state(multiMipProbe.Get(), 0) !=
+            D3D12_RESOURCE_STATE_COMMON ||
+        stateTracker.state(multiMipProbe.Get(), 1) !=
+            D3D12_RESOURCE_STATE_COPY_DEST) {
+        throw std::runtime_error(
+            "ResourceStateTracker did not preserve per-mip divergent states.");
+    }
+    stateTracker.transitionAll(
+        commands.Get(), multiMipProbe.Get(),
+        D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (stateTracker.state(multiMipProbe.Get(), 0) !=
+            D3D12_RESOURCE_STATE_COPY_SOURCE ||
+        stateTracker.state(multiMipProbe.Get(), 1) !=
+            D3D12_RESOURCE_STATE_COPY_SOURCE) {
+        throw std::runtime_error(
+            "ResourceStateTracker failed to normalize mixed mip states.");
     }
 
     stateTracker.transitionAll(
