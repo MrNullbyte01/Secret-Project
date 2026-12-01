@@ -12,4 +12,10 @@ std::uint64_t runTexture3DSmoke(
     ID3D12Device* device,
     const std::filesystem::path& shaderSource);
 
+// Validates all five mip subresources of a 16x16x8 Texture3D resource,
+// including per-mip NVC1 state checks and SRV-to-UAV readback.
+std::uint64_t runTexture3DMipSmoke(
+    ID3D12Device* device,
+    const std::filesystem::path& shaderSource);
+
 } // namespace nullvi
