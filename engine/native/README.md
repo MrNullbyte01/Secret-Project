@@ -149,3 +149,7 @@ TiledResourceManager now accepts an optional GpuQueue pointer in its constructor
 ### NVC1 guest command stream parser
 
 NULL-VI now defines its own internal NVC1 command-stream ABI; this is not an Xbox command-buffer format. Its 16-byte header carries magic/version/header-size/command-count/payload-size fields. Each 16-byte packet currently accepts only NOP and BarrierAll, a host-side barrier description for all subresources. The parser rejects unknown opcodes/flags, invalid sizes, trailing or truncated data, zero resource IDs, and no-op state transitions. A dedicated CTest target exercises the parser. This stage validates and decodes the byte stream only; it does not yet read Xbox commands or execute D3D12 command lists.
+
+### NVC1 host command processor
+
+GuestCommandProcessor maps decoded NVC1 guest resource IDs to host ID3D12Resource objects. Before recording a BarrierAll, it preflights the entire stream: every resource ID must exist and each packet's before-state must match ResourceStateTracker. D3D12 transition barriers are recorded only after all commands pass validation, preventing a later invalid packet from leaving a partially recorded stream. Queue submission and command-list lifetime remain caller-owned. This executes only the internal NVC1 format; Xbox packet decoding, guest GPU virtual-address translation, and real game command semantics are not implemented yet.
