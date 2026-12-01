@@ -51,6 +51,7 @@ ctest --test-dir engine/native/build -C Release --output-on-failure
 .\engine\native\build\Release\nullvi-host.exe --texture-uav-compute-smoke
 .\engine\native\build\Release\nullvi-host.exe --buffer-uav-compute-smoke
 .\engine\native\build\Release\nullvi-host.exe --tiled-volume-layout-smoke
+.\engine\native\build\Release\nullvi-host.exe --upload-ring-smoke
 ~~~
 
 
@@ -146,6 +147,8 @@ These are separate engineering milestones. The previously referenced external co
 `UploadRing` owns one persistently mapped D3D12 UPLOAD buffer allocated through `ResourceAllocator`, so the whole staging buffer is charged to the configured upload-memory budget instead of creating a committed resource for every small copy. Each slice is aligned and contiguous within the physical ring; alignment and wrap padding count against capacity. A slice is not reusable until it is retired against a fence submitted by the ring's owning `GpuQueue` and that fence completes. Reservations are reclaimed in FIFO allocation order, even when callers retire them out of order. Unsubmitted reservations can be cancelled. The CPU pointer is valid only while the ring lives and must not be written after retirement; the GPU virtual address can be used as a COPY_SOURCE in the usual D3D12 command path. The queue must outlive the ring, and every submitted slice must be retired before destruction; the ring waits for its last retired fence before unmapping and releasing the upload resource. This is a host staging allocator, not Xbox upload-heap semantics or a GTA VI streaming implementation.
 
 The CPU-only allocator tests cover alignment, wrap padding, full-ring rejection, FIFO behavior under out-of-order retirement, early-reuse prevention, cancellation, stale tokens and input validation. They run as part of the normal CTest suite and do not require a GPU.
+
+`--upload-ring-smoke` writes a deterministic 4 KiB pattern into a 64 KiB upload ring, rejects an unsubmitted fence value, copies the slice to a default-heap buffer, transitions it to COPY_SOURCE, and reads it back through a READBACK buffer. It compares every byte, waits for the exact owning-queue fence and verifies that the retired slice restores the entire ring capacity. This is the GPU-backed proof path for the upload ring; CI compiles it but does not execute it on the target adapter.
 
 ### Unified GPU command context
 
