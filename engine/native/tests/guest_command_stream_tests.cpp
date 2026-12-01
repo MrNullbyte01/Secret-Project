@@ -54,7 +54,7 @@ int main() {
 
     auto bad=valid; bad[0]=std::byte{'X'};
     expectReject([&]{(void)parseGuestCommandStream(bad);},"bad magic");
-    bad=valid; put16(bad,4,2);
+    bad=valid; put16(bad,4,3);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"unknown version");
     bad=valid; put16(bad,6,15);
     expectReject([&]{(void)parseGuestCommandStream(bad);},"bad header size");
