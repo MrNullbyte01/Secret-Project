@@ -368,19 +368,51 @@ int main(int argc, char** argv) {
                 auto transientBuffer = allocator.allocateBuffer(
                     4ull * 1024ull * 1024ull, nullvi::ResourceClass::Transient,
                     D3D12_RESOURCE_STATE_COMMON);
-                mib("Live default allocations:", allocator.liveBytes(nullvi::ResourceClass::Default));
-                mib("Live upload allocations:", allocator.liveBytes(nullvi::ResourceClass::Upload));
-                mib("Live transient allocations:", allocator.liveBytes(nullvi::ResourceClass::Transient));
                 if (!defaultBuffer || !uploadBuffer || !transientBuffer) {
                     throw std::runtime_error("D3D12 resource allocation smoke test returned an empty resource.");
                 }
+
+                auto live = allocator.stats();
+                if (live.defaultBytes != defaultBuffer.sizeBytes() ||
+                    live.uploadBytes != uploadBuffer.sizeBytes() ||
+                    live.transientBytes != transientBuffer.sizeBytes() ||
+                    live.totalTrackedBytes != live.defaultBytes +
+                        live.uploadBytes + live.transientBytes ||
+                    live.currentPlan.usableBytes == 0) {
+                    throw std::runtime_error(
+                        "Resource allocator telemetry did not match live allocation sizes.");
+                }
+                mib("Live default allocations:", live.defaultBytes);
+                mib("Live upload allocations:", live.uploadBytes);
+                mib("Live transient allocations:", live.transientBytes);
+                mib("Combined tracked resources:", live.totalTrackedBytes);
+                mib("Current usable local headroom:", live.currentPlan.usableBytes);
+
+                // Moving an allocation transfers its ledger ownership exactly
+                // once; releasing the moved-from object must not decrement it.
+                auto movedUpload = std::move(uploadBuffer);
+                if (uploadBuffer || !movedUpload ||
+                    allocator.liveBytes(nullvi::ResourceClass::Upload) !=
+                        movedUpload.sizeBytes()) {
+                    throw std::runtime_error(
+                        "GpuAllocation move corrupted upload-ledger ownership.");
+                }
+                movedUpload.reset();
+                if (allocator.liveBytes(nullvi::ResourceClass::Upload) != 0) {
+                    throw std::runtime_error(
+                        "Moved upload allocation did not release its ledger bytes.");
+                }
             }
-            if (allocator.liveBytes(nullvi::ResourceClass::Default) != 0 ||
+            const auto empty = allocator.stats();
+            if (empty.defaultBytes != 0 || empty.uploadBytes != 0 ||
+                empty.transientBytes != 0 || empty.totalTrackedBytes != 0 ||
+                allocator.liveBytes(nullvi::ResourceClass::Default) != 0 ||
                 allocator.liveBytes(nullvi::ResourceClass::Upload) != 0 ||
                 allocator.liveBytes(nullvi::ResourceClass::Transient) != 0) {
-                throw std::runtime_error("Resource allocation ledger did not return to zero after RAII release.");
+                throw std::runtime_error(
+                    "Resource allocation ledger did not return to zero after RAII release.");
             }
-            std::cout << "Budget-aware D3D12 allocation + RAII release: OK\n";
+            std::cout << "Budget-aware D3D12 allocation + aggregate telemetry + move-safe RAII release: OK\n";
         } else if (heapMode) {
             nullvi::PlacedHeapArena arena(gpu.device(), gpu.adapter());
             {
