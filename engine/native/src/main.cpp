@@ -2039,10 +2039,25 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Queue Wait failed in GPU VA deferred-release smoke test.");
             }
             [[maybe_unused]] CpuFenceGateGuard gateGuard{gate.Get(), 1};
+            const auto staleFenceValue = context.queue().signal();
             const auto fenceValue = context.queue().signal();
 
             const auto capacity = arena.capacityBytes();
             const auto allocated = arena.liveBytes();
+            bool staleFenceRejected = false;
+            try {
+                context.unmapGpuVaAndRetire(
+                    addressSpace, GuestBase, allocation, staleFenceValue);
+            } catch (const std::invalid_argument&) {
+                staleFenceRejected = true;
+            }
+            if (!staleFenceRejected || addressSpace.mappingCount() != 1 ||
+                arena.pendingReleaseCount() != 0 ||
+                arena.liveBytes() != allocated) {
+                throw std::runtime_error(
+                    "Guest GPU VA retirement accepted a stale submitted fence.");
+            }
+
             context.unmapGpuVaAndRetire(
                 addressSpace, GuestBase, allocation, fenceValue);
             if (addressSpace.mappingCount() != 0 ||
@@ -2175,9 +2190,23 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Queue Wait failed in deferred-release smoke test.");
             }
             [[maybe_unused]] CpuFenceGateGuard gateGuard{gate.Get(), 1};
+            const auto staleFenceValue = context.queue().signal();
             const auto fenceValue = context.queue().signal();
             const auto capacity = arena.capacityBytes();
             const auto allocated = arena.liveBytes();
+            bool staleFenceRejected = false;
+            try {
+                context.retirePlacedAllocation(
+                    std::move(allocation), staleFenceValue);
+            } catch (const std::invalid_argument&) {
+                staleFenceRejected = true;
+            }
+            if (!staleFenceRejected || !allocation ||
+                arena.pendingReleaseCount() != 0 ||
+                arena.liveBytes() != allocated) {
+                throw std::runtime_error(
+                    "Placed allocation retirement accepted a stale submitted fence.");
+            }
             context.retirePlacedAllocation(std::move(allocation), fenceValue);
             if (arena.pendingReleaseCount() != 1 ||
                 arena.liveBytes() != allocated ||
