@@ -64,16 +64,36 @@ UploadRingReservation UploadRingAllocator::allocate(
     }
 
     const std::uint64_t begin = headAbsolute_;
-    std::uint64_t dataAbsolute = alignUp(begin, alignmentBytes);
-    const std::uint64_t physicalOffset = dataAbsolute % capacityBytes_;
-    if (sizeBytes > capacityBytes_ - physicalOffset) {
-        const std::uint64_t wrapPadding = capacityBytes_ - physicalOffset;
-        if (dataAbsolute >
-            std::numeric_limits<std::uint64_t>::max() - wrapPadding) {
-            throw std::overflow_error("Upload ring wrap cursor overflow.");
-        }
-        dataAbsolute += wrapPadding;
+    const std::uint64_t physicalHead = begin % capacityBytes_;
+    std::uint64_t physicalOffset = 0;
+    std::uint64_t cursorPadding = 0;
+    bool wrapped = false;
+
+    // Alignment applies to the physical buffer offset, not the monotonically
+    // increasing absolute cursor. Those are equivalent only when capacity is
+    // a multiple of every requested alignment.
+    try {
+        physicalOffset = alignUp(physicalHead, alignmentBytes);
+    } catch (const std::overflow_error&) {
+        wrapped = true;
     }
+    if (!wrapped &&
+        (physicalOffset >= capacityBytes_ ||
+         sizeBytes > capacityBytes_ - physicalOffset)) {
+        wrapped = true;
+    }
+    if (wrapped) {
+        physicalOffset = 0; // zero is aligned for every non-zero alignment
+        cursorPadding = capacityBytes_ - physicalHead;
+    } else {
+        cursorPadding = physicalOffset - physicalHead;
+    }
+
+    if (begin >
+        std::numeric_limits<std::uint64_t>::max() - cursorPadding) {
+        throw std::overflow_error("Upload ring alignment/wrap cursor overflow.");
+    }
+    const std::uint64_t dataAbsolute = begin + cursorPadding;
     if (dataAbsolute >
         std::numeric_limits<std::uint64_t>::max() - sizeBytes) {
         throw std::overflow_error("Upload ring reservation end overflow.");
