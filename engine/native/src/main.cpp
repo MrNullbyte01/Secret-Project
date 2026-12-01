@@ -105,10 +105,10 @@ int main(int argc, char** argv) {
         mib("Transient ceiling:", gpu.plan().transientBytes);
         mib("Uncommitted safety margin:", gpu.plan().safetyBytes);
         if (gpu.debugLayerEnabled()) {
-            std::cout << "D3D12 debug layer: enabled\\n";
+            std::cout << "D3D12 debug layer: enabled\n";
         }
         if (gpu.gpuValidationEnabled()) {
-            std::cout << "GPU-based validation: enabled (high overhead)\\n";
+            std::cout << "GPU-based validation: enabled (high overhead)\n";
         }
 
         const bool queueSmokeMode =
@@ -2043,7 +2043,7 @@ int main(int argc, char** argv) {
                 arena.freeBytes() != capacity) {
                 throw std::runtime_error("Completed deferred allocation was not reclaimed correctly.");
             }
-            std::cout << "Fence-deferred placed-resource release and range reclamation: OK\\n";
+            std::cout << "Fence-deferred placed-resource release and range reclamation: OK\n";
         } else if (guestDescriptorMode) {
             nullvi::PlacedHeapArena resourceArena(gpu.device(), gpu.adapter());
             auto backing = resourceArena.allocateBuffer(
@@ -2165,7 +2165,7 @@ int main(int argc, char** argv) {
                 guestTable.resourceCount() != 0) {
                 throw std::runtime_error("Guest descriptor resource unregister failed.");
             }
-            std::cout << "NULL-VI guest wire descriptor -> D3D12 buffer and Texture2D SRV/UAV translation, format/mip/flag checks: OK\\n";
+            std::cout << "NULL-VI guest wire descriptor -> D3D12 buffer and Texture2D SRV/UAV translation, format/mip/flag checks: OK\n";
         } else if (descriptorMode) {
             constexpr std::uint32_t DescriptorCount = 64;
             nullvi::DescriptorHeapArena descriptors(
