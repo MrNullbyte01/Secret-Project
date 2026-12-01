@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nullvi/gpu_queue.hpp"
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
@@ -59,7 +60,8 @@ class TiledResourceManager {
 public:
     TiledResourceManager(ID3D12Device* device, IDXGIAdapter3* adapter,
                          ID3D12CommandQueue* directQueue,
-                         std::uint32_t physicalTileCapacity);
+                         std::uint32_t physicalTileCapacity,
+                         GpuQueue* sharedQueue = nullptr);
     TiledResourceManager(const TiledResourceManager&) = delete;
     TiledResourceManager& operator=(const TiledResourceManager&) = delete;
 
@@ -174,6 +176,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Device> device_;
     Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter_;
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_;
+    GpuQueue* sharedQueue_{}; // non-owning; must outlive this manager
     Microsoft::WRL::ComPtr<ID3D12Heap> tileHeap_;
     Microsoft::WRL::ComPtr<ID3D12Fence> mappingFence_;
     std::uint32_t tiledResourceTier_{};
